@@ -876,6 +876,7 @@ module.main(sys.argv[2:])
             target["paseoRoleStartup"] = value
         # 这些用例核对首行角色行语义，固定回到 Profile 开关出现前的登记形态。
         target.pop("paseoProfileRoleStartup", None)
+        target.pop("paseoProfileRoleBody", None)
         registry_file.write_text(json.dumps(registry, ensure_ascii=False, indent=2) + "\n")
 
     def expected_role_startup(self):
@@ -1012,13 +1013,21 @@ module.main(sys.argv[2:])
     PROFILE_DECLARATIONS = ("受管会话角色：LUNO。", "受管会话角色：LENS。", "受管会话角色：FORGE。")
 
     def set_profile_role_startup(self, end, value):
+        # 这些用例核对单句声明形态；正文开关统一由 body 用例显式打开。
+        self.set_switch("paseoProfileRoleBody", end, None)
+        self.set_switch("paseoProfileRoleStartup", end, value)
+
+    def set_profile_role_body(self, end, value):
+        self.set_switch("paseoProfileRoleBody", end, value)
+
+    def set_switch(self, key, end, value):
         registry_file = self.checkout / "tools/sync-targets.json"
         registry = json.loads(registry_file.read_text())
         target = next(obj for obj in registry["objects"] if obj["id"] == "prompt/LUNO.md")["ends"][end]
         if value is None:
-            target.pop("paseoProfileRoleStartup", None)
+            target.pop(key, None)
         else:
-            target["paseoProfileRoleStartup"] = value
+            target[key] = value
         registry_file.write_text(json.dumps(registry, ensure_ascii=False, indent=2) + "\n")
 
     def expected_profile_role_startup(self):
@@ -1043,20 +1052,25 @@ module.main(sys.argv[2:])
                 + source[index + len(marker):])
 
     def test_profile_role_startup_defaults_to_identical_bytes(self):
-        # A 的兼容面：缺键或 false 时，Codex 与 Claude 两个 renderer 的字节都与旧版完全一致。
+        # 兼容面：缺键或 false 时，Codex 与 Claude 两个 renderer 的字节都与旧版完全一致。
         self.enable_claude()
         for value in (None, False):
-            with self.subTest(value=value):
-                self.set_role_startup(True)
-                self.set_profile_role_startup("codex", value)
-                self.set_profile_role_startup("claude", value)
-                self.assertEqual(self.call(*self.PASEO_SOURCE, "--apply")[0], 0)
-                self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(), self.expected_role_startup())
-                self.assertEqual(self.call(*self.claude_options(), "--apply")[0], 0)
-                generated = (self.home / "claude-home/CLAUDE.md").read_bytes()
-                self.assertEqual(generated, self.expected_role_startup())
-                for declaration in self.PROFILE_DECLARATIONS:
-                    self.assertNotIn(declaration.encode("utf-8"), generated)
+            for body in (None, False):
+                with self.subTest(value=value, body=body):
+                    self.set_role_startup(True)
+                    self.set_profile_role_startup("codex", value)
+                    self.set_profile_role_startup("claude", value)
+                    self.set_profile_role_body("codex", body)
+                    self.set_profile_role_body("claude", body)
+                    self.assertEqual(self.call(*self.PASEO_SOURCE, "--apply")[0], 0)
+                    self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(),
+                                     self.expected_profile_role_startup() if value else self.expected_role_startup())
+                    self.assertEqual(self.call(*self.claude_options(), "--apply")[0], 0)
+                    generated = (self.home / "claude-home/CLAUDE.md").read_bytes()
+                    self.assertEqual(generated, self.expected_profile_role_startup() if value
+                                     else self.expected_role_startup())
+                    for declaration in self.PROFILE_DECLARATIONS:
+                        self.assertNotIn(declaration.encode("utf-8"), generated)
 
     def test_profile_role_startup_renders_in_both_renderers(self):
         # B：两个开关都启用时，Codex 与 Claude 生成同一段创建时角色识别文本。
@@ -1151,6 +1165,169 @@ module.main(sys.argv[2:])
                 self.assertEqual(self.snapshot(), before)
                 self.set_profile_role_startup(end, None)
 
+    def expected_profile_role_body(self):
+        """需求原文独立构造：启动段取安装器常量（不手抄），加上锚点改写。"""
+        source = (self.checkout / "prompt/LUNO.md").read_bytes()
+        marker = "你是 LUNO，".encode("utf-8")
+        index = source.index(marker)
+        head = INSTALL.PROFILE_ROLE_BODY_HEAD.format(
+            lens=self.checkout / "subagents/LENS.md",
+            forge=self.checkout / "subagents/FORGE.md").encode("utf-8")
+        return (head + source[:index] + "仅当前会话角色为 LUNO 时适用本段。你".encode("utf-8")
+                + source[index + len(marker):])
+
+    def test_profile_role_body_sentence_contract(self):
+        """句级契约：免重读只覆盖 Profile 完整形态，SDK/原生注入仍须读原文并加载 luno-core。"""
+        head = INSTALL.PROFILE_ROLE_BODY_HEAD.format(lens="L", forge="F")
+        self.assertIn("启动信道已注入 Profile 完整形态（该声明、空行与角色正文）的", head)
+        self.assertIn("不再另读对应的受管原文", head)
+        self.assertIn("正式 SDK 或原生角色注入的完整受管原文只用于识别角色", head)
+        self.assertIn("仍须在开始任务前完整读取并遵循部署的对应受管原文并加载 `luno-core`", head)
+        self.assertIn("只有单句声明或角色行时，同样须在开始任务前完整读取", head)
+        self.assertNotIn("即使已注入原文", head)
+        # 免重读不得覆盖 SDK/原生原文：那句豁免必须与 Profile 完整形态同句限定。
+        for sentence in head.split("。"):
+            if "不再另读" in sentence:
+                self.assertIn("Profile 完整形态", sentence)
+
+    def test_profile_role_body_renders_in_both_renderers(self):
+        # 三个开关都启用时，两个 renderer 生成同一段完整形态识别文本，且不再要求未注入时读原文。
+        self.set_role_startup(True)
+        self.set_profile_role_startup("codex", True)
+        self.set_profile_role_body("codex", True)
+        self.enable_claude()
+        self.set_profile_role_startup("claude", True)
+        self.set_profile_role_body("claude", True)
+        expected = self.expected_profile_role_body()
+        self.assertEqual(self.call(*self.PASEO_SOURCE, "--apply")[0], 0)
+        self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(), expected)
+        self.assertEqual(self.call(*self.claude_options(), "--apply")[0], 0)
+        self.assertEqual((self.home / "claude-home/CLAUDE.md").read_bytes(), expected)
+        self.assertEqual(expected.count("仅当前会话角色为 LUNO 时适用本段。".encode("utf-8")), 1)
+        self.assertEqual(expected.count("不再另读".encode("utf-8")), 1)
+        self.assertNotIn("即使已注入原文".encode("utf-8"), expected)
+        self.assertIn("仍须在开始任务前完整读取并遵循部署的对应受管原文并加载 `luno-core`".encode("utf-8"), expected)
+        self.assertNotIn(b"private global fixture", expected)
+        self.assertEqual(self.call(*self.PASEO_SOURCE, "--check")[0], 0)
+        self.assertEqual(self.call(*self.claude_options(), "--check")[0], 0)
+        # 回退：同 blob 只改回归登记，生成文件回到旧形态。
+        self.set_profile_role_body("codex", None)
+        self.set_profile_role_body("claude", None)
+        self.assertEqual(self.call(*self.PASEO_SOURCE, "--apply")[0], 0)
+        self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(), self.expected_profile_role_startup())
+
+    def test_profile_role_body_same_blob_preflight_apply_and_restore(self):
+        # P1→P2：安装器 blob 相同，只开正文开关；预检只预期一个生成文件 update，可逆回到 P1 字节。
+        self.set_role_startup(True)
+        self.set_profile_role_startup("codex", True)
+        self.set_profile_role_body("codex", None)
+        self.commit_if_dirty()
+        old = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.call(*self.PASEO_SOURCE, "--apply")[0], 0)
+        baseline_bytes = (self.home / ".codex/AGENTS.md").read_bytes()
+        self.assertEqual(baseline_bytes, self.expected_profile_role_startup())
+        baseline = self.snapshot()
+        self.set_profile_role_body("codex", True)
+        new = self.commit()
+        self.assertEqual(self.git("rev-parse", old + ":tools/link-install.py"),
+                         self.git("rev-parse", new + ":tools/link-install.py"))
+        self.git("checkout", "-q", old)
+        rc, report = self.call(*self.PASEO_SOURCE, "--preflight", new)
+        self.assertEqual((rc, report["status"]), (0, "ready"), report["errors"])
+        self.assertEqual([(Path(a["path"]).name, a["state"]) for a in report["actions"]
+                          if a["state"] != "match"], [("AGENTS.md", "update")])
+        self.assertEqual(self.snapshot(), baseline)
+        self.git("checkout", "-q", new)
+        rc, report = self.call(*self.PASEO_SOURCE, "--apply", "--previous", old)
+        self.assertEqual((rc, report["status"], report["retirements"]), (0, "completed", []))
+        self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(), self.expected_profile_role_body())
+        self.assertEqual(self.call(*self.PASEO_SOURCE, "--check")[0], 0)
+        self.git("checkout", "-q", old)
+        rc, report = self.call(*self.PASEO_SOURCE, "--apply", "--previous", new)
+        self.assertEqual((rc, report["status"], report["retirements"]), (0, "completed", []))
+        self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(), baseline_bytes)
+        self.assertEqual(self.snapshot(), baseline)
+
+    def test_profile_role_body_requires_profile_role(self):
+        # 只开正文开关会静默变成单句声明形态；写前阻断，不落任何文件。
+        self.set_role_startup(True)
+        self.set_profile_role_startup("codex", False)
+        self.set_profile_role_body("codex", True)
+        before = self.snapshot()
+        rc, report = self.call(*self.PASEO_SOURCE, "--apply")
+        self.assertEqual(rc, 2)
+        self.assertIn("profile_role_body_requires_profile_role", [e["code"] for e in report["errors"]])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_profile_role_body_rejects_non_boolean_registration(self):
+        self.set_role_startup(True)
+        self.set_profile_role_startup("codex", True)
+        self.enable_claude()
+        self.set_profile_role_startup("claude", True)
+        for end in ("codex", "claude"):
+            with self.subTest(end=end):
+                self.set_profile_role_body(end, "true")
+                before = self.snapshot()
+                options = self.PASEO_SOURCE if end == "codex" else self.claude_options()
+                rc, report = self.call(*options, "--apply")
+                self.assertEqual(rc, 2)
+                self.assertIn("registry_end_invalid_role_startup", [e["code"] for e in report["errors"]])
+                self.assertEqual(self.snapshot(), before)
+                self.set_profile_role_body(end, None)
+
+    def render_values(self, gateways=("cchp", "cch")):
+        return INSTALL.profile_prompt_values(self.checkout, list(gateways))
+
+    def test_profile_prompt_values_cover_six_ids_with_declaration_and_body(self):
+        values = self.render_values()
+        self.assertEqual(sorted(values), ["cch-forge", "cch-lens", "cch-luno",
+                                          "cchp-forge", "cchp-lens", "cchp-luno"])
+        for gateway in ("cchp", "cch"):
+            luno_raw = (self.checkout / "prompt/LUNO.md").read_text()
+            marker = "你是 LUNO，"
+            self.assertEqual(luno_raw.count("\n" + marker), 1)
+            start = luno_raw.index(marker)
+            end = luno_raw.find("\n\n", start)
+            section = luno_raw[start:end if end != -1 else len(luno_raw)].rstrip()
+            bodies = {"luno": section,
+                      "lens": (self.checkout / "subagents/LENS.md").read_text().strip(),
+                      "forge": (self.checkout / "subagents/FORGE.md").read_text().strip()}
+            for role, body in bodies.items():
+                value = values[gateway + "-" + role]
+                self.assertEqual(value, "受管会话角色：" + role.upper() + "。\n\n" + body)
+                self.assertEqual(value, value.strip())
+        # LUNO 只取职责段：不带 SOUL 前言，也不带后续段落。
+        self.assertTrue(values["cchp-luno"].endswith("用户指定只对指定对象和阶段有效。"))
+        self.assertNotIn("LUNO｜", values["cchp-luno"])
+
+    def test_profile_prompt_values_trim_outside_and_keep_inner_bytes(self):
+        # Paseo 在配置边界 trim：源文件首尾空白按同口径去掉，内部字节与源文件保持原样。
+        lens = self.checkout / "subagents/LENS.md"
+        original = lens.read_bytes()
+        lens.write_bytes(b"\n\t" + original + b"\r\n\n ")
+        values = self.render_values(("cchp",))
+        self.assertEqual(values["cchp-lens"], "受管会话角色：LENS。\n\n" + original.decode().strip())
+        self.assertEqual(lens.read_bytes(), b"\n\t" + original + b"\r\n\n ")
+        self.assertEqual((self.checkout / "subagents/LENS.md").read_bytes(), lens.read_bytes())
+        lens.write_bytes(b"   \n\n")
+        with self.assertRaises(INSTALL.InstallError) as caught:
+            self.render_values(("cchp",))
+        self.assertEqual(caught.exception.code, "profile_prompt_empty")
+
+    def test_profile_prompt_values_reject_unknown_gateway_and_anchor(self):
+        for gateway in ("CCHP", "cch--p", "", "cchp x"):
+            with self.subTest(gateway=gateway):
+                with self.assertRaises(INSTALL.InstallError) as caught:
+                    self.render_values((gateway,))
+                self.assertEqual(caught.exception.code, "profile_gateway_invalid")
+        prompt = self.checkout / "prompt/LUNO.md"
+        original = prompt.read_bytes()
+        prompt.write_bytes(original + "\n你是 LUNO，第二处\n".encode("utf-8"))
+        with self.assertRaises(INSTALL.InstallError) as caught:
+            self.render_values(("cchp",))
+        self.assertEqual(caught.exception.code, "role_startup_anchor")
+        prompt.write_bytes(original)
+
     def test_example_profiles_carry_exact_declarations(self):
         # 六条 Profile 各写一句公开声明；逐字等于共享启动段识别的三种形态。
         example = json.loads((ROOT / "platforms/paseo/config.example.json").read_text())
@@ -1223,8 +1400,8 @@ module.main(sys.argv[2:])
                           if o["type"] == "skill" and o["ends"]["claude"]["present"])
         self.assertEqual(linked, expected)
         self.assertTrue(expected)
-        # 当前登记已在 claude 端启用 Profile 角色开关，生成的是识别创建时声明的启动段。
-        self.assertEqual((claude_home / "CLAUDE.md").read_bytes(), self.expected_profile_role_startup())
+        # 当前登记已在 claude 端启用 Profile 角色与正文开关，生成的是完整形态启动段。
+        self.assertEqual((claude_home / "CLAUDE.md").read_bytes(), self.expected_profile_role_body())
         self.assertEqual(sorted(p.name for p in claude_home.iterdir()), ["CLAUDE.md", "skills"])
 
     def test_claude_end_without_registry_key_is_absent_not_an_error(self):

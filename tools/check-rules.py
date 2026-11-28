@@ -271,7 +271,7 @@ class Guard:
         elif kind=='prompt':
             # 角色启动开关只在 prompt 的生成端可选；Claude 生成入口直接读取 Profile 角色开关。
             want=('generated','claude-main',['~/.claude/CLAUDE.md'])
-            extra={'paseoProfileRoleStartup'}
+            extra={'paseoProfileRoleStartup','paseoProfileRoleBody'}
         else:
             self.problem('宿主端对象不支持');return
         if (value.get('kind')!=want[0] or value.get('renderer')!=want[1]
@@ -303,7 +303,8 @@ class Guard:
         if value.get('kind')!=want or (renderer is not None and value.get('renderer')!=renderer):
             self.problem('宿主端身份种类冲突')
         if kind=='prompt' and any(k in value and not isinstance(value[k],bool)
-                                  for k in ('paseoRoleStartup','paseoProfileRoleStartup')):
+                                  for k in ('paseoRoleStartup','paseoProfileRoleStartup',
+                                            'paseoProfileRoleBody')):
             self.problem('身份端结构');return
         paths=value.get('paths')
         if (not isinstance(paths,list) or not paths or any(not isinstance(p,str)
