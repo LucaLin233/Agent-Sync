@@ -1,5 +1,5 @@
 import { useRpc, type AgentRef } from "@getpaseo/plugin/client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryFunctionContext, type QueryState } from "@tanstack/react-query";
 import { cumulativeUsageRpc, type CumulativeUsage } from "../shared/cumulative.ts";
 import { workspaceInScope, type WorkspaceScope } from "../shared/scope.ts";
 import type { CumulativeHub } from "./cumulative-hub.ts";
@@ -69,22 +69,10 @@ export async function readCumulativeIntoHub(input: {
   }
 }
 
-/**
- * How long an unsuccessful read of one workspace waits before trying again.
- * A mount can race a still-settling connection: the first cumulative RPC is
- * rejected, no member or settings change comes, and nothing else would ever
- * re-issue it. Retrying only in the error state keeps a healthy label quiet and
- * stops the moment a read succeeds.
- */
+/** Delay before retrying a failed or empty cumulative read. */
 export const CUMULATIVE_ERROR_RETRY_MS = 15_000;
 
-/** Retry schedule of one cumulative query: only after a failed read. */
-export function cumulativeRefetchInterval(
-  enabled: boolean,
-  status: "pending" | "error" | "success",
-): number | false {
-  return enabled && status === "error" ? CUMULATIVE_ERROR_RETRY_MS : false;
-}
+const STARTUP_READ_LIMIT = 3;
 
 export interface CumulativeQueryInput {
   hostId: string;
@@ -107,31 +95,40 @@ export interface CumulativeQueryInput {
 export function cumulativeQueryOptions(input: CumulativeQueryInput) {
   const ids = [...input.agentIds].sort();
   const enabled = input.enabled && ids.length > 0;
+  const queryKey = cumulativeQueryKey(
+    input.hostId,
+    input.workspaceId,
+    ids,
+    input.scopeKey,
+    input.settingsRevision,
+    input.workspaceRevision,
+  );
   return {
-    queryKey: cumulativeQueryKey(
-      input.hostId,
-      input.workspaceId,
-      ids,
-      input.scopeKey,
-      input.settingsRevision,
-      input.workspaceRevision,
-    ),
+    queryKey,
     enabled,
     retry: false,
-    // Disabled and out-of-allowlist workspaces never reach here (`enabled`
-    // false); a failed read of a permitted workspace retries itself.
-    refetchInterval: (query: { state: { status: "pending" | "error" | "success" } }) =>
-      cumulativeRefetchInterval(enabled, query.state.status),
+    // A cold RPC can resolve before session data is available. Give an empty
+    // result a short recovery window, then leave genuinely empty workspaces quiet.
+    refetchInterval: ({ state }: { state: QueryState<CumulativeUsage> }) => {
+      if (!enabled) return false;
+      const retryEmpty = state.data?.rate === null && state.dataUpdateCount < STARTUP_READ_LIMIT;
+      return state.status === "error" || retryEmpty ? CUMULATIVE_ERROR_RETRY_MS : false;
+    },
     staleTime: 15_000,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    queryFn: () => readCumulativeIntoHub({
-      run: input.run,
-      hub: input.hub,
-      workspaceId: input.workspaceId,
-      agentIds: ids,
-      refresh: input.bypassCache ?? false,
-    }),
+    queryFn: ({ client }: QueryFunctionContext<typeof queryKey>) => {
+      const previous = client.getQueryData<CumulativeUsage>(queryKey);
+      return readCumulativeIntoHub({
+        run: input.run,
+        hub: input.hub,
+        workspaceId: input.workspaceId,
+        agentIds: ids,
+        // The daemon caches missing transcript paths, so retrying the same
+        // request needs to bypass its negative cache as well as its aggregate.
+        refresh: input.bypassCache === true || previous?.rate === null,
+      });
+    },
   };
 }
 

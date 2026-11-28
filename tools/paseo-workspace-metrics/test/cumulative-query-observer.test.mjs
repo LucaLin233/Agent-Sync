@@ -85,6 +85,68 @@ test("a mounting pill whose first cumulative read fails retries itself and fills
   assert.equal(calls, 2, "no periodic polling once a reading exists");
 });
 
+test("a cold query recovers from an empty startup reply without reopening the pill", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const hub = createCumulativeHub();
+  const requests = [];
+  const { stop } = mount({
+    hostId: HOST,
+    workspaceId: WS,
+    agentIds: ["a"],
+    enabled: true,
+    scopeKey: scopeQueryKey(scope),
+    settingsRevision: 0,
+    workspaceRevision: 0,
+    hub,
+    async run({ refresh }) {
+      requests.push(refresh);
+      return refresh ? reply(0.976) : { ...reply(null), covered: 0, missing: 1 };
+    },
+  });
+  t.after(stop);
+
+  await flush();
+  assert.equal(hub.read(WS)?.rate, null);
+  assert.deepEqual(requests, [false]);
+  t.mock.timers.tick(CUMULATIVE_ERROR_RETRY_MS);
+  await flush();
+  assert.deepEqual(requests, [false, true]);
+  assert.deepEqual(hub.read(WS), { rate: 0.976, error: null });
+
+  t.mock.timers.tick(CUMULATIVE_ERROR_RETRY_MS * 4);
+  await flush();
+  assert.equal(requests.length, 2);
+});
+
+test("a workspace with no usable samples stops retrying after startup", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const hub = createCumulativeHub();
+  const requests = [];
+  const { stop } = mount({
+    hostId: HOST,
+    workspaceId: WS,
+    agentIds: ["a"],
+    enabled: true,
+    scopeKey: scopeQueryKey(scope),
+    settingsRevision: 0,
+    workspaceRevision: 0,
+    hub,
+    async run({ refresh }) {
+      requests.push(refresh);
+      return { ...reply(null), error: "当前工作区没有可确认的 Codex 或 Claude 会话" };
+    },
+  });
+  t.after(stop);
+
+  await flush();
+  for (let i = 0; i < 5; i += 1) {
+    t.mock.timers.tick(CUMULATIVE_ERROR_RETRY_MS);
+    await flush();
+  }
+  assert.deepEqual(requests, [false, true, true]);
+  assert.equal(hub.read(WS)?.error, "当前工作区没有可确认的 Codex 或 Claude 会话");
+});
+
 test("disabled settings or an out-of-allowlist workspace never reads or retries", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
   const hub = createCumulativeHub();
