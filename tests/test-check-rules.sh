@@ -257,6 +257,15 @@ case('codex prompt 的角色启动开关须为布尔',1,'身份端结构',
      lambda p:codex_prompt(p,lambda v:v.__setitem__('paseoProfileRoleStartup',1)))
 case('codex prompt 兼容既有布尔开关',0,'无问题',
      lambda p:codex_prompt(p,lambda v:(v.__setitem__('paseoRoleStartup',True),v.__setitem__('paseoProfileRoleStartup',False))))
+case('codex prompt 的正文开关须为布尔',1,'身份端结构',
+     lambda p:codex_prompt(p,lambda v:v.__setitem__('paseoProfileRoleBody',1)))
+case('codex prompt 兼容正文开关',0,'无问题',
+     lambda p:codex_prompt(p,lambda v:(v.__setitem__('paseoProfileRoleStartup',True),
+                                      v.__setitem__('paseoProfileRoleBody',True))))
+case('claude prompt 的正文开关须为布尔',1,'身份端结构',
+     claude_end(lambda d:next(o for o in d['objects'] if o['type']=='prompt')['ends']['claude'].__setitem__('paseoProfileRoleBody','true')))
+case('claude skill 不接受正文开关',1,'宿主端身份种类冲突',
+     claude_end(lambda d:next(o for o in d['objects'] if o['type']=='skill')['ends']['claude'].__setitem__('paseoProfileRoleBody',True)))
 def minis_paths(p):
     def fn(d):
         sk=[o for o in d['objects'] if o['type']=='skill']
