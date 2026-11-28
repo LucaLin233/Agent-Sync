@@ -41,7 +41,8 @@
           ],
           "renderer": "codex-main",
           "paseoRoleStartup": true,
-          "paseoProfileRoleStartup": true
+          "paseoProfileRoleStartup": true,
+          "paseoProfileRoleBody": true
         },
         "paseo": {
           "present": false
@@ -53,7 +54,8 @@
             "~/.claude/CLAUDE.md"
           ],
           "renderer": "claude-main",
-          "paseoProfileRoleStartup": true
+          "paseoProfileRoleStartup": true,
+          "paseoProfileRoleBody": true
         }
       }
     },

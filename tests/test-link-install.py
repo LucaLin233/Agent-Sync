@@ -876,6 +876,7 @@ module.main(sys.argv[2:])
             target["paseoRoleStartup"] = value
         # 这些用例核对首行角色行语义，固定回到 Profile 开关出现前的登记形态。
         target.pop("paseoProfileRoleStartup", None)
+        target.pop("paseoProfileRoleBody", None)
         registry_file.write_text(json.dumps(registry, ensure_ascii=False, indent=2) + "\n")
 
     def expected_role_startup(self):
@@ -1012,6 +1013,8 @@ module.main(sys.argv[2:])
     PROFILE_DECLARATIONS = ("受管会话角色：LUNO。", "受管会话角色：LENS。", "受管会话角色：FORGE。")
 
     def set_profile_role_startup(self, end, value):
+        # 这些用例核对单句声明形态；正文开关统一由 body 用例显式打开。
+        self.set_switch("paseoProfileRoleBody", end, None)
         self.set_switch("paseoProfileRoleStartup", end, value)
 
     def set_profile_role_body(self, end, value):
@@ -1211,6 +1214,38 @@ module.main(sys.argv[2:])
         self.assertEqual(self.call(*self.PASEO_SOURCE, "--apply")[0], 0)
         self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(), self.expected_profile_role_startup())
 
+    def test_profile_role_body_same_blob_preflight_apply_and_restore(self):
+        # P1→P2：安装器 blob 相同，只开正文开关；预检只预期一个生成文件 update，可逆回到 P1 字节。
+        self.set_role_startup(True)
+        self.set_profile_role_startup("codex", True)
+        self.set_profile_role_body("codex", None)
+        self.commit_if_dirty()
+        old = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.call(*self.PASEO_SOURCE, "--apply")[0], 0)
+        baseline_bytes = (self.home / ".codex/AGENTS.md").read_bytes()
+        self.assertEqual(baseline_bytes, self.expected_profile_role_startup())
+        baseline = self.snapshot()
+        self.set_profile_role_body("codex", True)
+        new = self.commit()
+        self.assertEqual(self.git("rev-parse", old + ":tools/link-install.py"),
+                         self.git("rev-parse", new + ":tools/link-install.py"))
+        self.git("checkout", "-q", old)
+        rc, report = self.call(*self.PASEO_SOURCE, "--preflight", new)
+        self.assertEqual((rc, report["status"]), (0, "ready"), report["errors"])
+        self.assertEqual([(Path(a["path"]).name, a["state"]) for a in report["actions"]
+                          if a["state"] != "match"], [("AGENTS.md", "update")])
+        self.assertEqual(self.snapshot(), baseline)
+        self.git("checkout", "-q", new)
+        rc, report = self.call(*self.PASEO_SOURCE, "--apply", "--previous", old)
+        self.assertEqual((rc, report["status"], report["retirements"]), (0, "completed", []))
+        self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(), self.expected_profile_role_body())
+        self.assertEqual(self.call(*self.PASEO_SOURCE, "--check")[0], 0)
+        self.git("checkout", "-q", old)
+        rc, report = self.call(*self.PASEO_SOURCE, "--apply", "--previous", new)
+        self.assertEqual((rc, report["status"], report["retirements"]), (0, "completed", []))
+        self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(), baseline_bytes)
+        self.assertEqual(self.snapshot(), baseline)
+
     def test_profile_role_body_requires_profile_role(self):
         # 只开正文开关会静默变成单句声明形态；写前阻断，不落任何文件。
         self.set_role_startup(True)
@@ -1363,8 +1398,8 @@ module.main(sys.argv[2:])
                           if o["type"] == "skill" and o["ends"]["claude"]["present"])
         self.assertEqual(linked, expected)
         self.assertTrue(expected)
-        # 当前登记已在 claude 端启用 Profile 角色开关，生成的是识别创建时声明的启动段。
-        self.assertEqual((claude_home / "CLAUDE.md").read_bytes(), self.expected_profile_role_startup())
+        # 当前登记已在 claude 端启用 Profile 角色与正文开关，生成的是完整形态启动段。
+        self.assertEqual((claude_home / "CLAUDE.md").read_bytes(), self.expected_profile_role_body())
         self.assertEqual(sorted(p.name for p in claude_home.iterdir()), ["CLAUDE.md", "skills"])
 
     def test_claude_end_without_registry_key_is_absent_not_an_error(self):
