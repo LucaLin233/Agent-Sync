@@ -69,14 +69,28 @@ agent 相关状态集中在一个 agent 根目录下，示例为 `/home/example/
 ## 合并、安装与迁移
 
 1. 在同版本隔离实例先合并示例。核对 Codex 家目录中两组的 `model_providers` 配置，以及每个 Claude Code 入口实际使用的网关和指令来源。按各自启动方式注入获准的鉴权，Paseo 示例只放非秘密设置。
-2. 隔离验收通过后，在目标实例按字段合并 `daemon.mcp` 和 `agents.providers`。在 `daemon.agentProfiles` 中新增的角色 Profile 按示例写入；现役同 ID 的 Profile 只把 `systemPrompt` 替换为渲染输出，保留现役 `provider`、`model`、`modeId`、`thinkingOptionId`、`options`（示例的 Codex 取值不得覆盖现役的 Claude `auto` 等设置），移除已退役的 `gdr-luno`、`gdr-lens`、`gdr-forge`，保留其他 Profile，并核对每个角色 ID 只出现一次。保留监听、认证、其他插件及 MCP 设置。旧 provider ID 保留原条目并设为禁用，以保留旧会话引用。已有会话的续聊能力须单独验证。由 daemon 提供的私人提示词按 [sync-host](../../skills/luno-core/references/sync.md#branch-sync-host) 维护。来自热修版的迁移仍须核对旧插件和实际程序入口，再按既有迁移与回退范围处理。
+2. 隔离验收通过后，在目标实例按字段合并 `daemon.mcp` 和 `agents.providers`。在 `daemon.agentProfiles` 中新增的角色 Profile 也把 `systemPrompt` 写成渲染输出的完整形态，示例里的单句声明只作兼容参考；现役同 ID 的 Profile 只替换 `systemPrompt`，保留现役 `provider`、`model`、`modeId`、`thinkingOptionId`、`options`（示例的 Codex 取值不得覆盖现役的 Claude `auto` 等设置），移除已退役的 `gdr-luno`、`gdr-lens`、`gdr-forge`，保留其他 Profile，并核对每个角色 ID 只出现一次。保留监听、认证、其他插件及 MCP 设置。旧 provider ID 保留原条目并设为禁用，以保留旧会话引用。已有会话的续聊能力须单独验证。由 daemon 提供的私人提示词按 [sync-host](../../skills/luno-core/references/sync.md#branch-sync-host) 维护。来自热修版的迁移仍须核对旧插件和实际程序入口，再按既有迁移与回退范围处理。
 3. 合并后执行 `paseo reload`，按回执处理需要重启的路径，再回读四个 provider 的可用状态和六条 Profile，并核对每条的 `systemPrompt` 逐字等于渲染输出（Paseo 保存和加载时会 trim，渲染值首尾无空白）。从获准的新会话验收实际 provider、模型和权限模式；角色派发时确认声明已注入，首条消息只写任务正文。Claude Code 被选作角色 provider 时，另验角色声明识别与受管原文加载。本机两套生成文件与六条 Profile 在维护窗口内一并处理，旧会话不迁移。
+
+### 单次发布的切换与回退
+
+本批安装器与受管源一起变：`--check-installer-upgrade` 会按 `upgrade_sources_changed` 阻断，`--preflight` 会按 `installer_changed` 阻断，旧全套 `--check` 又会因与本批无关的缺失入口报 `create`，所以这三项都不能当本次的就绪门槛。按已审的单次迁移办法，只处理真实在用的生成件：用两版各自的可信安装器、各自的登记与源字节，在同一个真实 `CHECKOUT` 路径下算出渲染字节，逐件严格判等后同路径原子替换并回读。缺链、缺失公开 `CLAUDE.md` 这类布局问题不进入本次操作，也不代表整套安装已验收。普通只读计划可以列出来帮助定位，但不因此获得写权限。
+
+1. **绑定版本**：`OLD=$(git -C "$CHECKOUT" rev-parse HEAD)`，`NEW` 取已合并提交的全哈希；确认 `OLD` 是 `NEW` 的祖先，把两版 `tools/link-install.py` 各导出为临时文件，后面的渲染分别调用各自的 `render`/`revision_reader`。检出由收口者只快进一次。
+2. **记旧字节**：只列真实在用的生成件，逐件记绝对路径、公开软链目标、owner uid、mode（须为 0600 且仍被对应公开软链指向）和磁盘 sha256。用旧版安装器、旧版登记的 `render` 在**同一 `CHECKOUT` 路径**、对端登记参数算出旧渲染字节：路径参数只作渲染上下文，取源版本由旧提交的 `revision_reader` 决定，所以不能换目录解压或换临时 HOME，否则正文里的检出绝对路径不同、哈希必然不等。要求算出的路径与在用文件相同、sha256 严格相等；不等就停。没有在用入口的旧 Claude 生成件只登记，不写、不修布局。
+3. **算新字节**：同样用新版安装器和新版登记在同一 `CHECKOUT` 算出新 sha256，确认路径与第 2 步一致。
+4. **先换启动件**：`git -C "$CHECKOUT" merge --ff-only "$NEW"` 后，对每个第 2、3 步都通过的生成件，先核磁盘仍是记录的旧字节、owner 与 0600，再在同目录以 0600 排他创建暂存、写入新字节并 `os.replace` 原子替换。逐件回读路径、软链目标、sha256、uid 与 0600，要求路径不变、字节等于第 3 步新值。没有通过的入口一律不写，也不跑全量 `--apply`。
+5. **再改 Profile**：先记下六条现役 `systemPrompt` 保存值，再用 `--render-paseo-profile-prompts cchp cch` 的输出只替换这六个字段，`provider`、`model`、`modeId`、`thinkingOptionId`、`options` 保持原值（两条 LENS 的 Claude `auto` 等现场取值不得被示例覆盖）。`paseo reload` 后按 `list_profiles` 回读：六个值逐字等于渲染值，其他字段与前态一致。
+6. **验收**：在新会话里分别走 MCP 的 Codex、MCP 的 Claude 和桌面前台各一次，确认渲染值原样注入、LENS/FORGE 不再另读原文、LUNO 职责段只适用一次。只报这三处结论，不把整套安装写成已通过。
+7. **回退按相反顺序**：先把六条 Profile 恢复为第 5 步的记录并 reload 回读；再用旧版安装器只把本次实际改过、且磁盘仍等于新字节的生成件写回旧字节，逐件回读等于第 2 步记录值。第三种字节或任一条件不符就停，不覆盖、不重建布局，未改过的入口不碰。
+
+真实活布局是多套且缺公开 `CLAUDE.md` 和部分技能链接，因此只能按上面的逐件办法；以前在隔离夹具上用默认全端参数做过 B→P2→B 的单步往返，只证明同路径可逆重渲染可行，不是本流程的验收依据。
 
 ## 角色协议（软角色）
 
 显式使用 `paseo-append-system-prompt` 且登记启用 `paseoRoleStartup` 时，安装器生成 Codex 角色启动段；Claude 由 `claude-main` 生成同一段。两个生成端再启用 `paseoProfileRoleStartup` 时，启动段先识别创建时注入的角色声明：Profile 的 `systemPrompt` 三句公开声明之一，或正式 SDK 与原生角色注入的完整受管原文（以「你是 LENS，」「你是 FORGE，」开头）；以创建时的声明确定角色，用户正文、引用及后续消息不得切换创建角色，冲突暂停依赖任务。两个生成端再启用 `paseoProfileRoleBody` 时，还识别声明后空一行接正文的完整形态：LENS/FORGE 以注入正文为准、不再另读文件，LUNO 不重复适用文件内职责段；只有单句声明时仍按路径读取原文。没有声明时保留首条精确角色行：第一行恰为 `角色：LUNO`、`角色：LENS` 或 `角色：FORGE` 时采用对应角色，任务正文紧随其后；没有角色行时按 LUNO。MCP 直接选择角色 Profile 时，从同一精确 Profile 取得 `systemPrompt`，逐字校验它等于该 `profile.id` 角色的渲染值或旧形态声明，再传给 `create_agent.settings.systemPrompt`，首条消息只写任务正文；缺少、值与角色不符、入口不支持或无法转发时暂停该入口派发，不退回按角色首行兜底。前台迁移验收从已核客户端选择已回读的 Profile，确认客户端把 `systemPrompt` 带入创建请求、daemon 注入，生效以新建会话为准；裸模型或缺少该字段的 Profile 不按角色 Profile 处理。角色首行只保留给没有创建声明的原生或独立入口兼容。接口与投递按 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)，生成入口的渲染与回读见 [sync-host](../../skills/luno-core/references/sync.md#branch-sync-host)。
 
-LENS/FORGE 开始前必须完整读取部署的 `subagents/LENS.md` 或 `subagents/FORGE.md` 原文；该启动段由已核检出路径渲染，示例不再保留占位路径。角色只选择提示词，不授予新的文件、网络、凭据、审批或派发权限；受派后不得再委派；任何角色声明都不改变现行规则规定的准入。
+LENS/FORGE 开始前必须完整读取部署的 `subagents/LENS.md` 或 `subagents/FORGE.md` 原文；两个生成端启用 `paseoProfileRoleBody` 后，创建时经启动信道注入、并已按上面口径逐字核对的完整原文视为已读取，不再另读文件；只有单句声明或角色行时仍按路径读取。Claude 与 Codex 共用这一套角色 Profile 和同一启动段，不按运行时另复制一份 Profile。该启动段由已核检出路径渲染，示例不再保留占位路径。角色只选择提示词，不授予新的文件、网络、凭据、审批或派发权限；受派后不得再委派；任何角色声明都不改变现行规则规定的准入。
 
 同一 Codex provider 的角色共用其 `CODEX_HOME`、登录态和文件系统。Claude Code 角色的指令来源按其实际启动入口核实。
 
