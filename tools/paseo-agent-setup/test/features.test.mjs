@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -203,6 +203,18 @@ test("通过公开 GitHub 目录导入时保留 references", async () => {
     assert.deepEqual((await listImported(importedRoot)).map((skill) => skill.name), ["demo-skill"]);
   } finally {
     globalThis.fetch = originalFetch;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("导入根为软链时元数据与会话索引都拒绝", async () => {
+  const { root, base, importedRoot } = await fixture();
+  try {
+    await mkdir(join(root, "real-imported"));
+    await symlink(join(root, "real-imported"), importedRoot, "dir");
+    assert.equal(setupMetadata(base).shared.importedError, "import_root_invalid");
+    await assert.rejects(() => listImported(importedRoot), { code: "import_root_invalid" });
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
