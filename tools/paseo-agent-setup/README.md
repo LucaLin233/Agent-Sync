@@ -31,7 +31,16 @@ paseo plugin install github:LucaLin233/Agent-Sync:tools/paseo-agent-setup --id p
 移除本地安装会清除插件设置。用同一 ID 装好 Git 来源后恢复设置，确认 `mcp.bridgeEntry` 指向仓库安装目录下的
 `bridge/mcp_http_bridge.py`，再重载插件。技能导入目录在插件源码目录外，沿用同一个 `PASEO_HOME`。
 
-回读安装来源、分支、提交、运行状态及设置。更新后也核对桥接路径仍对应实际安装目录。
+回读安装来源、提交、运行状态及设置，并将已安装提交与选定的 `paseo` 分支提交比较。
+本机 Paseo 0.18.1 在安装时接受 `--ref paseo`，默认更新检查仍比较仓库默认分支 `main`。
+更新本插件时在支持选版本的界面选定提交，或显式指定目标：
+
+```sh
+paseo plugin update paseo-agent-setup --ref paseo
+```
+
+在应用更新前核对预览目标的提交；也可以将 `paseo` 换成已核对的完整提交 SHA。应用后回读提交与运行状态，
+核对桥接路径仍指向实际安装目录。有路径变化时先更新 `mcp.bridgeEntry`，再重载和回读。
 如需回退，移除 Git 安装，用原 ID 装回原本地目录，恢复设置与桥接路径，然后重载并回读。
 分支维护见 [Paseo 发布说明](../../platforms/paseo/README.md#仓库分支与插件发布)。
 
