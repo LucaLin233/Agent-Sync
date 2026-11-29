@@ -9,7 +9,7 @@
 - `main` 是唯一源码主线；后续开发走正常 PR。
 - `paseo` 只是发布指针：当工具箱的某个版本已进 `main` 且通过验收后，才把 `paseo` 快进到该提交；普通 `main` 提交不会自动推进 `paseo`，也不在两边补同一份代码。
 - 只发布已验证的工具箱版本。安装示例里的 `REF` 必须填已核对的、`paseo` 分支上或已合并进 `main` 的完整提交 SHA；本仓库内的候选（例如本地未合并的 worktree）不代表公开部署状态。
-- 三个旧目录（`tools/paseo-chinese-titles`、`tools/paseo-workspace-metrics`、`tools/paseo-daemon-monitor`）的源码保留在 `main` 历史与基线提交中；`paseo` 分支只维护这一份合包源码。已按旧 ID 安装的实例按下文迁移。
+- 三个旧目录（`tools/paseo-chinese-titles`、`tools/paseo-workspace-metrics`、`tools/paseo-daemon-monitor`）已从本分支退役；源码仍在 `main` 历史中，回退与恢复按基线提交 [`cb7acf6`](https://github.com/LucaLin233/Agent-Sync/tree/cb7acf68b3add612da7409ba70ecc6e35bb5044e/tools) 的对应子目录读取。`paseo` 分支只维护这一份合包源码。已按旧 ID 安装的实例按下文迁移。
 
 ## 安装与更新
 
@@ -39,7 +39,14 @@ paseo plugin update "$PLUGIN_ID" --ref "$REF"
 
 验证：`paseo plugin ls` 中该 ID 应为 `running`；Git 安装或更新后核已安装修订等于选定提交。回读只取运行 ID、来源、已安装修订和运行状态，不转储完整记录或错误原文。
 
-切换与回滚：回到旧插件时，**先停用 `a-paseo-tools`**（至少停用其中的中文标题），再启用旧插件；旧安装从未移除的直接 `paseo plugin enable <旧ID>`，已移除的按原 ID 在原固定提交上重装（`main`/旧提交仍在）。两个插件同时启用中文标题会双写同一个标题，不要并行运行。
+切换与回滚：回到旧插件时，**先停用 `a-paseo-tools`**（至少停用其中的中文标题），再启用旧插件；旧安装从未移除的直接 `paseo plugin enable <旧ID>`。已移除旧安装的，按原 ID 从仍含该源码的基线提交重装，例如：
+
+```sh
+OLD=cb7acf68b3add612da7409ba70ecc6e35bb5044e   # 旧三插件仍在的基线提交，按实际核对结果替换
+paseo plugin install github:LucaLin233/Agent-Sync:tools/paseo-chinese-titles --id paseo-chinese-titles --ref "$OLD"
+```
+
+工作区用量与宿主机资源同理，把路径与 `--id` 换成 `tools/paseo-workspace-metrics` / `tools/paseo-daemon-monitor` 及其旧 ID。两个插件同时启用中文标题会双写同一个标题，不要并行运行。
 
 ### 从旧的三插件迁移
 
@@ -47,7 +54,7 @@ Paseo 的插件设置按**插件 ID** 分目录存放（`plugin-settings/<插件
 
 1. 先记下旧插件里需要保留的值（中文标题的 provider/模型/长度、工作区用量的累计范围与 Codex/Claude home、宿主机资源的采样间隔），再停用旧的三个插件，避免同一 daemon 上两套标题逻辑并发写同一个标题。
 2. 安装 `a-paseo-tools`，在设置页逐项打开总开关并填回上述值。三项总开关默认关闭。
-3. 中文标题的插件数据在 `$HOME/.paseo/plugin-data/paseo-chinese-titles/daemons/<哈希>/state.json`（`plugin-data` 与 `plugin-settings` 是两个目录）。新插件沿用同一路径与同一哈希命名空间，只要 daemon 的 `PASEO_HOME` 字符串不变，已生成的中文标题和已消耗的重试次数都保留，不需要迁移。改 `PASEO_HOME` 写法会改变命名空间，那时按旧插件 README 的步骤手工复制。
+3. 中文标题的插件数据在 `$HOME/.paseo/plugin-data/paseo-chinese-titles/daemons/<哈希>/state.json`（`plugin-data` 与 `plugin-settings` 是两个目录）。新插件沿用同一路径与同一哈希命名空间，只要 daemon 的 `PASEO_HOME` 字符串不变，已生成的中文标题和已消耗的重试次数都保留，不需要迁移。改 `PASEO_HOME` 写法会改变命名空间，那时按旧中文标题插件 README（[基线版本](https://github.com/LucaLin233/Agent-Sync/blob/cb7acf68b3add612da7409ba70ecc6e35bb5044e/tools/paseo-chinese-titles/README.md)）的步骤手工复制。
 4. 旧插件与它的设置文件先保留，确认新插件工作正常后再移除旧插件；旧设置目录不删除即可作为回滚依据。
 
 ## 设置页
