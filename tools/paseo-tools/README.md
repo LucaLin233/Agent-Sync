@@ -1,0 +1,91 @@
+# Paseo 工具箱（a-paseo-tools）
+
+一个 Paseo 插件，含原先三个独立插件的能力：**中文标题**、**工作区用量**、**宿主机资源**。合并的原因是按 commit 检测会让三个插件一起跟更；现在只有一个 manifest、一份依赖、一个设置页，三项各有 host 级总开关，关闭即停止该项的后台工作与界面入口。
+
+运行 ID（manifest `id`）为 `a-paseo-tools`。源码目录名是 `tools/paseo-tools`，与运行 ID 不同，安装时以 `--id` 固定。
+
+## 分支与发布状态
+
+- `main` 是唯一源码主线；后续开发走正常 PR。
+- `paseo` 只是发布指针：当工具箱的某个版本已进 `main` 且通过验收后，才把 `paseo` 快进到该提交；普通 `main` 提交不会自动推进 `paseo`，也不在两边补同一份代码。
+- 只发布已验证的工具箱版本。安装示例里的 `REF` 必须填已核对的、`paseo` 分支上或已合并进 `main` 的完整提交 SHA；本仓库内的候选（例如本地未合并的 worktree）不代表公开部署状态。
+- 三个旧目录（`tools/paseo-chinese-titles`、`tools/paseo-workspace-metrics`、`tools/paseo-daemon-monitor`）的源码保留在 `main` 历史与基线提交中；`paseo` 分支只维护这一份合包源码。已按旧 ID 安装的实例按下文迁移。
+
+## 安装与更新
+
+安装、更新、重载都会写入目标 daemon，视为需要单独确认的操作；先确认目标 daemon、运行 ID 和本次写授权。
+
+首次安装（Git 来源）。跟随 `paseo` 发布分支：
+
+```sh
+paseo plugin install github:LucaLin233/Agent-Sync:tools/paseo-tools --id a-paseo-tools --ref paseo
+```
+
+要钉住某一个已核对的版本，把分支换成完整提交 SHA：
+
+```sh
+REF=${REF:?填已核对的已合并完整 SHA}
+paseo plugin install github:LucaLin233/Agent-Sync:tools/paseo-tools --id a-paseo-tools --ref "$REF"
+```
+
+更新到选定提交（Paseo 0.17.5 支持 `update --ref`，其他版本以 `paseo plugin update --help` 为准）：
+
+```sh
+paseo plugin update "$PLUGIN_ID" --ref "$REF"
+```
+
+本地开发：在插件目录内执行 `npm install --ignore-scripts`、`npm run typecheck`、`npm test`，再用
+`paseo plugin install "$PWD" --id a-paseo-tools` 与 `paseo plugin reload a-paseo-tools`。源码修改只在本地目录生效，不要改 Git/npm/registry 安装的管理目录。
+
+验证：`paseo plugin ls` 中该 ID 应为 `running`；Git 安装或更新后核已安装修订等于选定提交。回读只取运行 ID、来源、已安装修订和运行状态，不转储完整记录或错误原文。
+
+切换与回滚：回到旧插件时，**先停用 `a-paseo-tools`**（至少停用其中的中文标题），再启用旧插件；旧安装从未移除的直接 `paseo plugin enable <旧ID>`，已移除的按原 ID 在原固定提交上重装（`main`/旧提交仍在）。两个插件同时启用中文标题会双写同一个标题，不要并行运行。
+
+### 从旧的三插件迁移
+
+Paseo 的插件设置按**插件 ID** 分目录存放（`plugin-settings/<插件ID>/<设置ID>.json`），所以旧插件保存的设置不会自动被新插件读到；新插件从默认值开始，需要重新填写：
+
+1. 先记下旧插件里需要保留的值（中文标题的 provider/模型/长度、工作区用量的累计范围与 Codex/Claude home、宿主机资源的采样间隔），再停用旧的三个插件，避免同一 daemon 上两套标题逻辑并发写同一个标题。
+2. 安装 `a-paseo-tools`，在设置页逐项打开总开关并填回上述值。三项总开关默认关闭。
+3. 中文标题的插件数据在 `$HOME/.paseo/plugin-data/paseo-chinese-titles/daemons/<哈希>/state.json`（`plugin-data` 与 `plugin-settings` 是两个目录）。新插件沿用同一路径与同一哈希命名空间，只要 daemon 的 `PASEO_HOME` 字符串不变，已生成的中文标题和已消耗的重试次数都保留，不需要迁移。改 `PASEO_HOME` 写法会改变命名空间，那时按旧插件 README 的步骤手工复制。
+4. 旧插件与它的设置文件先保留，确认新插件工作正常后再移除旧插件；旧设置目录不删除即可作为回滚依据。
+
+## 设置页
+
+设置 → 插件 → Paseo 工具箱，一页三段：
+
+| 段 | 总开关 | 其余设置 |
+| --- | --- | --- |
+| 自动命名 | 启用中文标题 | 新项目侧栏名称、新工作区标题、新会话标题；Provider / Model / Thinking 档位；名称长度；paseo CLI 路径 |
+| 工作区用量 | 启用工作区用量 | 累计统计、高级设置（限定 workspace 名单、Codex home、Claude home） |
+| 宿主机资源 | 启用宿主机资源 | 采样间隔（2/5/10 秒）、在底栏显示网速 |
+
+所有值都保存在所选 daemon 的 host 作用域（`scope: "host"`），只影响这一份安装；连接同一 daemon 的所有客户端看到同一组值，多 daemon 各自独立生效。
+
+## 开关行为
+
+- **客户端**：bundle 入口订阅 daemon 推送的三项开关状态，按需 `start`/`stop` 各模块。关闭即移除该模块的面板、命令中心项、斜杠命令、输入框按钮、标题按钮或侧栏底栏行，并清掉它的定时器与订阅。
+- **服务端**：daemon 只在插件启动时记录 hook、RPC 与方法名，因此入口一次性注册所有钩子与 RPC，每个处理函数先看本模块的开关；关闭时直接返回「已关闭」形状，不读任何 Codex/Claude 数据根、不采样、不再注册新的钩子。中文标题关闭时销毁引擎实例，取消对账定时器与在跑的重命名任务，await 之后不再写标题；重新打开构建新的引擎实例，不会重复注册钩子。
+- 关闭不清除数据：已有中文标题、用量设置与历史都在原位置。重新打开从零开始采样，不伪造历史。
+- 新装默认三项全关，避免此前没有安装过的模块自动开始工作。
+
+## 功能与数据口径
+
+中文标题：为新登记项目生成一次中文侧栏名称，为工作区/新会话在首个真实任务时生成一次中文标题；只写显示覆盖，不改目录、仓库或分支。项目写 `customName`，工作区与会话写 `title`。工作区面板可按次重新生成，Provider/Model/Thinking 只列就绪的 Codex 内置或 `extends: "codex"` 别名。
+
+工作区用量：面板汇总当前工作区会话的 Token 用量、缓存命中率、首个可见回复耗时与整轮输出速率；输入框显示累计缓存率按钮，命令中心与 `/metrics` 打开面板。累计统计默认关闭，开启后默认覆盖本机全部 workspace，可在高级设置限定名单；关闭累计统计后服务端不访问任何累计数据。
+
+宿主机资源：侧栏底部一行显示 daemon 所在主机的 CPU、内存、系统盘与网速，点击看采样详情。数据来自 daemon 本机的 `/proc`、`os` 与 `statfs`，不外传主机地址；无客户端请求约 30 秒后停止采样。
+
+## 兼容与自验
+
+- 目标与类型检查：Paseo **0.17.3**（`@getpaseo/* 0.17.3`）。manifest 下限 `>=0.17.3`：三项都用 `@getpaseo/plugin` 0.17.x 的 `registerSettings`、`addHook`、`defineSubscription` 与原生设置组件。
+- 插件按 client / server / shared 分目录打包：`client/**`、`server/**`、`shared/**`，入口是 `index.client.tsx` 与 `index.server.ts`。
+
+```sh
+npm install --ignore-scripts
+npm run typecheck
+npm test
+```
+
+测试是原三个插件的单元测试（平移路径后运行），外加一条开关生命周期回归：模型调用进行中关闭模块，已销毁的实例不写迟到标题、不记录成功；重新打开后的新实例正常命名。未在真实客户端做按钮级黑盒验收，也未操作现役 daemon 数据。

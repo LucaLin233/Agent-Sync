@@ -1,0 +1,14 @@
+{
+  "id": "a-paseo-tools",
+  "name": "Paseo 工具箱",
+  "description": "中文标题、工作区用量与宿主机资源合为一个插件；三项各有 host 级总开关，关闭即停止对应后台工作与界面入口。",
+  "requirements": {
+    "paseo": ">=0.17.3"
+  },
+  "translations": {
+    "zh-CN": {
+      "name": "Paseo 工具箱",
+      "description": "中文标题、工作区用量与宿主机资源合为一个插件；三项各有 host 级总开关，关闭即停止对应后台工作与界面入口。"
+    }
+  }
+}
