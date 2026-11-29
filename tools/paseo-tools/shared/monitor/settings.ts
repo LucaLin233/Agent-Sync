@@ -12,7 +12,7 @@ export const monitorSettings = defineSettings({
   version: 1,
   schema: z.object({
     /** Master switch. Off stops sampling and removes the sidebar footer row. */
-    enabled: z.boolean().default(false),
+    enabled: z.boolean().default(true),
     /** Sampling cadence for CPU, memory and network. */
     intervalMs: z.union([z.literal(2000), z.literal(5000), z.literal(10000)]).default(2000),
     /** Footer only; the detail popover always shows network figures. */
@@ -23,7 +23,7 @@ export const monitorSettings = defineSettings({
 export type MonitorSettings = z.infer<typeof monitorSettings.schema>;
 
 export const DEFAULT_SETTINGS: MonitorSettings = {
-  enabled: false,
+  enabled: true,
   intervalMs: 2000,
   showNetworkInFooter: true,
 };

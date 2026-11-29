@@ -8,7 +8,7 @@ export const metricsSettings = defineSettings({
   version: 1,
   schema: z.object({
     /** Master switch. Off registers nothing on the client and reads no data on the daemon. */
-    enabled: z.boolean().optional(),
+    enabled: z.boolean().default(true),
     /** Optional daemon-local Codex home. Empty means auto-discover. */
     codexHome: z.string().trim().min(1).optional(),
     /** Optional daemon-local Claude config dir (CLAUDE_CONFIG_DIR). Empty means auto-discover. */

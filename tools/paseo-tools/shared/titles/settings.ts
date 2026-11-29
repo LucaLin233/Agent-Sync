@@ -6,6 +6,7 @@ export const SETTINGS_ID = "chinese-titles";
 export const settingsSchema = z.object({
   enabled: z
     .boolean()
+    .default(true)
     .catch(false)
     .describe("本模块总开关。关闭后不再注册标题钩子与面板，已有中文标题数据保留。"),
   autoNameProjects: z

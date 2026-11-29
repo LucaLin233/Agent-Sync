@@ -5,7 +5,7 @@ import { INTERVAL_OPTIONS, monitorSettings, parseInterval } from "../../shared/m
 
 test("settings default to a 2 s cadence with the footer rate group on", () => {
   const values = monitorSettings.schema.parse({});
-  assert.deepEqual(values, { enabled: false, intervalMs: 2000, showNetworkInFooter: true });
+  assert.deepEqual(values, { enabled: true, intervalMs: 2000, showNetworkInFooter: true });
   assert.equal(monitorSettings.scope, "host");
   assert.equal(monitorSettings.version, 1);
 });
