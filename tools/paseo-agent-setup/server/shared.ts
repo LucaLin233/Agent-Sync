@@ -99,6 +99,22 @@ export function listSkills(
   return entries;
 }
 
+/**
+ * 导入根的唯一读取入口：缺失视为空；非目录、软链或读取失败按原错误码抛出。
+ * 设置元数据与新会话 hook 共用这一层，只在各自的错误呈现上分开。
+ */
+export function readImportedSkills(importedRoot: string): SkillEntry[] {
+  let info;
+  try {
+    info = lstatSync(importedRoot);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new ConfigError("import_root_unreadable");
+  }
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new ConfigError("import_root_invalid");
+  return listSkills(importedRoot, { strict: true, rejectSymlinks: true });
+}
+
 function oneLine(text: string, limit: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > limit ? flat.slice(0, limit - 1) + "…" : flat;

@@ -8,8 +8,7 @@
 import { ConfigError, checkedPublicUrl, serverName, type ServerSpec, type SetupConfig } from "./config";
 import type { AgentSetupSettings } from "../shared/settings";
 import type { SetupMetadata } from "../shared/metadata";
-import { lstatSync } from "node:fs";
-import { readStartup, listSkills } from "./shared";
+import { readStartup, listSkills, readImportedSkills } from "./shared";
 
 
 function dedupe(values: readonly string[]): string[] {
@@ -165,20 +164,8 @@ export function effectiveSettings(base: SetupConfig, values: AgentSetupSettings 
 function importedView(importedRoot: string) {
   if (importedRoot === "") return { imported: [], importedError: null as string | null };
   try {
-    const info = lstatSync(importedRoot);
-    if (!info.isDirectory() || info.isSymbolicLink()) {
-      return { imported: [], importedError: "import_root_invalid" };
-    }
-  } catch (error) {
-    // 尚未导入时目录不存在，是正常的空列表；其它错误如实上报。
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { imported: [], importedError: null as string | null };
-    }
-    return { imported: [], importedError: "import_root_unreadable" };
-  }
-  try {
     return {
-      imported: listSkills(importedRoot, { strict: true, rejectSymlinks: true }).map((skill) => ({
+      imported: readImportedSkills(importedRoot).map((skill) => ({
         name: skill.name, path: skill.skillMd, description: skill.description,
       })),
       importedError: null as string | null,

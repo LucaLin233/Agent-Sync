@@ -51,20 +51,17 @@ export default function contribute(server: PluginServerContext) {
 
   // 保存过的设置值；元数据用它给出当前生效值与首次表单值。
   let stored: AgentSetupSettings = {};
+  const adoptState = (state: Awaited<ReturnType<typeof settings.read>>) => {
+    if (state.status !== "ready") return;
+    stored = state.values;
+    adopt(stored);
+  };
   server.handle(setupMetadataRpc, () => setupMetadata(base, stored));
   // 导入只接收公开链接，导入根由 daemon 固定；删除只接受已导入目录名。
   server.handle(importSkillRpc, ({ url }) => importSkill({ managedRoot, importedRoot, url }));
   server.handle(removeSkillRpc, ({ name }) => removeSkill({ managedRoot, importedRoot, name }));
-  void settings.read().then((state) => {
-    if (state.status !== "ready") return;
-    stored = state.values;
-    adopt(stored);
-  }).catch(() => undefined);
-  const unsubscribe = settings.subscribe((state) => {
-    if (state.status !== "ready") return;
-    stored = state.values;
-    adopt(stored);
-  });
+  void settings.read().then(adoptState).catch(() => undefined);
+  const unsubscribe = settings.subscribe(adoptState);
 
   const remove = server.addHook("agent.open.before", async ({ request }) => (
     applySetup(config, request, bridges.open)

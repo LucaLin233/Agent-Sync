@@ -4,7 +4,7 @@
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ConfigError } from "./config";
-import { listSkills, parseFrontmatter } from "./shared";
+import { listSkills, parseFrontmatter, readImportedSkills } from "./shared";
 import { downloadSkill, type PackageFile } from "./skill-links";
 import { SKILL_NAME } from "../shared/settings";
 
@@ -233,13 +233,5 @@ export async function removeSkill(input: {
 }
 
 export async function listImported(importedRoot: string) {
-  let info;
-  try {
-    info = await lstat(importedRoot);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw new ConfigError("import_root_unreadable");
-  }
-  if (!info.isDirectory() || info.isSymbolicLink()) throw new ConfigError("import_root_invalid");
-  return listSkills(importedRoot, { strict: true, rejectSymlinks: true });
+  return readImportedSkills(importedRoot);
 }
