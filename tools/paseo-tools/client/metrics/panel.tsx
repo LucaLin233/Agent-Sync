@@ -147,14 +147,14 @@ function Headline({ value, unit, tone, compact, emphasis = "primary", colors }: 
   colors: Colors;
 }) {
   const hasValue = value !== "—";
-  const fontSize = emphasis === "primary" ? (compact ? 42 : 46) : 36;
-  const lineHeight = Math.round(fontSize * 1.05);
+  const metricSize = emphasis === "primary" ? (compact ? 42 : 46) : 36;
+  const lineHeight = Math.round(metricSize * 1.05);
   return (
     <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 4, minHeight: CACHE_HEADLINE_MIN_HEIGHT }}>
       <Text
         style={{
           color: hasValue ? tone : colors.foregroundMuted,
-          fontSize,
+          fontSize: metricSize - 2,
           fontWeight: "700",
           lineHeight,
           letterSpacing: -1.5,
@@ -163,7 +163,7 @@ function Headline({ value, unit, tone, compact, emphasis = "primary", colors }: 
       >
         {value}
       </Text>
-      {hasValue ? <Text style={{ color: colors.foregroundMuted, fontSize: 21, fontWeight: "600" }}>{unit}</Text> : null}
+      {hasValue ? <Text style={{ color: colors.foregroundMuted, fontSize: 20, fontWeight: "600" }}>{unit}</Text> : null}
     </View>
   );
 }
@@ -194,7 +194,7 @@ function Card({ title, tone, compact, children, colors }: {
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: accent(colors, tone, "mark") }} />
-        <Text style={{ flexShrink: 1, color: accent(colors, tone, "text"), fontSize: 16, lineHeight: 22, fontWeight: "600" }}>
+        <Text style={{ flexShrink: 1, color: accent(colors, tone, "text"), fontSize: 15, lineHeight: 22, fontWeight: "600" }}>
           {title}
         </Text>
       </View>
@@ -217,7 +217,7 @@ function CacheMeter({ rate, tone, colors }: { rate: number | null; tone: Accent;
 function SectionBar({ title, right, colors }: { title: string; right?: ReactNode; colors: Colors }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-      <Text style={{ flexShrink: 1, color: colors.foreground, fontSize: 18, lineHeight: 24, fontWeight: "600" }}>{title}</Text>
+      <Text style={{ flexShrink: 1, color: colors.foreground, fontSize: 17, lineHeight: 24, fontWeight: "600" }}>{title}</Text>
       {right}
     </View>
   );
@@ -263,7 +263,7 @@ function TurnDetails({ agentRef, kind, workspaceId, cumulativeEnabled, scopeKey,
 
   return (
     <View style={{ gap: 10 }}>
-      <Text style={{ color: colors.foreground, fontSize: 15, lineHeight: 21, fontWeight: "600" }}>Paseo 实时观测</Text>
+      <Text style={{ color: colors.foreground, fontSize: 14, lineHeight: 21, fontWeight: "600" }}>Paseo 实时观测</Text>
       {statusText && <Text style={helper}>{statusText}</Text>}
       {lastText && <Text style={helper}>{lastText}</Text>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 12, rowGap: 8 }}>
@@ -290,7 +290,7 @@ function TurnDetails({ agentRef, kind, workspaceId, cumulativeEnabled, scopeKey,
       {codexTurn.isLoading && <Text style={helper}>正在读取最近 {native} 完成轮…</Text>}
       {hasCodexTurn && (
         <View style={{ gap: 8, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 9 }}>
-          <Text style={{ color: colors.foreground, fontSize: 15, lineHeight: 21, fontWeight: "600" }}>最近 {native} 完成轮</Text>
+          <Text style={{ color: colors.foreground, fontSize: 14, lineHeight: 21, fontWeight: "600" }}>最近 {native} 完成轮</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 12, rowGap: 8 }}>
             <Metric label="整轮输出速率" value={formatTokenSpeed(codexRate, "full")} colors={colors} basis={basis} />
             {source !== "claude" && (
@@ -361,7 +361,7 @@ function AgentRow({ agentRef, workspaceId, cumulativeEnabled, scopeKey, scopeRev
         style={{ paddingVertical: 9, paddingHorizontal: 12, gap: 3 }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: 16, lineHeight: 22, fontWeight: "600" }}>
+          <Text style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: 15, lineHeight: 22, fontWeight: "600" }}>
             {agent.title || "会话 " + id.slice(0, 8)}
           </Text>
           {sample ? (
@@ -371,7 +371,7 @@ function AgentRow({ agentRef, workspaceId, cumulativeEnabled, scopeKey, scopeRev
               </Text>
             </View>
           ) : null}
-          <Text style={{ color: colors.foregroundMuted, fontSize: 14 }}>{open ? "收起" : "详情"}</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>{open ? "收起" : "详情"}</Text>
           <View
             style={{
               width: 6,
@@ -384,7 +384,7 @@ function AgentRow({ agentRef, workspaceId, cumulativeEnabled, scopeKey, scopeRev
             }}
           />
         </View>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 14, lineHeight: 20 }}>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 }}>
           {[agent.provider, agent.model, statuses[agent.status]].filter(Boolean).join(" · ")}
         </Text>
       </Pressable>
@@ -607,7 +607,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
   };
 
   const styles = useMemo(() => {
-    const helper = { color: colors.foregroundMuted, fontSize: 14, lineHeight: 20 };
+    const helper = { color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 };
     return {
       helper,
       small: { color: colors.foregroundMuted, fontSize: 13, lineHeight: 18 },
@@ -632,7 +632,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
       },
       refreshText: {
         color: refreshing ? colors.foregroundMuted : colors.accent,
-        fontSize: 14,
+        fontSize: 13,
         lineHeight: 20,
         fontWeight: "600" as const,
       },
@@ -739,7 +739,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
           label="整轮输出速率"
           value={recentSpeedParts.value}
           unit={recentSpeedParts.unit}
-          valueSize={18}
+          valueSize={17}
           colors={colors}
           basis={detailBasis}
         />
@@ -763,7 +763,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
           label="整轮输出速率"
           value={cumulativeSpeedParts.value}
           unit={cumulativeSpeedParts.unit}
-          valueSize={18}
+          valueSize={17}
           colors={colors}
           basis={detailBasis}
         />
@@ -801,10 +801,10 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
           </View>
         </View>
         <View style={{ flexShrink: 1, minWidth: 0 }}>
-          <Text style={{ color: colors.foreground, fontSize: compact ? 23 : 25, lineHeight: compact ? 30 : 33, fontWeight: "700" }}>
+          <Text style={{ color: colors.foreground, fontSize: compact ? 22 : 24, lineHeight: compact ? 30 : 33, fontWeight: "700" }}>
             工作区用量
           </Text>
-          <Text style={{ marginTop: 3, color: colors.foregroundMuted, fontSize: 14, lineHeight: 20 }}>
+          <Text style={{ marginTop: 3, color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 }}>
             {workspaceTitle ? workspaceTitle + " · 当前工作区" : "当前工作区"}
           </Text>
         </View>

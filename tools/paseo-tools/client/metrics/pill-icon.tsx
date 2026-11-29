@@ -2,6 +2,7 @@ import { useAgents, useRpc, type PluginButtonIconProps } from "@getpaseo/plugin/
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { Platform, View } from "react-native";
 import { scopeQueryKey, workspaceScopeRpc, type WorkspaceScope } from "../../shared/metrics/scope";
 import type { CumulativeHub } from "./cumulative-hub";
 import {
@@ -12,6 +13,7 @@ import {
   type SharedStore,
 } from "./shared-store";
 import { cumulativeReadEnabled, useCumulativeUsage } from "./use-cumulative";
+import { METRICS_PILL_ICON_TEST_ID } from "../web";
 
 /**
  * The composer pill's icon is also its reader.
@@ -77,6 +79,8 @@ export function createPillIcon(
       hub,
       shared.refreshIntent(workspaceId, workspaceRevision),
     );
-    return <Icon name="Activity" size={size} color={color} />;
+    const icon = <Icon name="Activity" size={size} color={color} />;
+    if (Platform.OS !== "web") return icon;
+    return <View testID={METRICS_PILL_ICON_TEST_ID}>{icon}</View>;
   };
 }

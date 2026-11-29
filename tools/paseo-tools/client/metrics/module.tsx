@@ -11,6 +11,7 @@ import { createPillIcon } from "./pill-icon";
 import { createSharedStore } from "./shared-store";
 import { SharedStoreProvider } from "./shared-store-context";
 import { startPillRuntime } from "./pill-runtime";
+import { matchChatPolishMetricsPill } from "../web";
 import { cumulativeUsageRpc } from "../../shared/metrics/cumulative";
 import { workspaceScopeRpc, workspaceSettingsSubscription, type WorkspaceScope } from "../../shared/metrics/scope";
 
@@ -124,8 +125,10 @@ export function startWorkspaceMetrics(client: PluginClientContext): () => void {
       openPanel("metrics");
     },
   });
+  const removePillStyle = matchChatPolishMetricsPill();
 
   return () => {
+    removePillStyle();
     runtime.dispose();
     removeSlashCommand();
     removeCommand();
