@@ -60,7 +60,7 @@ Minis 自身的目录、挂载、CLI、`minis-config` 字段、报错、deeplink
 
 ## 记忆与生效真源
 
-- `memory_write` 写入 `/var/minis/memory/YYYY-MM-DD.md`，日志仍各端自持。需每轮注入的偏好和约定可放 `GLOBAL.md`：它默认只读、由用户维护，AI 只按用户明示修改；用户已指定 `/var/minis/memory/GLOBAL.md` 为整份单向同步至宿主端 `~/.luno/memory/GLOBAL.md` 的唯一真源，不分区、不反向回写或双向合并。目标独有修改或冲突停下交用户核对；宿主端复制细则见 `luno-core/references/sync.md`〔分支 sync-host〕。秘密不得进入 GLOBAL；端专属事实标适用范围、日期和例外，偏好不等于已安装事实或操作授权。实际正文、副本和私有定位不进入公开仓库、候选仓库、稿件示例、日志或提交。记忆边界见 `references/memory-common.md`〔分支 memory-common〕；Minis 注入窗口和容量仍按本端资源。
+- `memory_write` 写入 `/var/minis/memory/YYYY-MM-DD.md`，日志仍各端自持。需每轮注入的偏好和约定可放 `GLOBAL.md`：它默认只读、由用户维护，AI 只按用户明示修改，且只在 Minis 本端生效。主力 Paseo 部署的私人追加提示词以该 daemon 的 `daemon.appendSystemPrompt` 为唯一真源，不从 Minis 同步，也不向 Minis 反向回写。不做自动跨端同步；字段维护细则见 `luno-core/references/sync.md`〔分支 sync-host〕。秘密不得进入 GLOBAL；端专属事实标适用范围、日期和例外，偏好不等于已安装事实或操作授权。实际正文、副本和私有定位不进入公开仓库、候选仓库、稿件示例、日志或提交。记忆边界见 `references/memory-common.md`〔分支 memory-common〕；Minis 注入窗口和容量仍按本端资源。
 - **Minis 端规则的生效值**：技能正文 `/var/minis/skills/<name>/SKILL.md`，常驻提示词 `soul.body`（文件视图 `SOUL.md`）；发布源是已合并的 main。候选只在隔离的仓库副本里编辑，写生效端之前必须按 `luno-core/references/sync.md`〔分支 sync〕 的同步流程执行。
 
 ## 技能登记
