@@ -4,7 +4,7 @@
 
 ## 界面设置
 
-Paseo「设置 → 插件 → Paseo 统一会话装配」提供 host 设置页，首屏只有共享提示词和 MCP 的逐服务开关。
+Paseo「设置 → 插件 → Paseo 统一会话装配」可编辑共享提示词、管理技能，并逐项启停 MCP。
 保存值写入 daemon 侧设置文档，只覆盖下列字段；未保存或字段缺省时沿用 `agent-setup.json`。
 
 | 字段 | 界面 | 约束 |
@@ -28,8 +28,9 @@ paseo plugin install github:LucaLin233/Agent-Sync:tools/paseo-agent-setup --id p
 ```
 
 从本地目录切换前，保存同一 daemon 的 `agent-setup.json` 和该 ID 的设置文档，并记录原目录和启用状态。
-移除本地安装会清除插件设置。用同一 ID 装好 Git 来源后恢复设置，确认 `mcp.bridgeEntry` 指向仓库安装目录下的
-`bridge/mcp_http_bridge.py`，再重载插件。技能导入目录在插件源码目录外，沿用同一个 `PASEO_HOME`。
+移除本地安装会清除插件设置。用同一 ID 装好 Git 来源后恢复设置。启用 HTTP 桥接时，将 `mcp.bridgeEntry`
+设为同版本受管检出中 `tools/paseo-agent-setup/bridge/mcp_http_bridge.py` 的绝对路径，再重载插件。技能导入目录
+在插件源码目录外，沿用同一个 `PASEO_HOME`。
 
 回读安装来源、提交、运行状态及设置，并核对已安装提交。Paseo 0.18.1 的默认更新检查使用仓库的 `main`。
 可在插件列表更新，或显式指定目标：
@@ -38,8 +39,9 @@ paseo plugin install github:LucaLin233/Agent-Sync:tools/paseo-agent-setup --id p
 paseo plugin update paseo-agent-setup --ref main
 ```
 
-在应用更新前核对预览目标的提交，也可以将 `main` 换成已核对的完整提交 SHA。应用后回读提交与运行状态，
-核对桥接路径仍指向实际安装目录。有路径变化时先更新 `mcp.bridgeEntry`，再重载和回读。
+应用更新前核对预览提交，也可将 `main` 换成已核对的完整提交 SHA。对照目标版本确认受管检出里的桥接脚本
+内容一致。若旧配置指向插件安装目录，先把桥接路径改到受管检出，避免更新替换安装目录后脚本丢失。
+更新后回读提交与运行状态，并在新会话中调用一个通过桥接接入的 MCP 工具。
 如需回退，移除 Git 安装，用原 ID 装回原本地目录，恢复设置与桥接路径，然后重载并回读。
 分支维护见 [Paseo 发布说明](../../platforms/paseo/README.md#仓库分支与插件发布)。部署布局、角色分工、运行时原生委派禁用和更新/回滚见 [现行部署（插件模式）](../../platforms/paseo/README.md#现行部署插件模式)。
 
