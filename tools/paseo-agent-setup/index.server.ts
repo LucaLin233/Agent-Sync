@@ -1,0 +1,63 @@
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { CONFIG_PATH_ENV, loadConfig, type SetupConfig } from "./server/config";
+import { applySetup } from "./server/context";
+import { createBridgeSockets } from "./server/socket";
+import { resolveSettings, setupMetadata } from "./server/overlay";
+import { emptyMetadata, setupMetadataRpc } from "./shared/metadata";
+import { agentSetupSettings, type AgentSetupSettings } from "./shared/settings";
+
+export default function contribute(server: PluginServerContext) {
+  const override = process.env[CONFIG_PATH_ENV];
+  const home = process.env.PASEO_HOME || join(homedir(), ".paseo");
+  const path = override || join(home, "agent-setup.json");
+
+  // 设置页总是注册，但只有受信配置存在时才装配会话；没有配置时 launch 行为与旧版相同。
+  const settings = server.registerSettings(agentSetupSettings);
+  const configured = Boolean(override) || existsSync(path);
+  if (!configured) {
+    server.handle(setupMetadataRpc, () => emptyMetadata());
+    return () => {};
+  }
+
+  const base: SetupConfig = loadConfig(path);
+  // 受信配置决定桥接脚本与所有认证目标；设置文档改不了它，所以桥接器只建一次。
+  const bridges = createBridgeSockets(base.mcp.bridgeEntry);
+
+  // 有机会话使用的合并结果。设置保存后由订阅就地替换；已打开的会话保持原指令。
+  let config: SetupConfig = resolveSettings(base, {}).config;
+  const adopt = (values: AgentSetupSettings) => {
+    try {
+      config = resolveSettings(base, values).config;
+    } catch (error) {
+      // 非法组合（例如未配置共享却要求开启）不切换，新会话继续用上一份有效结果。
+      console.error("paseo-agent-setup: settings rejected: "
+        + (error instanceof Error ? error.message : String(error)));
+    }
+  };
+
+  // 保存过的设置值；元数据用它给出当前生效值与首次表单值。
+  let stored: AgentSetupSettings = {};
+  server.handle(setupMetadataRpc, () => setupMetadata(base, stored));
+  void settings.read().then((state) => {
+    if (state.status !== "ready") return;
+    stored = state.values;
+    adopt(stored);
+  }).catch(() => undefined);
+  const unsubscribe = settings.subscribe((state) => {
+    if (state.status !== "ready") return;
+    stored = state.values;
+    adopt(stored);
+  });
+
+  const remove = server.addHook("agent.open.before", async ({ request }) => (
+    applySetup(config, request, bridges.open)
+  ));
+  return () => {
+    unsubscribe();
+    remove();
+    bridges.close();
+  };
+}

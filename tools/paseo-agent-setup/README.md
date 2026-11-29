@@ -1,0 +1,94 @@
+# Paseo 统一会话配置
+
+Paseo Profile 保存 LUNO、LENS、FORGE 的角色正文。插件在会话启动时追加同一份共享指令和受管技能索引，并连接配置指定的 MCP 服务。Codex 与 Claude 继续作为 Paseo 的运行时。技能正文与 `references/` 留在 Agent-Sync，模型按索引读取原文。CLI 的技能菜单不会出现这些索引项。
+
+## 界面设置
+
+Paseo「设置 → 插件 → Paseo 统一会话装配」提供 host 设置页，首屏只有共享提示词和 MCP 的逐服务开关。
+保存值写入 daemon 侧设置文档，只覆盖下列字段；未保存或字段缺省时沿用 `agent-setup.json`。
+
+| 字段 | 界面 | 约束 |
+|---|---|---|
+| 共享启动提示词 | 开关 | 默认注入到所有已登记 provider；原文、技能根路径只来自受信配置，界面不可填。已配置的技能索引随共享启动一起生效 |
+| MCP 服务 | 每服务一个开关 | 打开后注入到该服务在受信配置允许的全部 provider，与共享 provider 范围相互独立 |
+| 无认证服务加/改/删 | 折叠表单 | 只接受 https、无 userinfo/query/fragment；无 headers/env/command/argv 字段 |
+| 认证目标、变量名、header/prefix、命令、argv | 只读 | 只从受信配置读，界面不可改 |
+| 认证变量值 | 不提供 | 只显示变量名与固定端点，值从 daemon 启动环境读取 |
+
+「配置来源与范围」默认折叠，展开后显示共享与 MCP 两条 provider 范围、受管检出、技能根和每个服务的
+只读详情（目标、变量名、认证头、传输、注入范围）。
+
+设置页首次打开时用服务端 `setup-metadata` 返回的有效值（受信配置与已保存设置合并后）作表单初值，
+不会从空对象起步；没有受信配置时显示空表单且不装配会话。保存用当前受控快照的 revision，
+并发修改返回冲突并要求重载；连续保存以每次的保存回执为准。
+
+### 旧设置的兼容
+
+- 共享 provider 名单与逐服务 provider 绑定在 schema 里保留为可选字段，只用于读取旧值。
+  新版界面不写这两类字段：共享缺省即全部已登记 provider，MCP 缺省即该服务在受信配置里的全部允许项。
+- 旧版总开关 `mcpEnabled=false` 视为「保存时全部逐项关闭」，会压过同一份快照里的 `enabled:true`，
+  不会因为在新界面打开一项就把其它旧停用服务一起复活。新版保存不写 `mcpEnabled`，以逐项布尔值为准。
+- 初次安装时 host 级 `mcp.enabled=false` 仍让逐项默认全关；受信服务的 `enabled:true` 只有在
+  host 级 MCP 开启时才默认生效。
+- 旧版显式收窄过的 provider 绑定会原样回写，继续按原 allowlist 取交集；等于全部允许项的绑定则省略，
+  重新跟随受信配置。
+
+MCP 名会把 `-` 归一为 `_`，所以 `foo-bar` 与 `foo_bar` 是同一个名字。受信服务优先，客户端条目
+归一后重名会被忽略并通过 `ignored` 回传原因（`id_conflicts_with_trusted_server` /
+`server_name_conflicts`），界面在「服务端未接受的条目」里照实显示，不会覆盖已有服务。
+
+设置 schema 是 strictObject，没有 target/tokenEnv/headers/command/args 键，所以手工 RPC 写入
+同名键会被拒绝；`server/overlay.ts` 合并时也只从受信配置取这些字段。保存后新会话生效，
+正在运行的会话保持原指令。若 daemon 没有自动重载设置订阅，用「重载」按钮或 Paseo 插件页 reload。
+
+## 试用
+
+需要 Paseo 0.18.0 或更高版本。带认证的 MCP 需要 Linux 或 macOS 和 Python 3.8+，且 daemon 和 provider 都可以从 `PATH` 找到 `python3`。
+
+1. 参考 [配置示例](config.example.json)，在测试 daemon 的 home 下创建 `agent-setup.json`。设置实际 provider ID、受管检出、共享指令文件和桥接脚本的绝对路径。共享指令和 MCP 可各自关闭。单个服务可用 `providers` 缩小接收范围，省略则采用顶层名单；共享提示词与 MCP 的范围分别判定。
+2. 需要认证时，将对应变量注入 daemon 的启动环境。配置只保存变量名、非秘密地址和启动参数。`PASEO_AGENT_SETUP_CONFIG` 可指定其他配置文件。使用默认文件时，保存配置后 reload 插件即可应用。
+3. 在启用了可信插件的测试 daemon 上运行 `paseo --home <测试目录> plugin install <本目录绝对路径>`，再用 `paseo --home <测试目录> plugin ls` 确认状态。改配置后对同一 daemon 执行 `plugin reload paseo-agent-setup`。
+4. 给 Codex 与 Claude 使用干净的 provider 家目录，各新建会话核对角色正文、共享指令、技能索引与 MCP 调用。处理完当前 MCP 调用再 reload 或禁用，旧 socket 会随插件关闭。插件禁用后的新会话会停止接收本插件内容。已有会话历史保留原指令。
+
+从与 Profile 同版本的受管检出生成一份公开共享指令，将 stdout 保存到 `startupArtifact`。共享指令更新后重新渲染。已有的 `daemon.appendSystemPrompt` 可继续承载宿主私有指令。
+
+```bash
+python3 -B - /absolute/path/to/agent-sync <<'PY'
+import runpy
+import sys
+from pathlib import Path
+
+checkout = Path(sys.argv[1]).resolve()
+source = checkout / "prompt/LUNO.md"
+renderer = runpy.run_path(checkout / "tools/link-install.py")
+text = renderer["role_startup_text"](
+    source.read_bytes().decode("utf-8"), checkout, source,
+    profile_role=True, profile_body=True,
+)
+sys.stdout.buffer.write(text.encode("utf-8"))
+PY
+```
+
+插件默认跳过后台会话和历史读取。后台共享上下文可通过 `shared.includeBackground` 启用。共享指令或受管核心技能不可用时，会话启动返回错误。
+
+## MCP 认证
+
+无认证服务可使用 `http` 或 `stdio`。带认证的 Streamable HTTP 服务用 `bridge-http`。Paseo 为每个服务在 0700 目录中创建 Unix socket。两种 provider 收到同一个 stdio 客户端的脚本和 socket 路径。只有连接固定上游的 Python worker 接收配置指定的认证变量。变量值留在 daemon 到 worker 的环境传递及上游认证头中。遇到缺变量，跳过相应服务并在插件日志中显示变量名。
+
+出站请求带固定 `User-Agent: Paseo-MCP-Bridge/0.3`；默认的 Python-urllib UA 会被部分服务（如 Exa）直接 403。桥接支持 POST 请求与 JSON 或单次 SSE 响应。长连接推送、GET 事件流和会话恢复暂未实现。桥接会拒绝 HTTP 重定向。部署时用目标服务的 `initialize`、`tools/list` 和实际工具调用验证兼容性。
+
+## 验证
+
+在隔离的 Paseo 0.18.1 上，通过真实 Codex CLI 0.172.0 和 Claude Code 2.1.332 各跑了一次会话。回环测试服务核对了角色正文、共享启动指令、技能索引、认证工具调用与返回。Claude 的工具调用经 Paseo 单次审批。两个 provider 的测试家目录都没有共享提示词或技能链接。
+
+本地开发可运行 `npm install`、`npm run typecheck` 与 `npm test`。`test/settings.test.mjs` 覆盖
+设置 schema 的拒绝面、合并优先级、只读元数据不含认证值和保存后参与下次会话装配。
+
+## 已知限制
+
+- 设置页只在受信配置存在时注册；没有 `agent-setup.json` 时插件保持旧的空行为，不显示设置页。
+- provider 名单与服务 ID 列表来自受信配置，界面不能新增受信服务或改认证目标。
+- 设置页本身是 Paseo 应用内的 React 界面，本轮只在隔离 daemon 上用真实 SDK 验证 RPC、持久化与重载；
+  未在 Paseo 桌面/移动客户端里实际点开该页面截图核对布局。
+- 受信服务的绑定按该服务原许可的 provider 逐项开关，可多选；不在受信许可内的 provider 不能添加。
+

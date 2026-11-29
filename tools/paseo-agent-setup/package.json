@@ -1,0 +1,31 @@
+{
+  "name": "paseo-agent-setup",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "description": "One launch-only plugin for shared startup context, managed-skill index, and deployer-fixed MCP injection.",
+  "files": [
+    "paseo-plugin.json",
+    "README.md",
+    "config.example.json",
+    "index.client.tsx",
+    "index.server.ts",
+    "client/",
+    "server/",
+    "shared/",
+    "bridge/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.18.1",
+    "@types/node": "^22.0.0",
+    "@types/react": "19.2.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "5.9.3",
+    "zod": "4.6.7"
+  }
+}

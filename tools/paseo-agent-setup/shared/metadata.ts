@@ -1,0 +1,88 @@
+import { z } from "zod";
+import { defineRpc } from "@getpaseo/plugin";
+import { ID } from "./settings";
+
+const serverView = z.object({
+  id: z.string(),
+  /** 归一后的 MCP 名：`-` 变 `_`，界面据此提示同名冲突。 */
+  name: z.string(),
+  transport: z.string(),
+  /** 认证服务：只给出变量名与配对目标；变量值永远不经过这里。 */
+  auth: z.object({
+    tokenEnv: z.string(),
+    header: z.string(),
+    prefix: z.string(),
+    url: z.string(),
+  }).nullable(),
+  /** 普通 http/stdio 的目标或启动命令，只供只读核对。 */
+  url: z.string().nullable(),
+  command: z.string().nullable(),
+  /** 该服务原本许可的 provider；设置里的绑定只能取其子集。 */
+  allowedProviders: z.array(z.string()),
+  /** 固定为只可改开关与 provider 绑定；目标、变量、命令都由受信配置决定。 */
+  editable: z.object({ enabled: z.boolean(), providers: z.boolean(), target: z.boolean() }),
+});
+
+/** 设置页提交的完整表单值；等价于保存文档。 */
+const settingsView = z.object({
+  providers: z.array(ID),
+  sharedEnabled: z.boolean(),
+  includeSkillIndex: z.boolean(),
+  mcpEnabled: z.boolean(),
+  servers: z.array(z.object({
+    id: z.string(), enabled: z.boolean(), providers: z.array(z.string()),
+  })),
+  publicServers: z.array(z.object({
+    id: z.string(), enabled: z.boolean(), providers: z.array(z.string()), url: z.string(),
+  })),
+});
+
+/** 只读元数据：受信配置里可公开的部分，加上首次打开设置页所需的有效值。 */
+export const setupMetadataSchema = z.object({
+  providers: z.array(z.string()),
+  effectiveProviders: z.array(z.string()),
+  /** 当前生效的完整设置值：设置页用它作首次表单值，避免表单从空对象起步。 */
+  settings: settingsView,
+  /** 服务端实际忽略的客户端条目，界面照实反馈。 */
+  ignored: z.array(z.object({ id: z.string(), reason: z.string() })),
+  shared: z.object({
+    enabled: z.boolean(),
+    includeSkillIndex: z.boolean(),
+    includeBackground: z.boolean(),
+    /** 受管检出与技能根：daemon 受信配置的固定路径，界面只展示，不可填写。 */
+    checkout: z.string(),
+    skillsRoot: z.string(),
+    configured: z.boolean(),
+  }),
+  mcp: z.object({
+    enabled: z.boolean(),
+    bridgeConfigured: z.boolean(),
+    servers: z.array(serverView),
+  }),
+});
+
+export type SetupMetadata = z.infer<typeof setupMetadataSchema>;
+
+/** 没有受信配置时的空元数据：设置页可用，但没有任何可装配的服务或路径。 */
+export function emptyMetadata(): SetupMetadata {
+  return {
+    providers: [],
+    effectiveProviders: [],
+    settings: {
+      providers: [], sharedEnabled: false, includeSkillIndex: false, mcpEnabled: false,
+      servers: [], publicServers: [],
+    },
+    ignored: [],
+    shared: {
+      enabled: false, includeSkillIndex: false, includeBackground: false,
+      checkout: "", skillsRoot: "", configured: false,
+    },
+    mcp: { enabled: false, bridgeConfigured: false, servers: [] },
+  };
+}
+
+export const setupMetadataRpc = defineRpc({
+  name: "setup-metadata",
+  input: z.object({}),
+  output: setupMetadataSchema,
+});
