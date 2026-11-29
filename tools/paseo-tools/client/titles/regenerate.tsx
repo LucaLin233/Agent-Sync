@@ -204,14 +204,14 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
       badgeSub: { color: accent.mark, fontSize: 9, marginLeft: 1 },
       heading: {
         color: colors.foreground,
-        fontSize: compact ? 20 : 22,
+        fontSize: compact ? 19 : 21,
         lineHeight: compact ? 27 : 29,
         fontWeight: "700" as const,
       },
       context: {
         marginTop: 3,
         color: colors.foregroundMuted,
-        fontSize: 14,
+        fontSize: 13,
         lineHeight: 20,
       },
       card: {
@@ -222,11 +222,11 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
         borderRadius: 12,
         backgroundColor: colors.surface1,
       },
-      cardLabel: { color: colors.foregroundMuted, fontSize: 14, lineHeight: 20 },
+      cardLabel: { color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 },
       cardValue: {
         marginTop: 4,
         color: colors.foreground,
-        fontSize: compact ? 16 : 18,
+        fontSize: compact ? 15 : 17,
         lineHeight: compact ? 23 : 25,
         fontWeight: "600" as const,
       },
@@ -238,13 +238,13 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
       column: { flex: 1, minWidth: 0, gap: 4 },
       sectionTitle: {
         color: colors.foreground,
-        fontSize: 16,
+        fontSize: 15,
         lineHeight: 22,
         fontWeight: "600" as const,
       },
       helper: {
         color: colors.foregroundMuted,
-        fontSize: 14,
+        fontSize: 13,
         lineHeight: 20,
       },
       options: { marginTop: compact ? 7 : 11, gap: compact ? 5 : 7 },
@@ -278,11 +278,11 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
       optionCopy: { flex: 1, minWidth: 0, gap: 2 },
       optionLabel: {
         color: colors.foreground,
-        fontSize: 15,
+        fontSize: 14,
         lineHeight: 21,
         fontWeight: "600" as const,
       },
-      optionMeta: { color: colors.foregroundMuted, fontSize: 14, lineHeight: 20 },
+      optionMeta: { color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 },
       footer: {
         flexDirection: compact ? ("column" as const) : ("row" as const),
         alignItems: compact ? ("stretch" as const) : ("center" as const),
@@ -297,7 +297,7 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
         flexGrow: 1,
         flexBasis: compact ? undefined : 260,
         color: colors.foregroundMuted,
-        fontSize: 14,
+        fontSize: 13,
         lineHeight: 20,
       },
       button: {
@@ -312,7 +312,7 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
       },
       buttonText: {
         color: accent.actionText,
-        fontSize: 15,
+        fontSize: 14,
         lineHeight: 21,
         fontWeight: "700" as const,
         textAlign: "center" as const,
@@ -327,10 +327,10 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
         borderRadius: 9,
         backgroundColor: colors.surface1,
       },
-      noticeTitle: { fontSize: 16, lineHeight: 22, fontWeight: "600" as const },
-      noticeBody: { marginTop: 3, color: colors.foregroundMuted, fontSize: 14, lineHeight: 20 },
-      muted: { color: colors.foregroundMuted, fontSize: 14, lineHeight: 20 },
-      error: { color: colors.statusDanger, fontSize: 14, lineHeight: 20 },
+      noticeTitle: { fontSize: 15, lineHeight: 22, fontWeight: "600" as const },
+      noticeBody: { marginTop: 3, color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 },
+      muted: { color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 },
+      error: { color: colors.statusDanger, fontSize: 13, lineHeight: 20 },
     };
   }, [theme, compact, running, selectedId]);
 
