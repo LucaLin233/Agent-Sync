@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "providers": [
+    "codex-cchp",
+    "claude-cchp",
+    "codex-cch",
+    "claude-cch"
+  ],
+  "shared": {
+    "enabled": true,
+    "checkout": "/home/example/agent-sync",
+    "startupArtifact": "/home/example/.paseo/shared-startup.md"
+  },
+  "mcp": {
+    "enabled": false,
+    "bridgeEntry": "/home/example/agent-sync/tools/paseo-agent-setup/bridge/mcp_http_bridge.py",
+    "servers": {
+      "team-tools": {
+        "enabled": false,
+        "transport": "bridge-http",
+        "url": "https://mcp.example.invalid/mcp",
+        "tokenEnv": "EXAMPLE_MCP_TOKEN"
+      }
+    }
+  }
+}

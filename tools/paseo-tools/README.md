@@ -6,19 +6,17 @@
 
 ## 分支与发布状态
 
-- `main` 是唯一源码主线；后续开发走正常 PR。
-- `paseo` 只是发布指针：当工具箱的某个版本已进 `main` 且通过验收后，才把 `paseo` 快进到该提交；普通 `main` 提交不会自动推进 `paseo`，也不在两边补同一份代码。
-- 只发布已验证的工具箱版本。安装示例里的 `REF` 必须填已核对的、`paseo` 分支上或已合并进 `main` 的完整提交 SHA；本仓库内的候选（例如本地未合并的 worktree）不代表公开部署状态。
-- 三个旧目录（`tools/paseo-chinese-titles`、`tools/paseo-workspace-metrics`、`tools/paseo-daemon-monitor`）已从本分支退役；源码仍在 `main` 历史中，回退与恢复按基线提交 [`cb7acf6`](https://github.com/LucaLin233/Agent-Sync/tree/cb7acf68b3add612da7409ba70ecc6e35bb5044e/tools) 的对应子目录读取。`paseo` 分支只维护这一份合包源码。已按旧 ID 安装的实例按下文迁移。
+- 工具箱的源码和安装版本都从 `main` 取用。改动经验证后通过 PR 合入 `main`；需要固定版本时，将安装示例中的 `REF` 设为已核对的完整提交 SHA。
+- 三个旧目录（`tools/paseo-chinese-titles`、`tools/paseo-workspace-metrics`、`tools/paseo-daemon-monitor`）已退役。回退与恢复可从基线提交 [`cb7acf6`](https://github.com/LucaLin233/Agent-Sync/tree/cb7acf68b3add612da7409ba70ecc6e35bb5044e/tools) 读取对应源码。已按旧 ID 安装的实例按下文迁移。
 
 ## 安装与更新
 
 安装、更新、重载都会写入目标 daemon，视为需要单独确认的操作；先确认目标 daemon、运行 ID 和本次写授权。
 
-首次安装（Git 来源）。跟随 `paseo` 发布分支：
+首次从 `main` 安装：
 
 ```sh
-paseo plugin install github:LucaLin233/Agent-Sync:tools/paseo-tools --id a-paseo-tools --ref paseo
+paseo plugin install github:LucaLin233/Agent-Sync:tools/paseo-tools --id a-paseo-tools --ref main
 ```
 
 要钉住某一个已核对的版本，把分支换成完整提交 SHA：
