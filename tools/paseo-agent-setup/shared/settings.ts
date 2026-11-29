@@ -3,6 +3,8 @@ import { z } from "zod";
 
 /** Provider 与服务 ID 共用同一字符集；只作标识，不授予任何权限。 */
 export const ID = z.string().trim().min(1).max(64).regex(/^[a-z0-9][a-z0-9_-]*$/);
+/** 技能目录名：不含下划线，便于与 MCP 的 `-`/`_` 归一规则区分。 */
+export const SKILL_NAME = z.string().trim().min(1).max(64).regex(/^[a-z0-9][a-z0-9-]*$/);
 /**
  * 客户端可新增的普通服务：只允许 HTTPS 且不含 userinfo。
  * 认证头、变量、命令与参数没有对应字段，所以这条路径无法承载凭据。
@@ -44,7 +46,20 @@ export const agentSetupSettings = defineSettings({
     /** 接收本插件装配的 provider；缺省沿用受信名单，空数组表示全部关闭。 */
     providers: z.array(ID).max(32).optional(),
     sharedEnabled: z.boolean().optional(),
+    /**
+     * 技能索引的独立开关。缺省表示旧版配对语义：索引跟随共享启动且尊重
+     * 受信配置的 `includeSkillIndex`；保存过该字段后两者互不影响。
+     */
+    skillsEnabled: z.boolean().optional(),
+    /** 旧版字段，仅读取；新版用 `skillsEnabled`。 */
     includeSkillIndex: z.boolean().optional(),
+    /** Paseo 管理的导入技能停用名单；缺省表示全部已导入技能启用。 */
+    disabledSkills: z.array(SKILL_NAME).max(64).optional(),
+    /**
+     * 自定义共享启动正文。缺省或空白时回读受信 `startupArtifact`；只替换本插件
+     * 追加的启动段，不改角色 Profile、GLOBAL 或其它 prompt。
+     */
+    sharedPrompt: z.string().max(1048576).optional(),
     mcpEnabled: z.boolean().optional(),
     /** 受信配置里已登记服务的开关与 provider 绑定；未知 ID 在服务端忽略。 */
     servers: z.array(trustedServerSwitch).max(64).optional(),

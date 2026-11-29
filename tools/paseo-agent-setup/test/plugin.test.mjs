@@ -107,3 +107,105 @@ test("受信配置存在时元数据来自文件，设置保存后影响下一�
   const { rm } = await import("node:fs/promises");
   await rm(dir, { recursive: true, force: true });
 });
+
+test("入口级自定义共享正文：随共享开关注入，恢复默认重新回读启动件", async () => {
+  const { mkdir, readFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "paseo-settings-prompt-home-"));
+  const dir = await mkdtemp(join(tmpdir(), "paseo-settings-prompt-"));
+  const startup = join(dir, "startup.md");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你受信正文。");
+  await mkdir(join(home, "managed", "luno-core"), { recursive: true });
+  await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
+  const path = join(dir, "agent-setup.json");
+  await writeFile(path, JSON.stringify({
+    version: 1,
+    providers: ["codex-cchp"],
+    shared: { enabled: true, checkout: join(home, "managed"), skillsRoot: join(home, "managed"), startupArtifact: startup },
+    mcp: { enabled: false },
+  }));
+  process.env.PASEO_AGENT_SETUP_CONFIG = path;
+  process.env.PASEO_HOME = home;
+  const { server, hooks, handlers, listeners } = fakeServer({ sharedEnabled: true, skillsEnabled: false, sharedPrompt: "入口自定义" });
+  const cleanup = contribute(server);
+  // 初始 settings.read() 是异步的；等它应用已保存值后再读入口元数据。
+  await new Promise((resolve) => setImmediate(resolve));
+  const hook = hooks[0][1];
+  const request = () => ({ provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [] });
+
+  const meta = await handlers.get("setup-metadata")({});
+  assert.equal(meta.shared.startup.source, "custom");
+  assert.equal(meta.shared.startup.text, "入口自定义");
+  const custom = await hook({ request: request() });
+  assert.deepEqual(custom.appendSystemPrompt, ["入口自定义"], "自定义只随共享开关注入");
+
+  // 共享关、索引关：自定义不注入，也不影响本应存在的 MCP 空结果。
+  for (const listener of listeners) {
+    await listener({ status: "ready", revision: "r2", values: { sharedEnabled: false, skillsEnabled: false, sharedPrompt: "入口自定义" } });
+  }
+  assert.equal(await hook({ request: request() }), undefined);
+
+  // 恢复默认（显式空串）：再次读取受信启动件，而不是沿用自定义缓存。
+  for (const listener of listeners) {
+    await listener({ status: "ready", revision: "r3", values: { sharedEnabled: true, skillsEnabled: false, sharedPrompt: "" } });
+  }
+  const restored = await hook({ request: request() });
+  assert.deepEqual(restored.appendSystemPrompt, [await readFile(startup, "utf8")]);
+  const after = await handlers.get("setup-metadata")({});
+  assert.equal(after.shared.startup.source, "artifact");
+
+  cleanup();
+  delete process.env.PASEO_AGENT_SETUP_CONFIG;
+  delete process.env.PASEO_HOME;
+  const { rm } = await import("node:fs/promises");
+  await rm(dir, { recursive: true, force: true });
+  await rm(home, { recursive: true, force: true });
+});
+
+test("入口把导入根固定在 Paseo home，导入与删除共用同一技能列表", async (t) => {
+  const { mkdir, readFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "paseo-settings-home-"));
+  const dir = await mkdtemp(join(tmpdir(), "paseo-settings-entry-"));
+  const startup = join(dir, "startup.md");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你测试。");
+  await mkdir(join(home, "managed", "luno-core"), { recursive: true });
+  await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
+  const path = join(dir, "agent-setup.json");
+  await writeFile(path, JSON.stringify({
+    version: 1,
+    providers: ["codex-cchp"],
+    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed"), startupArtifact: startup },
+    mcp: { enabled: false },
+  }));
+  process.env.PASEO_AGENT_SETUP_CONFIG = path;
+  process.env.PASEO_HOME = home;
+  const { server, handlers } = fakeServer({ sharedEnabled: false, skillsEnabled: true });
+  const cleanup = contribute(server);
+  const meta = await handlers.get("setup-metadata")({});
+  const expected = join(home, "paseo-agent-setup", "skills");
+  assert.equal(meta.shared.importedRoot, expected);
+  assert.deepEqual(meta.shared.imported, []);
+
+  const url = "https://raw.githubusercontent.com/example/skills/main/SKILL.md";
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    assert.equal(String(input), url);
+    assert.equal(options.redirect, "error");
+    return new Response("---\nname: entry-skill\ndescription: d\n---\n正文");
+  });
+  const imported = await handlers.get("skills.import")({ url });
+  assert.equal(imported.name, "entry-skill");
+  assert.match(await readFile(join(expected, "entry-skill", "SKILL.md"), "utf8"), /^---\nname: entry-skill/);
+  const after = await handlers.get("setup-metadata")({});
+  assert.deepEqual(after.shared.imported.map((entry) => [entry.name, entry.enabled]), [["entry-skill", true]]);
+
+  await assert.rejects(() => handlers.get("skills.remove")({ name: "luno-core" }),
+    { code: "skill_conflicts_with_managed" });
+  assert.deepEqual(await handlers.get("skills.remove")({ name: "entry-skill" }), { name: "entry-skill" });
+  assert.deepEqual((await handlers.get("setup-metadata")({})).shared.imported, []);
+
+  cleanup();
+  delete process.env.PASEO_AGENT_SETUP_CONFIG;
+  delete process.env.PASEO_HOME;
+  const { rm } = await import("node:fs/promises");
+  await rm(dir, { recursive: true, force: true });
+  await rm(home, { recursive: true, force: true });
+});

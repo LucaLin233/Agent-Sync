@@ -6,6 +6,8 @@ import { CONFIG_PATH_ENV, loadConfig, type SetupConfig } from "./server/config";
 import { applySetup } from "./server/context";
 import { createBridgeSockets } from "./server/socket";
 import { resolveSettings, setupMetadata } from "./server/overlay";
+import { importSkill, removeSkill } from "./server/skills";
+import { importSkillRpc, removeSkillRpc } from "./shared/import";
 import { emptyMetadata, setupMetadataRpc } from "./shared/metadata";
 import { agentSetupSettings, type AgentSetupSettings } from "./shared/settings";
 
@@ -22,7 +24,16 @@ export default function contribute(server: PluginServerContext) {
     return () => {};
   }
 
-  const base: SetupConfig = loadConfig(path);
+  const loaded = loadConfig(path);
+  // 导入技能固定放在 Paseo home 下的本插件专用目录，独立于插件源目录、设置文档
+  // 和受管检出；不嵌套进任何可能由 Paseo 管理的插件目录。
+  const importedSkillsRoot = join(home, "paseo-agent-setup", "skills");
+  const base: SetupConfig = {
+    ...loaded,
+    shared: { ...loaded.shared, importedSkillsRoot },
+  };
+  const importedRoot = importedSkillsRoot;
+  const managedRoot = base.shared.skillsRoot;
   // 受信配置决定桥接脚本与所有认证目标；设置文档改不了它，所以桥接器只建一次。
   const bridges = createBridgeSockets(base.mcp.bridgeEntry);
 
@@ -41,6 +52,9 @@ export default function contribute(server: PluginServerContext) {
   // 保存过的设置值；元数据用它给出当前生效值与首次表单值。
   let stored: AgentSetupSettings = {};
   server.handle(setupMetadataRpc, () => setupMetadata(base, stored));
+  // 导入只接收公开链接，导入根由 daemon 固定；删除只接受已导入目录名。
+  server.handle(importSkillRpc, ({ url }) => importSkill({ managedRoot, importedRoot, url }));
+  server.handle(removeSkillRpc, ({ name }) => removeSkill({ managedRoot, importedRoot, name }));
   void settings.read().then((state) => {
     if (state.status !== "ready") return;
     stored = state.values;

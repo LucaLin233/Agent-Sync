@@ -2,6 +2,7 @@ import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import type { SetupConfig } from "./config";
 import { buildMcpServers } from "./mcp";
 import { listSkills, readStartup, renderIndex } from "./shared";
+import { listImported } from "./skills";
 import type { OpenBridge } from "./socket";
 
 type OpenRequest = Pick<
@@ -19,13 +20,23 @@ export async function applySetup<Request extends OpenRequest>(
 
   const parts: string[] = [];
   const shared = config.shared;
-  if (shared.enabled && config.providers.includes(request.provider)
-      && (!request.background || shared.includeBackground)) {
-    parts.push(readStartup(shared));
+  const inScope = config.providers.includes(request.provider)
+    && (!request.background || shared.includeBackground);
+  if (inScope && (shared.enabled || shared.includeSkillIndex)) {
+    // 两个开关各自决定是否读取对应内容：只开索引时不读启动件，只开启动时
+    // 不枚举技能目录。两开时顺序仍是启动正文在前、索引在后。
+    if (shared.enabled) {
+      parts.push(shared.customStartup ?? readStartup(shared));
+    }
     if (shared.includeSkillIndex) {
-      const skills = listSkills(shared.skillsRoot);
+      // 已配置受管根却读不到时报错，不能静默当作空索引。
+      const skills = listSkills(shared.skillsRoot, { strict: true });
       if (!skills.some((skill) => skill.name === "luno-core")) throw new Error("luno_core_missing");
-      parts.push(renderIndex(shared, skills));
+      const disabled = new Set(shared.disabledSkills);
+      const imported = shared.importedSkillsRoot
+        ? (await listImported(shared.importedSkillsRoot)).filter((skill) => !disabled.has(skill.name))
+        : [];
+      parts.push(renderIndex(shared, skills, imported));
     }
   }
   const servers = request.background ? {} : await buildMcpServers(config, request.provider, openBridge);

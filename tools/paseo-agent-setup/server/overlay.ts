@@ -8,6 +8,9 @@
 import { ConfigError, checkedPublicUrl, serverName, type ServerSpec, type SetupConfig } from "./config";
 import type { AgentSetupSettings } from "../shared/settings";
 import type { SetupMetadata } from "../shared/metadata";
+import { lstatSync } from "node:fs";
+import { readStartup, listSkills } from "./shared";
+
 
 function dedupe(values: readonly string[]): string[] {
   return [...new Set(values)];
@@ -102,13 +105,31 @@ export function resolveSettings(base: SetupConfig, values: AgentSetupSettings): 
     });
   }
 
+  // 旧版只有一对开关：索引跟随共享启动且尊重受信 includeSkillIndex。保存过
+  // `skillsEnabled` 后两项独立；共享可单开、索引可单开，互不读取对方内容。
+  const startupEnabled = values.sharedEnabled ?? base.shared.enabled;
+  const indexEnabled = values.skillsEnabled !== undefined
+    ? values.skillsEnabled
+    : startupEnabled && (values.includeSkillIndex ?? base.shared.includeSkillIndex);
+  if (indexEnabled && !base.shared.skillsRoot) throw new ConfigError("skills_not_configured");
+  // 省略字段表示「不改动」；显式空白才恢复受信启动件，避免旧客户端保存时清掉自定义。
+  // 只按空白判定默认，正文本身不 trim，保留用户写的首尾换行和缩进。
+  const custom = values.sharedPrompt;
+  if (custom !== undefined && Buffer.byteLength(custom, "utf8") > base.shared.maxStartupBytes) {
+    throw new ConfigError("shared_prompt_too_large");
+  }
   const config: SetupConfig = {
     version: 1,
     providers,
     shared: {
       ...base.shared,
-      enabled: values.sharedEnabled ?? base.shared.enabled,
-      includeSkillIndex: values.includeSkillIndex ?? base.shared.includeSkillIndex,
+      enabled: startupEnabled,
+      includeSkillIndex: indexEnabled,
+      // 空白恢复默认：不把默认大段原文固化成设置覆盖。
+      customStartup: custom === undefined
+        ? base.shared.customStartup
+        : (custom.trim() === "" ? null : custom),
+      disabledSkills: dedupe(values.disabledSkills ?? []),
     },
     // 任一服务启用即允许注入；旧总开关 false 下没有显式打开的项时保持全关。
     mcp: { ...base.mcp, enabled: servers.some((spec) => spec.enabled), servers },
@@ -116,7 +137,10 @@ export function resolveSettings(base: SetupConfig, values: AgentSetupSettings): 
   const effective: AgentSetupSettings = {
     providers,
     sharedEnabled: config.shared.enabled,
+    skillsEnabled: config.shared.includeSkillIndex,
     includeSkillIndex: config.shared.includeSkillIndex,
+    sharedPrompt: config.shared.customStartup ?? undefined,
+    disabledSkills: [...config.shared.disabledSkills],
     mcpEnabled: config.mcp.enabled,
     servers: trustedEffective,
     publicServers,
@@ -134,15 +158,79 @@ export function effectiveSettings(base: SetupConfig, values: AgentSetupSettings 
   return resolveSettings(base, values).effective;
 }
 
+/**
+ * 元数据是同步 RPC：已导入根还没建视为空；存在但读不了时返回错误码，
+ * 界面如实显示，不能把已有技能静默当成「没有」。
+ */
+function importedView(importedRoot: string) {
+  if (importedRoot === "") return { imported: [], importedError: null as string | null };
+  try {
+    const info = lstatSync(importedRoot);
+    if (!info.isDirectory() || info.isSymbolicLink()) {
+      return { imported: [], importedError: "import_root_invalid" };
+    }
+  } catch (error) {
+    // 尚未导入时目录不存在，是正常的空列表；其它错误如实上报。
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { imported: [], importedError: null as string | null };
+    }
+    return { imported: [], importedError: "import_root_unreadable" };
+  }
+  try {
+    return {
+      imported: listSkills(importedRoot, { strict: true, rejectSymlinks: true }).map((skill) => ({
+        name: skill.name, path: skill.skillMd, description: skill.description,
+      })),
+      importedError: null as string | null,
+    };
+  } catch (error) {
+    return {
+      imported: [],
+      importedError: error instanceof ConfigError ? error.code : "import_root_unreadable",
+    };
+  }
+}
+
+/**
+ * 设置页要展示的启动正文：自定义优先，否则读受信启动件。只为已配置的宿主返回
+ * 文本；读取失败给错误码，不回半段，也不涉及 GLOBAL 或其它 prompt。
+ */
+function startupView(config: SetupConfig): SetupMetadata["shared"]["startup"] {
+  let defaultText = "";
+  let error: string | null = null;
+  if (config.shared.startupArtifact !== "") {
+    try {
+      defaultText = readStartup(config.shared);
+    } catch (failure) {
+      error = failure instanceof ConfigError ? failure.code : "startup_unreadable";
+    }
+  }
+  if (config.shared.customStartup) {
+    return { source: "custom", text: config.shared.customStartup, defaultText, error };
+  }
+  return { source: "artifact", text: defaultText, defaultText, error };
+}
+
 /** 供 RPC 输出的公开元数据：受信配置里的固定路径、服务目标与变量名，不含任何认证值。 */
 export function setupMetadata(base: SetupConfig, values: AgentSetupSettings = {}): SetupMetadata {
   const resolved = resolveSettings(base, values);
+  const imported = importedView(base.shared.importedSkillsRoot);
+  let managed: SetupMetadata["shared"]["managed"] = [];
+  let managedError: string | null = null;
+  if (base.shared.skillsRoot) {
+    try {
+      managed = listSkills(base.shared.skillsRoot, { strict: true }).map(({ name, description }) => ({ name, description }));
+    } catch {
+      managedError = "skills_root_unreadable";
+    }
+  }
   return {
     providers: [...base.providers],
     effectiveProviders: [...resolved.config.providers],
     settings: {
       providers: [...(resolved.effective.providers ?? [])],
       sharedEnabled: resolved.effective.sharedEnabled ?? false,
+      skillsEnabled: resolved.effective.skillsEnabled ?? false,
       includeSkillIndex: resolved.effective.includeSkillIndex ?? false,
       mcpEnabled: resolved.effective.mcpEnabled ?? false,
       servers: (resolved.effective.servers ?? []).map((entry) => ({
@@ -151,6 +239,8 @@ export function setupMetadata(base: SetupConfig, values: AgentSetupSettings = {}
       publicServers: (resolved.effective.publicServers ?? []).map((entry) => ({
         id: entry.id, enabled: entry.enabled, providers: entry.providers ?? [], url: entry.url,
       })),
+      disabledSkills: [...(resolved.effective.disabledSkills ?? [])],
+      ...(resolved.effective.sharedPrompt === undefined ? {} : { sharedPrompt: resolved.effective.sharedPrompt }),
     },
     ignored: resolved.ignored,
     shared: {
@@ -160,6 +250,17 @@ export function setupMetadata(base: SetupConfig, values: AgentSetupSettings = {}
       checkout: base.shared.checkout,
       skillsRoot: base.shared.skillsRoot,
       configured: base.shared.checkout !== "",
+      startupArtifact: base.shared.startupArtifact,
+      maxStartupBytes: base.shared.maxStartupBytes,
+      startup: startupView(resolved.config),
+      importedRoot: base.shared.importedSkillsRoot,
+      managed,
+      managedError,
+      importedError: imported.importedError,
+      imported: imported.imported.map((skill) => ({
+        ...skill,
+        enabled: !resolved.config.shared.disabledSkills.includes(skill.name),
+      })),
     },
     mcp: {
       enabled: resolved.config.mcp.enabled,

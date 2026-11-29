@@ -6,7 +6,7 @@
  * 静默跳过会让撤掉旧家目录入口后规则凭空消失，这比启动失败更危险。
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigError, type SharedConfig } from "./config";
 
@@ -26,8 +26,9 @@ export interface SkillEntry {
   skillMd: string;
 }
 
-function frontmatter(path: string): { name?: string; description?: string } {
-  const text = readFileSync(path, "utf8");
+/** 只解析 YAML frontmatter 里的 name/description；不带完整 YAML 依赖。接受 CRLF。 */
+export function parseFrontmatter(raw: string): { name?: string; description?: string } {
+  const text = raw.replace(/\r\n/g, "\n");
   if (!text.startsWith("---\n")) return {};
   const end = text.indexOf("\n---", 4);
   if (end < 0) return {};
@@ -44,12 +45,24 @@ function frontmatter(path: string): { name?: string; description?: string } {
   return out;
 }
 
-/** 只读 <skillsRoot>/<name>/SKILL.md 的 frontmatter；目录不存在时返回空列表。 */
-export function listSkills(skillsRoot: string): SkillEntry[] {
+function frontmatter(path: string): { name?: string; description?: string } {
+  return parseFrontmatter(readFileSync(path, "utf8"));
+}
+
+/**
+ * 只读 `<skillsRoot>/<name>/SKILL.md` 的 frontmatter；目录不存在时默认返回空列表。
+ * `strict` 用于导入前的冲突校验：受管根配置后读不到就必须报错，不能默默当作没有技能。
+ * 目录项与 SKILL.md 都跟随软链，和索引实际能读到的名字保持一致。
+ */
+export function listSkills(
+  skillsRoot: string,
+  options: { strict?: boolean; rejectSymlinks?: boolean } = {},
+): SkillEntry[] {
   let names: string[];
   try {
     names = readdirSync(skillsRoot).sort();
   } catch {
+    if (options.strict) throw new ConfigError("skills_root_unreadable");
     return [];
   }
   const entries: SkillEntry[] = [];
@@ -57,10 +70,29 @@ export function listSkills(skillsRoot: string): SkillEntry[] {
     if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) continue;
     const skillMd = join(skillsRoot, name, "SKILL.md");
     try {
-      if (!statSync(skillMd).isFile()) continue;
+      // 导入根由本插件独占创建：其中的技能目录和 SKILL.md 必须是真实对象。
+      // 任何软链或读不了的项都报错，不能当作空、也不能顺着软链读到根外。
+      if (options.rejectSymlinks) {
+        const dir = lstatSync(join(skillsRoot, name));
+        if (!dir.isDirectory() || dir.isSymbolicLink()) throw new ConfigError("import_root_invalid");
+        let file;
+        try {
+          file = lstatSync(skillMd);
+        } catch (error) {
+          // 发布中的空占位目录还没有 SKILL.md：跳过，不把半成品列进索引。
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+          throw new ConfigError("import_root_invalid");
+        }
+        if (!file.isFile() || file.isSymbolicLink()) throw new ConfigError("import_root_invalid");
+      } else if (!statSync(skillMd).isFile()) {
+        continue;
+      }
       const meta = frontmatter(skillMd);
       entries.push({ name: meta.name ?? name, description: meta.description ?? "", skillMd });
-    } catch {
+    } catch (error) {
+      if (options.rejectSymlinks) {
+        throw error instanceof ConfigError ? error : new ConfigError("import_root_invalid");
+      }
       continue;
     }
   }
@@ -72,14 +104,21 @@ function oneLine(text: string, limit: number): string {
   return flat.length > limit ? flat.slice(0, limit - 1) + "…" : flat;
 }
 
-/** 索引只给名字、一行描述和绝对路径。 */
-export function renderIndex(config: SharedConfig, skills: SkillEntry[]): string {
+/** 索引只给名字、一行描述和绝对路径；导入技能单独列出其 Paseo 管理根。 */
+export function renderIndex(config: SharedConfig, skills: SkillEntry[], imported: SkillEntry[] = []): string {
   const lines = [INDEX_HEADER, "", "受管检出（只读）：" + config.checkout, "技能根（只读）：" + config.skillsRoot, ""];
   if (skills.length === 0) {
     lines.push("（技能根下未读到受管技能：按现场核对，不要凭索引假设技能已安装。）");
   } else {
     lines.push("受管技能索引（按需读取完整原文）：");
     for (const skill of skills) {
+      lines.push("- " + skill.name + ": " + skill.skillMd
+        + (skill.description ? " — " + oneLine(skill.description, 160) : ""));
+    }
+  }
+  if (imported.length > 0) {
+    lines.push("", "已导入技能（Paseo 管理，正文按需读取）：");
+    for (const skill of imported) {
       lines.push("- " + skill.name + ": " + skill.skillMd
         + (skill.description ? " — " + oneLine(skill.description, 160) : ""));
     }

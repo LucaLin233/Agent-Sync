@@ -1,7 +1,7 @@
 {
   "id": "paseo-agent-setup",
   "name": "Paseo 统一会话装配",
-  "description": "从 Paseo 统一为选定的 provider 追加共享启动指令和技能索引，并挂载 MCP 服务。",
+  "description": "从 Paseo 统一为选定的 provider 追加共享启动指令和技能索引，导入并管理技能，并挂载 MCP 服务。",
   "requirements": {
     "paseo": ">=0.18.0"
   }

@@ -38,6 +38,12 @@ export interface SharedConfig {
   /** 追加到启动件后的技能索引；关闭后只注入启动件原文。 */
   includeSkillIndex: boolean;
   includeBackground: boolean;
+  /** 设置页自定义的启动段；null 表示回读 startupArtifact。 */
+  customStartup: string | null;
+  /** Paseo home 下本插件专用的导入技能根；由入口注入，不来自受信配置。 */
+  importedSkillsRoot: string;
+  /** 导入技能的停用名单；未列出的默认启用。 */
+  disabledSkills: string[];
 }
 
 export interface McpConfig {
@@ -133,6 +139,9 @@ function parseShared(raw: unknown, providers: string[]): SharedConfig {
       skillsRoot: "",
       includeSkillIndex: false,
       includeBackground: false,
+      customStartup: null,
+      importedSkillsRoot: "",
+      disabledSkills: [],
     };
   }
   const checkout = absolutePath(doc.checkout, "checkout_invalid");
@@ -152,6 +161,9 @@ function parseShared(raw: unknown, providers: string[]): SharedConfig {
     skillsRoot: absolutePath(doc.skillsRoot ?? checkout + "/skills", "skills_root_invalid"),
     includeSkillIndex: bool(doc.includeSkillIndex ?? true, "include_skill_index_invalid"),
     includeBackground: bool(doc.includeBackground ?? false, "include_background_invalid"),
+    customStartup: null,
+    importedSkillsRoot: "",
+    disabledSkills: [],
   };
   if (shared.enabled && providers.length === 0) throw new ConfigError("providers_empty_for_shared");
   return shared;

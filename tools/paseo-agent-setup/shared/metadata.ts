@@ -27,6 +27,7 @@ const serverView = z.object({
 const settingsView = z.object({
   providers: z.array(ID),
   sharedEnabled: z.boolean(),
+  skillsEnabled: z.boolean(),
   includeSkillIndex: z.boolean(),
   mcpEnabled: z.boolean(),
   servers: z.array(z.object({
@@ -35,6 +36,9 @@ const settingsView = z.object({
   publicServers: z.array(z.object({
     id: z.string(), enabled: z.boolean(), providers: z.array(z.string()), url: z.string(),
   })),
+  /** 自定义启动正文；未自定义时省略，保存时也不会把默认原文写回。 */
+  sharedPrompt: z.string().optional(),
+  disabledSkills: z.array(z.string()),
 });
 
 /** 只读元数据：受信配置里可公开的部分，加上首次打开设置页所需的有效值。 */
@@ -53,6 +57,28 @@ export const setupMetadataSchema = z.object({
     checkout: z.string(),
     skillsRoot: z.string(),
     configured: z.boolean(),
+    /** 受信配置的启动件路径，只展示。 */
+    startupArtifact: z.string(),
+    /** 自定义正文与启动件共用的字节上限，来自受信配置。 */
+    maxStartupBytes: z.number(),
+    /** 当前实际注入的启动正文与来源；读取失败时只给错误码，不给半段内容。 */
+    startup: z.object({
+      source: z.enum(["custom", "artifact"]),
+      /** 当前实际注入的正文（自定义优先）。 */
+      text: z.string(),
+      /** 受信启动件原文；用于区分「恢复默认」与真正的自定义，读取失败为空。 */
+      defaultText: z.string(),
+      error: z.string().nullable(),
+    }),
+    /** Paseo 管理的导入技能根；只展示，不接受客户端路径。 */
+    importedRoot: z.string(),
+    managed: z.array(z.object({ name: z.string(), description: z.string() })),
+    managedError: z.string().nullable(),
+    /** 导入根读取失败时的错误码；此时 imported 为空，不代表没有已导入技能。 */
+    importedError: z.string().nullable(),
+    imported: z.array(z.object({
+      name: z.string(), path: z.string(), description: z.string(), enabled: z.boolean(),
+    })),
   }),
   mcp: z.object({
     enabled: z.boolean(),
@@ -69,13 +95,15 @@ export function emptyMetadata(): SetupMetadata {
     providers: [],
     effectiveProviders: [],
     settings: {
-      providers: [], sharedEnabled: false, includeSkillIndex: false, mcpEnabled: false,
-      servers: [], publicServers: [],
+      providers: [], sharedEnabled: false, skillsEnabled: false, includeSkillIndex: false,
+      mcpEnabled: false, servers: [], publicServers: [], disabledSkills: [],
     },
     ignored: [],
     shared: {
       enabled: false, includeSkillIndex: false, includeBackground: false,
-      checkout: "", skillsRoot: "", configured: false,
+      checkout: "", skillsRoot: "", configured: false, startupArtifact: "", maxStartupBytes: 65536,
+      startup: { source: "artifact", text: "", defaultText: "", error: null },
+      importedRoot: "", managed: [], managedError: null, importedError: null, imported: [],
     },
     mcp: { enabled: false, bridgeConfigured: false, servers: [] },
   };

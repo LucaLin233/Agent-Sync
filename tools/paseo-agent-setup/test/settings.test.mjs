@@ -302,7 +302,11 @@ test("旧版全量设置：总开关 false 压过同批 enabled:true，受信与
   const meta = setupMetadata(base, legacy);
   assert.deepEqual(meta.settings.servers.map((entry) => entry.enabled), [false, false]);
   assert.deepEqual(meta.settings.publicServers.map((entry) => entry.enabled), [false]);
-  const offShared = { ...resolved.config, shared: { ...resolved.config.shared, enabled: false } };
+  // 旧配对语义下技能索引随共享启动；直接构造配置时两项都要关，才是旧版「全关」。
+  const offShared = {
+    ...resolved.config,
+    shared: { ...resolved.config.shared, enabled: false, includeSkillIndex: false },
+  };
   assert.equal(await applySetup(offShared, request("codex-cchp"), async () => assert.fail("bridge invoked")),
     undefined);
 });
