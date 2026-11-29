@@ -19,6 +19,22 @@ Paseo「设置 → 插件 → Paseo 统一会话装配」提供 host 设置页�
 「配置来源与范围」是展开/收起动作（不再用开关，避免被误读成生效设置），展开后显示共享与 MCP 两条
 provider 范围、受管检出、技能根和每个服务的只读详情（目标、变量名、认证头、传输、注入范围）。
 
+### 从仓库安装或切换来源
+
+跟随 `paseo` 发布分支，使用固定运行 ID：
+
+```sh
+paseo plugin install github:LucaLin233/Agent-Sync:tools/paseo-agent-setup --id paseo-agent-setup --ref paseo
+```
+
+从本地目录切换前，保存同一 daemon 的 `agent-setup.json` 和该 ID 的设置文档，并记录原目录和启用状态。
+移除本地安装会清除插件设置。用同一 ID 装好 Git 来源后恢复设置，确认 `mcp.bridgeEntry` 指向仓库安装目录下的
+`bridge/mcp_http_bridge.py`，再重载插件。技能导入目录在插件源码目录外，沿用同一个 `PASEO_HOME`。
+
+回读安装来源、分支、提交、运行状态及设置。更新后也核对桥接路径仍对应实际安装目录。
+如需回退，移除 Git 安装，用原 ID 装回原本地目录，恢复设置与桥接路径，然后重载并回读。
+分支维护见 [Paseo 发布说明](../../platforms/paseo/README.md#仓库分支与插件发布)。
+
 ### 共享提示词查看与编辑
 
 在「提示词正文」行点「查看与编辑」可打开编辑窗，查看本插件追加的共享正文。默认正文来自受信配置的启动件
@@ -114,4 +130,3 @@ PY
 - 设置页本身是 Paseo 应用内的 React 界面，本轮只在隔离 daemon 上用真实 SDK 验证 RPC、持久化与重载；
   未在 Paseo 桌面/移动客户端里实际点开该页面截图核对布局。
 - 受信服务的绑定按该服务原许可的 provider 逐项开关，可多选；不在受信许可内的 provider 不能添加。
-
