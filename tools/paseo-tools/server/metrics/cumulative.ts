@@ -1294,16 +1294,19 @@ interface SettingsSnapshot {
   revision: string | null;
 }
 
+/** A settings document this request cannot read stays closed instead of taking the new default. */
+const UNREADABLE_SETTINGS: HomeValues = { cumulativeEnabled: false };
+
 async function readSettingsSnapshot(settings?: CodexHomeSettings): Promise<SettingsSnapshot> {
   if (!settings) return { values: {}, revision: null };
   try {
     const state = await settings.read();
     if (state.status === "ready") return { values: state.values, revision: state.revision ?? null };
-    return { values: {}, revision: state.revision ?? null };
+    return { values: UNREADABLE_SETTINGS, revision: state.revision ?? null };
   } catch {
     // An unreadable setting means no scope; never widen the default.
   }
-  return { values: {}, revision: null };
+  return { values: UNREADABLE_SETTINGS, revision: null };
 }
 
 /** True when the stored settings moved on during this request's async work. */

@@ -3,7 +3,6 @@ import type { ChineseTitlesSettings } from "../../shared/titles/settings";
 
 interface ProviderOverride {
   extends?: string;
-  enabled?: boolean;
   label?: string;
 }
 
@@ -42,25 +41,26 @@ export interface ResolvedTitleProvider {
   provider: string;
   model: string;
   thinkingOptionId?: string;
-  /** `codex` or the alias whose `extends` chain reaches codex. */
+  /** The base provider behind the `extends` chain; only picks native helper options. */
   family: string;
 }
 
-function isCodexFamily(provider: string, overrides: Record<string, ProviderOverride>): boolean {
-  if (provider === "pi") return false;
+/** The base provider an alias derives from; an unknown alias keeps its own id. */
+function providerFamily(provider: string, overrides: Record<string, ProviderOverride>): string {
   let current = provider;
   for (let depth = 0; depth < 6; depth += 1) {
-    if (current === "codex") return true;
     const next = overrides[current]?.extends?.trim();
-    if (!next) return false;
+    if (!next) return current;
     current = next;
   }
-  return false;
+  return current;
 }
 
 function selectModel(models: readonly ProviderModel[], configured: string): ProviderModel | null {
+  // A saved choice keeps running even if it is no longer offered in the picker.
   if (configured) return models.find((model) => model.id === configured) ?? null;
-  return models.find((model) => model.isDefault) ?? models.find((model) => model.isSelectable !== false) ?? models[0] ?? null;
+  const selectable = models.filter((model) => model.isSelectable !== false);
+  return selectable.find((model) => model.isDefault) ?? selectable[0] ?? null;
 }
 
 function thinkingFor(model: ProviderModel, configured: string): string | undefined {
@@ -74,27 +74,33 @@ async function modelsFor(paseo: PaseoApi, provider: string, entry?: ProviderEntr
   return (catalog.models ?? []) as unknown as readonly ProviderModel[];
 }
 
+async function readyEntries(paseo: PaseoApi): Promise<ProviderEntry[]> {
+  const snapshot = await paseo.providers.snapshot();
+  const entries = (snapshot.entries ?? []) as unknown as ProviderEntry[];
+  // Snapshot order is the daemon's provider order (config order among the
+  // enabled providers), so auto-detection keeps the configured sequence.
+  return entries.filter((entry) => entry.enabled !== false && entry.status === "ready");
+}
+
 /**
- * Only Codex providers and aliases whose config override `extends: "codex"`.
- * The daemon's provider snapshot does not expose that family, so the config
- * override record is the authoritative source for aliases such as cchp/gdr.
+ * The provider the helper will run on. A saved provider/model wins; otherwise
+ * the first ready provider with a usable model, in daemon order.
+ *
+ * The only per-provider branch left is the native option set the helper needs
+ * (`options` is validated strictly by each provider), so `family` still reads
+ * the `extends` record — at generation time only.
  */
 export async function resolveTitleProvider(
   paseo: PaseoApi,
   settings: ChineseTitlesSettings,
 ): Promise<ResolvedTitleProvider> {
+  const entries = await readyEntries(paseo);
   const config = await paseo.config.get();
   const overrides = ((config.config.providers ?? {}) as Record<string, ProviderOverride>);
-  const snapshot = await paseo.providers.snapshot();
-  const entries = (snapshot.entries ?? []) as unknown as ProviderEntry[];
-  const ready = entries.filter((entry) => entry.enabled !== false && entry.status === "ready");
 
   if (settings.provider) {
-    const entry = ready.find((candidate) => candidate.provider === settings.provider);
-    if (!entry) throw new Error(`Codex provider ${settings.provider} is not configured or ready.`);
-    if (!isCodexFamily(entry.provider, overrides)) {
-      throw new Error(`Provider ${entry.provider} is not a Codex provider or Codex alias.`);
-    }
+    const entry = entries.find((candidate) => candidate.provider === settings.provider);
+    if (!entry) throw new Error(`Provider ${settings.provider} is not configured, enabled or ready.`);
     const models = await modelsFor(paseo, entry.provider, entry);
     const model = selectModel(models, settings.model);
     if (!model) throw new Error(`Provider ${entry.provider} has no usable model.`);
@@ -102,20 +108,11 @@ export async function resolveTitleProvider(
       provider: entry.provider,
       model: model.id,
       thinkingOptionId: thinkingFor(model, settings.thinkingOptionId),
-      family: "codex",
+      family: providerFamily(entry.provider, overrides),
     };
   }
 
-  const configOrder = Object.keys(overrides);
-  const ordered = [...ready].sort((left, right) => {
-    const leftIndex = configOrder.indexOf(left.provider);
-    const rightIndex = configOrder.indexOf(right.provider);
-    return (leftIndex === -1 ? Number.MAX_SAFE_INTEGER : leftIndex) -
-      (rightIndex === -1 ? Number.MAX_SAFE_INTEGER : rightIndex);
-  });
-
-  for (const entry of ordered) {
-    if (!isCodexFamily(entry.provider, overrides)) continue;
+  for (const entry of entries) {
     const models = await modelsFor(paseo, entry.provider, entry).catch(() => []);
     const model = selectModel(models, settings.model);
     if (!model) continue;
@@ -123,35 +120,22 @@ export async function resolveTitleProvider(
       provider: entry.provider,
       model: model.id,
       thinkingOptionId: thinkingFor(model, settings.thinkingOptionId),
-      family: "codex",
+      family: providerFamily(entry.provider, overrides),
     };
   }
-  throw new Error("No ready Codex provider (or Codex alias) with a usable model is configured.");
+  throw new Error("No ready, enabled provider with a usable model is configured.");
 }
 
-/** Non-secret catalog for the settings screen: ready Codex providers and aliases only. */
+/** Non-secret catalog for the settings screen: ready, enabled providers with selectable models. */
 export async function listTitleProviderOptions(paseo: PaseoApi): Promise<TitleProviderCatalog> {
-  const config = await paseo.config.get();
-  const overrides = (config.config.providers ?? {}) as Record<string, ProviderOverride>;
-  const snapshot = await paseo.providers.snapshot();
-  const entries = (snapshot.entries ?? []) as unknown as ProviderEntry[];
-  const ready = entries.filter((entry) => entry.enabled !== false && entry.status === "ready");
-  const configOrder = Object.keys(overrides);
-  ready.sort((left, right) => {
-    const leftIndex = configOrder.indexOf(left.provider);
-    const rightIndex = configOrder.indexOf(right.provider);
-    return (leftIndex === -1 ? Number.MAX_SAFE_INTEGER : leftIndex) -
-      (rightIndex === -1 ? Number.MAX_SAFE_INTEGER : rightIndex);
-  });
   const providers: TitleProviderCatalog["providers"] = [];
-  for (const entry of ready) {
-    if (!isCodexFamily(entry.provider, overrides)) continue;
+  for (const entry of await readyEntries(paseo)) {
     const models = await modelsFor(paseo, entry.provider, entry).catch(() => []);
     const selectable = models.filter((model) => model.isSelectable !== false);
     if (selectable.length === 0) continue;
     providers.push({
       id: entry.provider,
-      label: entry.label?.trim() || overrides[entry.provider]?.label?.trim() || entry.provider,
+      label: entry.label?.trim() || entry.provider,
       models: selectable.map((model) => ({
         id: model.id,
         label: model.label?.trim() || model.id,

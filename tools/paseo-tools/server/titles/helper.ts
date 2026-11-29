@@ -11,7 +11,7 @@ import {
   sanitizeModelTitle,
 } from "../../shared/titles/title.ts";
 import { helperDirectory, assertPluginPath } from "./state.ts";
-import { resolveTitleProvider } from "./provider.ts";
+import { resolveTitleProvider, type ResolvedTitleProvider } from "./provider.ts";
 
 // Shared with the panel's session filter so the two cannot drift apart.
 import {
@@ -31,6 +31,18 @@ const SYSTEM_PROMPT = [
   "Do not use tools, read or write files, run commands, or ask questions.",
   "Return exactly one short title, without quotes, Markdown, explanations or line breaks.",
 ].join(" ");
+
+/** The naming helper needs no tools; each provider spells that differently. */
+function helperOptions(family: ResolvedTitleProvider["family"]): Record<string, unknown> | null {
+  if (family === "codex") {
+    return { sandbox_mode: "read-only", approval_policy: "never", web_search: "disabled" };
+  }
+  if (family === "claude") {
+    // `--tools ""` removes every built-in tool; the wildcard removes MCP ones.
+    return { extraArgs: { tools: "" }, disallowedTools: ["mcp__*"] };
+  }
+  return null;
+}
 
 /** A conversation excerpt is bounded and redacted by the caller before it gets here. */
 export const CONVERSATION_PROMPT = [
@@ -271,7 +283,7 @@ export function segmentPrompt(input: {
 
 function classify(error: unknown): GenerationErrorCode {
   const message = error instanceof Error ? error.message : String(error);
-  return /provider|no ready codex|not configured|model/i.test(message) ? "provider_unavailable" : "model_failed";
+  return /provider|not configured|model/i.test(message) ? "provider_unavailable" : "model_failed";
 }
 
 interface ModelRun {
@@ -378,17 +390,15 @@ async function runTitleModel(
         source: { kind: "directory", path: directory },
       });
     }
+    // Least privilege, in the selected provider's own option shape: Paseo
+    // validates `options` strictly per provider, so each family gets only the
+    // keys it accepts. Any other provider runs with no helper options.
+    const providerOptions = helperOptions(resolved.family);
     helper = await workspace.agents.create({
       config: {
         provider: `${resolved.provider}/${resolved.model}`,
         systemPrompt: input.systemPrompt,
-        // Least privilege for a naming helper: read-only sandbox, never ask
-        // for approvals, no web search, and no preapproved tools.
-        options: {
-          sandbox_mode: "read-only",
-          approval_policy: "never",
-          web_search: "disabled",
-        },
+        ...(providerOptions ? { options: providerOptions } : {}),
         ...(resolved.thinkingOptionId ? { thinkingOptionId: resolved.thinkingOptionId } : {}),
       },
       title: HELPER_TITLE,

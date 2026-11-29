@@ -50,14 +50,16 @@ function normalizeIds(values: readonly string[] | undefined): string[] {
 }
 
 /**
- * One canonical reading of host settings. `cumulativeEnabled` is the explicit switch;
- * older saved documents fall back to the previous shape, where an allowlist or
- * `allWorkspaces: true` meant the feature was on.
+ * One canonical reading of host settings. `cumulativeEnabled` is the explicit switch.
+ * A document with none of the scope fields is a fresh install: cumulative usage is on
+ * for every workspace. Older saved documents keep the previous shape, where an
+ * allowlist or `allWorkspaces: true` meant on and the legacy off shapes stay off.
  */
 export function effectiveWorkspaceScope(values: WorkspaceSettingsValues = {}): EffectiveWorkspaceScope {
   const ids = normalizeIds(values.workspaceIds);
+  const legacySaved = values.allWorkspaces !== undefined || values.workspaceIds !== undefined;
   const legacyEnabled = values.allWorkspaces === true || ids.length > 0;
-  const enabled = values.cumulativeEnabled ?? legacyEnabled;
+  const enabled = values.cumulativeEnabled ?? (legacySaved ? legacyEnabled : true);
   if (!enabled) return { enabled: false, allWorkspaces: false, workspaceIds: [], error: null };
   if (values.allWorkspaces === true || (values.allWorkspaces !== false && ids.length === 0)) {
     return { enabled: true, allWorkspaces: true, workspaceIds: [], error: null };

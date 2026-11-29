@@ -143,11 +143,11 @@ test("manual truncation never cuts a Latin term and still requires Chinese", () 
   assert.equal(sanitizeConversationTitle("Fix login bug 与 Exa", 4), null);
 });
 
-test("session naming defaults off and provider stays empty for auto detection", () => {
+test("session naming defaults on and provider stays empty for auto detection", () => {
   const parsed = settingsSchema.parse({});
   assert.equal(parsed.autoNameProjects, true);
   assert.equal(parsed.autoNameWorkspaces, true);
-  assert.equal(parsed.autoNameSessions, false);
+  assert.equal(parsed.autoNameSessions, true);
   assert.equal(parsed.provider, "");
   assert.equal(parsed.model, "");
   assert.equal(cleanModelTitle("标题：修复登录"), "修复登录");
@@ -191,7 +191,7 @@ test("plugin storage is scoped by hashed PASEO_HOME, not by the env path", async
   }
 });
 
-test("Codex catalog lists only ready Codex aliases with linked models and thinking options", async () => {
+test("catalog lists ready enabled providers with selectable models and thinking options", async () => {
   const { listTitleProviderOptions } = await import("../../server/titles/provider.ts");
   const paseo = {
     config: { get: async () => ({ config: { providers: { cchp: { extends: "codex", label: "CCHP" }, pi: {} } } }) },
@@ -206,7 +206,7 @@ test("Codex catalog lists only ready Codex aliases with linked models and thinki
     },
   };
   const catalog = await listTitleProviderOptions(paseo);
-  assert.deepEqual(catalog.providers.map((provider) => provider.id), ["cchp"]);
+  assert.deepEqual(catalog.providers.map((provider) => provider.id), ["cchp", "pi"]);
   assert.equal(catalog.providers[0].label, "CCHP host");
   assert.equal(catalog.providers[0].models[0].id, "deepseek-flash");
   assert.deepEqual(catalog.providers[0].models[0].thinkingOptions.map((option) => option.id), ["low", "high"]);

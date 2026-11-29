@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { effectiveWorkspaceScope, workspaceInScope } from "../../shared/metrics/scope.ts";
 
-test("fresh settings default the cumulative feature off", () => {
+test("fresh settings default cumulative usage on for every workspace", () => {
   assert.deepEqual(effectiveWorkspaceScope({}), {
-    enabled: false,
-    allWorkspaces: false,
+    enabled: true,
+    allWorkspaces: true,
     workspaceIds: [],
     error: null,
   });

@@ -158,7 +158,7 @@ function SettingsControls({ settings, theme }: { settings: ReadySettings; theme:
         />
         <SettingsSwitch
           label="累计统计"
-          hint="开启后按 workspace 汇总 Codex 与 Claude 累计缓存率；默认只显示最近样本。"
+          hint="默认开启，按 workspace 汇总 Codex 与 Claude 累计缓存率；关闭后只显示最近样本，服务端也不读取累计数据。"
           value={enabled}
           disabled={settings.saving}
           onValueChange={changeCumulative}

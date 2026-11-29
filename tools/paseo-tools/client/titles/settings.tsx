@@ -72,7 +72,7 @@ export function ChineseTitlesSettingsScreen({ theme }: PluginSurfaceProps) {
   };
 
   const providerOptions = [
-    { value: "", label: "自动选择就绪的 Codex provider" },
+    { value: "", label: "自动选择就绪的 provider" },
     ...(catalog?.providers ?? []).map((provider) => ({ value: provider.id, label: provider.label })),
   ];
   if (values.provider && !providerOptions.some((option) => option.value === values.provider)) {
@@ -98,11 +98,11 @@ export function ChineseTitlesSettingsScreen({ theme }: PluginSurfaceProps) {
   }
   const catalogHint =
     catalogState === "loading"
-      ? "正在读取 daemon 的 Codex provider 目录…"
+      ? "正在读取 daemon 的 provider 目录…"
       : catalogState === "error"
         ? "Provider 目录读取失败；保留已保存值，重新打开设置页可重试。"
         : (catalog?.providers.length ?? 0) === 0
-          ? "当前没有就绪的 Codex provider 或 Codex 别名。"
+          ? "当前没有就绪且有可选模型的 provider。"
           : undefined;
 
   return (
@@ -137,18 +137,18 @@ export function ChineseTitlesSettingsScreen({ theme }: PluginSurfaceProps) {
           />
           <SettingsSwitch
             label="新会话标题"
-            hint="默认关闭；开启前先关闭 Better Paseo「自动优化新任务标题」。"
+            hint="请关闭 Better Paseo 的「自动优化新任务标题」。"
             value={values.autoNameSessions}
             disabled={settings.saving}
             onValueChange={(autoNameSessions) => update({ autoNameSessions })}
           />
         </SettingsCard>
       </SettingsSection>
-      <SettingsSection title="Codex provider 与模型">
+      <SettingsSection title="Provider 与模型">
         <SettingsCard>
           <SettingsSelect
             label="Provider"
-            hint={catalogHint ?? "只列就绪的 Codex 内置或 extends codex 别名。"}
+            hint={catalogHint ?? "只列已就绪、已启用且有可选模型的 provider。"}
             value={values.provider}
             options={providerOptions}
             disabled={settings.saving || catalogState === "loading"}

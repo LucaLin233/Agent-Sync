@@ -13,7 +13,7 @@ export const metricsSettings = defineSettings({
     codexHome: z.string().trim().min(1).optional(),
     /** Optional daemon-local Claude config dir (CLAUDE_CONFIG_DIR). Empty means auto-discover. */
     claudeHome: z.string().trim().min(1).optional(),
-    /** Explicit cumulative switch. Missing documents fall back to the legacy allowlist. */
+    /** Explicit cumulative switch. A missing document means on for every workspace. */
     cumulativeEnabled: z.boolean().optional(),
     /** Legacy unrestricted switch kept for saved documents and the advanced UI. */
     allWorkspaces: z.boolean().optional(),

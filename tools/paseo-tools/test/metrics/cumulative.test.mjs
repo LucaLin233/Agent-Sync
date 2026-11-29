@@ -276,7 +276,7 @@ test("workspace allowlist refuses other workspaces before reading sessions", asy
   assert.equal(result.error, "当前 workspace 不在本机累计用量允许范围");
 });
 
-test("no configured workspace allowlist disables cumulative reads", async (t) => {
+test("a fresh document covers every workspace without an allowlist", async (t) => {
   clearCumulativeCaches();
   const root = await makeRoot(t);
   const result = await collectCumulativeUsage(
@@ -284,8 +284,8 @@ test("no configured workspace allowlist disables cumulative reads", async (t) =>
     paseoFor([snapshot("agent-a", uuid(1))]),
     { codexHome: root },
   );
-  assert.equal(result.eligible, 0);
-  assert.equal(result.error, "累计统计未启用");
+  assert.equal(result.eligible, 1);
+  assert.equal(result.error, null);
 });
 
 test("a same-length in-place replacement is parsed again", async (t) => {
@@ -472,15 +472,15 @@ test("allWorkspaces still rejects agents from another workspace and background a
   assert.equal(result.cachedInputTokens, 50);
 });
 
-test("scope reports all mode and keeps the old empty default closed", async () => {
+test("scope reports all mode, and a fresh document also covers every workspace", async () => {
   const open = await workspaceScope(settingsFor({ allWorkspaces: true }));
   assert.equal(open.allWorkspaces, true);
   assert.equal(open.enabled, true);
   assert.equal(open.error, null);
-  const closed = await workspaceScope(settingsFor({}));
-  assert.equal(closed.enabled, false);
-  assert.equal(closed.allWorkspaces, false);
-  assert.equal(closed.error, null);
+  const fresh = await workspaceScope(settingsFor({}));
+  assert.equal(fresh.enabled, true);
+  assert.equal(fresh.allWorkspaces, true);
+  assert.equal(fresh.error, null);
 });
 
 test("the explicit switch stops reads even when the old allowlist remains", async (t) => {
@@ -505,7 +505,7 @@ test("the explicit switch stops reads even when the old allowlist remains", asyn
   assert.equal(refreshes, 0);
 });
 
-test("legacy settings stay enabled, and a fresh document stays off", async (t) => {
+test("legacy settings stay enabled, and a fresh document takes the new on default", async (t) => {
   clearCumulativeCaches();
   const root = await makeRoot(t);
   const legacy = await collectCumulativeUsage(
@@ -520,7 +520,8 @@ test("legacy settings stay enabled, and a fresh document stays off", async (t) =
     paseoFor([snapshot("agent-a", uuid(1))]),
     { codexHome: root, settings: settingsFor({}) },
   );
-  assert.equal(fresh.error, "累计统计未启用");
+  assert.equal(fresh.error, null);
+  assert.equal(fresh.eligible, 1);
 });
 
 test("the settings stream survives until release and unsubscribes once", async () => {
@@ -815,7 +816,7 @@ test("turn output stays gated by the cumulative switch and Codex marker", async 
   const disabled = await collectTurnOutput(
     { workspaceId: WS, agentId: "agent-a" },
     paseoFor([snapshot("agent-a", a)]),
-    { codexHome: root },
+    { codexHome: root, cumulativeEnabled: false },
   );
   assert.equal(disabled.reason, "scope");
   const unsupported = await runTurn(root, [snapshot("agent-other", a, {

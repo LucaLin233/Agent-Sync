@@ -19,14 +19,15 @@ export const settingsSchema = z.object({
     .describe("工作区收到首个真实任务时生成一次中文标题；只改显示覆盖，不改分支或目录。"),
   autoNameSessions: z
     .boolean()
+    .default(true)
     .catch(false)
-    .describe("默认关闭。开启后新建普通会话收到首个真实任务时生成一次中文标题；请先关闭 Better Paseo 的自动优化新任务标题。"),
+    .describe("新建普通会话收到首个真实任务时生成一次中文标题。"),
   provider: z
     .string()
     .trim()
     .max(120)
     .catch("")
-    .describe("留空自动选择 daemon 已就绪的 Codex provider 或其别名（extends codex）。只允许 Codex 系列。"),
+    .describe("留空按 daemon provider 顺序选择首个有可用模型的已就绪 provider。"),
   model: z
     .string()
     .trim()
