@@ -52,10 +52,10 @@ paseo plugin install github:LucaLin233/Agent-Sync:tools/paseo-chinese-titles --i
 
 Paseo 的插件设置按**插件 ID** 分目录存放（`plugin-settings/<插件ID>/<设置ID>.json`），所以旧插件保存的设置不会自动被新插件读到；新插件从默认值开始，需要重新填写：
 
-1. 先记下旧插件里需要保留的值（中文标题的 provider/模型/长度、工作区用量的累计范围与 Codex/Claude home、宿主机资源的采样间隔），再停用旧的三个插件，避免同一 daemon 上两套标题逻辑并发写同一个标题。
-2. 安装 `a-paseo-tools`，在设置页逐项打开总开关并填回上述值。三项总开关默认关闭。
+1. 记录旧安装的实际运行 ID、启用状态和各项设置，再停用要迁移的旧插件。迁移中文标题期间暂停新建项目、工作区和会话，以及新的会话轮次。
+2. 安装 `a-paseo-tools`。在设置页填回旧设置，再打开原本启用的模块。工作区用量先恢复旧的累计开关、workspace 范围和数据根。中文标题的模型列表如需在开启后加载，在恢复日常使用前填回并核对。
 3. 中文标题的插件数据在 `$HOME/.paseo/plugin-data/paseo-chinese-titles/daemons/<哈希>/state.json`（`plugin-data` 与 `plugin-settings` 是两个目录）。新插件沿用同一路径与同一哈希命名空间，只要 daemon 的 `PASEO_HOME` 字符串不变，已生成的中文标题和已消耗的重试次数都保留，不需要迁移。改 `PASEO_HOME` 写法会改变命名空间，那时按旧中文标题插件 README（[基线版本](https://github.com/LucaLin233/Agent-Sync/blob/cb7acf68b3add612da7409ba70ecc6e35bb5044e/tools/paseo-chinese-titles/README.md)）的步骤手工复制。
-4. 旧插件与它的设置文件先保留，确认新插件工作正常后再移除旧插件；旧设置目录不删除即可作为回滚依据。
+4. 回滚期间保留停用的旧安装及其设置。Paseo 移除插件时会删除该安装的设置；确认不再使用原安装回滚后再移除。
 
 ## 设置页
 
