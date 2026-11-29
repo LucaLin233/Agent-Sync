@@ -1,11 +1,13 @@
 # Agent-Sync
 
-LUNO 提示词、技能与子代理的版本化资产。Minis 与已授权宿主 CLI 是运行端，仓库是管理落点；合并不等于部署，`present` 不等于已回读。记忆各端自持。
+Agent-Sync 管理 LUNO 提示词、技能与子代理，并提供 Minis 验收工具、宿主端安装器和 Paseo 工具箱。Minis 与已授权宿主 CLI 是运行端，记忆各端自持。部署状态以各端实际回读为准。
 
 ## 入口与许可
 
 - `AGENTS.md`：仓库工作入口；`prompt/`、`skills/`、`subagents/`：受管资产。
 - `tools/sync-targets.json`：对象身份、资源与落点的唯一登记；`PENDING.md`：活动未决项。
+- 平台部署见 [Paseo 宿主配置](platforms/paseo/README.md) 和 [原生 Codex 安装](#独立原生-codex01700)。
+- [Paseo 工具箱](#paseo-工具箱) 提供中文标题、工作区用量和宿主机资源。观测台报告与反馈使用[观测台窄入口](#观测台窄入口)。
 - 根 `LICENSE`（MIT，Copyright (c) 2026 LucaLin233）仅覆盖自有内容；第三方版权、固定版本、取材边界见 `skills-sources.md`，完整许可随技能包分发，不以根许可替代。Surge 官方原件和 logo 不分发，其边界见 `skills/luno-surge/references/SOURCE.md`。
 - 内置技能不是同步对象；模型分组、记忆、设备与环境配置不在备份范围。
 
@@ -255,6 +257,12 @@ GLOBAL 更新需重新 apply/check；没有私人复制授权或完整前态时�
 ## Paseo 共享角色体系
 
 `platforms/paseo/config.example.json` 是 CCHP 和 CCH 两组、四个 provider 和六条角色 Profile 的配置示例。部署、验收与恢复见 [Paseo 官方原版部署](platforms/paseo/README.md)，本端角色派发按 [Paseo 运行端规则](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)。
+
+## Paseo 工具箱
+
+`a-paseo-tools` 在每个 daemon 上作为一个插件安装和更新。中文标题、工作区用量和宿主机资源各有自己的启用开关，在插件设置中统一管理。
+
+工具箱源码在 `main` 开发，通过普通 PR 合入。发布时将 `paseo` 分支快进到包含工具箱改动且已验证的 `main` 提交。其他仓库提交照常合入 `main`，工具箱发布分支留在上一个版本。安装时选择 `--ref paseo` 跟随发行版，或用已核对的完整提交 SHA 固定版本。安装、旧设置迁移与回滚见[工具箱 README](tools/paseo-tools/README.md)。
 
 ## 测试与历史
 
