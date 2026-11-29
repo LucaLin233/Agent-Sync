@@ -82,8 +82,10 @@
         "label": "Claude Code · CCHP",
         "env": {
           "CLAUDE_CONFIG_DIR": "/home/example/agent/claude-home",
-          "ANTHROPIC_BASE_URL": "https://cchp.example.invalid"
-        }
+          "ANTHROPIC_BASE_URL": "https://cchp.example.invalid",
+          "CLAUDE_CODE_DISABLE_WORKFLOWS": "1"
+        },
+        "disallowedTools": ["Agent", "Task", "Workflow"]
       },
       "codex-cch": {
         "extends": "codex",
@@ -100,8 +102,10 @@
         "command": ["/home/example/agent/bin/claude-cch"],
         "env": {
           "CLAUDE_CONFIG_DIR": "/home/example/agent/claude-home",
-          "ANTHROPIC_BASE_URL": "https://cch.example.invalid"
-        }
+          "ANTHROPIC_BASE_URL": "https://cch.example.invalid",
+          "CLAUDE_CODE_DISABLE_WORKFLOWS": "1"
+        },
+        "disallowedTools": ["Agent", "Task", "Workflow"]
       },
       "claude": {"enabled": false, "command": ["/home/example/agent/bin/claude-cchp"]},
       "codex": {"enabled": false},

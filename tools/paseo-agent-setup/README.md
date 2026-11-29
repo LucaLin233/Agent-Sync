@@ -1,6 +1,6 @@
 # Paseo 统一会话配置
 
-Paseo Profile 保存 LUNO、LENS、FORGE 的角色正文。插件在会话启动时追加同一份共享指令和受管技能索引，并连接配置指定的 MCP 服务。Codex 与 Claude 继续作为 Paseo 的运行时。技能正文与 `references/` 留在 Agent-Sync，模型按索引读取原文。CLI 的技能菜单不会出现这些索引项。
+本插件是 Paseo 现行中央部署的会话装配入口。Paseo Profile 保存角色来源：两条 LUNO 是精确单句声明 `受管会话角色：LUNO。`，四条 LENS/FORGE 是渲染出的完整形态；插件在会话启动时追加共享启动件和受管技能索引，并连接受信配置指定的 MCP 服务。LUNO 正文由共享启动件提供，启动件从 `prompt/LUNO.md` 渲染，含角色限定后的 LUNO 全文，不带私人 GLOBAL；GLOBAL 仍只在 `daemon.appendSystemPrompt`。Codex 与 Claude 继续作为 Paseo 的运行时。技能正文与 `references/` 留在 Agent-Sync，模型按索引读取原文。CLI 的技能菜单不会出现这些索引项。
 
 ## 界面设置
 
@@ -41,7 +41,7 @@ paseo plugin update paseo-agent-setup --ref main
 在应用更新前核对预览目标的提交，也可以将 `main` 换成已核对的完整提交 SHA。应用后回读提交与运行状态，
 核对桥接路径仍指向实际安装目录。有路径变化时先更新 `mcp.bridgeEntry`，再重载和回读。
 如需回退，移除 Git 安装，用原 ID 装回原本地目录，恢复设置与桥接路径，然后重载并回读。
-分支维护见 [Paseo 发布说明](../../platforms/paseo/README.md#仓库分支与插件发布)。
+分支维护见 [Paseo 发布说明](../../platforms/paseo/README.md#仓库分支与插件发布)。部署布局、角色分工、运行时原生委派禁用和更新/回滚见 [现行部署（插件模式）](../../platforms/paseo/README.md#现行部署插件模式)。
 
 ### 共享提示词查看与编辑
 
@@ -96,7 +96,7 @@ MCP 名会把 `-` 归一为 `_`，所以 `foo-bar` 与 `foo_bar` 是同一个名
 3. 在启用了可信插件的测试 daemon 上运行 `paseo --home <测试目录> plugin install <本目录绝对路径>`，再用 `paseo --home <测试目录> plugin ls` 确认状态。改配置后对同一 daemon 执行 `plugin reload paseo-agent-setup`。
 4. 给 Codex 与 Claude 使用干净的 provider 家目录，各新建会话核对角色正文、共享指令、技能索引与 MCP 调用。处理完当前 MCP 调用再 reload 或禁用，旧 socket 会随插件关闭。插件禁用后的新会话会停止接收本插件内容。已有会话历史保留原指令。
 
-从与 Profile 同版本的受管检出生成一份公开共享指令，将 stdout 保存到 `startupArtifact`。共享指令更新后重新渲染。已有的 `daemon.appendSystemPrompt` 可继续承载宿主私有指令。
+从与 Profile 同版本的受管检出生成一份公开共享指令，将 stdout 保存到 `startupArtifact`。共享指令更新后重新渲染：插件 Git 更新、受管检出快进或只跑 `--check` 都不代替这一步。若所选版本不改渲染相关输入且现场制品哈希恰等于该版本渲染结果，可以只做验收；否则新会话会继续读取旧启动件。配置启用 `startupSha256` 时，替换制品必须在同一次写入中更新摘要，再 reload 并回读；只换文件不同步摘要会按 `startup_sha_mismatch` 拒绝，回退时也须把制品和摘要成对恢复为旧值。已有的 `daemon.appendSystemPrompt` 可继续承载宿主私有指令。
 
 ```bash
 python3 -B - /absolute/path/to/agent-sync <<'PY'
