@@ -786,7 +786,9 @@ module.main(sys.argv[2:])
                 self.assertEqual(fragment["env"], {
                     "CLAUDE_CONFIG_DIR": "/home/example/agent/claude-home",
                     "ANTHROPIC_BASE_URL": "https://" + gateway + ".example.invalid",
+                    "CLAUDE_CODE_DISABLE_WORKFLOWS": "1",
                 })
+                self.assertEqual(fragment["disallowedTools"], ["Agent", "Task", "Workflow"])
         self.assertTrue(gateways)
         for runtimes in gateways.values():
             self.assertEqual(runtimes, {"codex", "claude"})

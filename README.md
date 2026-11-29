@@ -6,8 +6,8 @@ Agent-Sync 管理 LUNO 提示词、技能与子代理，并提供 Minis 验收�
 
 - `AGENTS.md`：仓库工作入口；`prompt/`、`skills/`、`subagents/`：受管资产。
 - `tools/sync-targets.json`：对象身份、资源与落点的唯一登记；`PENDING.md`：活动未决项。
-- 平台部署见 [Paseo 宿主配置](platforms/paseo/README.md) 和 [原生 Codex 安装](#独立原生-codex01700)。
-- [Paseo 工具箱](#paseo-工具箱) 提供中文标题、工作区用量和宿主机资源。观测台报告与反馈使用[观测台窄入口](#观测台窄入口)。
+- Paseo 现行中央部署见 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式)；宿主安装器流程见 [Paseo 宿主配置](platforms/paseo/README.md) 和 [原生 Codex 安装](#独立原生-codex01700)，后者用于独立原生 CLI 与历史迁移，不是现行插件会话装配步骤。
+- [Paseo 工具箱](tools/paseo-tools/README.md) 提供中文标题、工作区用量和宿主机资源。观测台报告与反馈使用[观测台窄入口](#观测台窄入口)。
 - 根 `LICENSE`（MIT，Copyright (c) 2026 LucaLin233）仅覆盖自有内容；第三方版权、固定版本、取材边界见 `skills-sources.md`，完整许可随技能包分发，不以根许可替代。Surge 官方原件和 logo 不分发，其边界见 `skills/luno-surge/references/SOURCE.md`。
 - 内置技能不是同步对象；模型分组、记忆、设备与环境配置不在备份范围。
 
@@ -175,18 +175,20 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 写前选明确历史旧提交，写后选合并提交并重新观察。不得拿旧投影冒充写后结果；字节等价的不同提交、伪造且一致的标签不能据此识别。失败不自动重试、采集、修复或改权限。
 
-## 宿主端安装（npm 安装、systemd 托管的 Paseo 与 Codex）
+## 宿主端安装（安装器：独立原生 CLI 与历史迁移）
+
+本节沿用 npm 安装、systemd 托管布局，是安装器的独立原生 CLI 与历史迁移/回退流程，不描述现行 Paseo 插件中央部署。现行布局的共享提示词、技能索引和 MCP 由 `paseo-agent-setup` 插件装配，见 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式)；不要在本布局按本节重建 Codex `AGENTS.md`、Claude `CLAUDE.md` 或原生角色注册，也不要把同一 MCP 再登记到 provider 原生配置。独立原生 CLI 仍按本节使用安装器，规则不受插件模式影响。
 
 宿主端是 npm 安装并由 systemd 托管的 Paseo；Codex 作为 provider 进程在运行用户下启动。仓库不提供容器构建路径，也不假定部署目录、用户名或镜像布局。规则与流程按 `skills/luno-core/references/sync.md`〔分支 sync-host〕，各端机制见 `skills/luno-platform/references/runtime-host.md`、`runtime-codex.md`、`runtime-paseo.md`。下文 `<home>` 是核实后的受管安装根（安装器的 `--home`，不必然等于 Paseo data home 或 systemd 的工作目录），`<checkout>` 是受管检出，`<prefix>` 是隔离安装前缀；它们都是占位符，实际值按当次现场读取，不写进仓库。已核部署由活动 systemd 单元经 Node/mise 启动。具体用户、安装前缀、Paseo 版本、HOME 与 Paseo data home 以现场读取为准。除只读取证外，命令都以实际运行用户执行；需要提权或切换系统单元的动作另按授权进行。
 
 1. **核实实际入口**：只读核对活动 systemd 单元的实际用户、`ExecStart`、环境和工作目录，确认进程实际加载的 `@getpaseo/cli` 与 `@getpaseo/server` 来自同一安装前缀且版本一致，记录可恢复的旧程序入口、配置和登录态位置。不要只凭 `which`、全局 npm 清单或包目录推定实际加载。
-2. **隔离原版实例**：在独立 npm `<prefix>` 安装与目标 daemon 同版本的 `@getpaseo/cli` 和 `@getpaseo/server`，回读两者版本一致。配置示例曾在 Paseo 0.17.4 核验。在目标版本上用独立 `PASEO_HOME`、回环端口和临时 HOME 启动隔离 daemon，`CODEX_HOME`、`CLAUDE_CONFIG_DIR` 也指向临时目录，不继承交互 shell 的取值；不原地改写现役前缀，也不在这步切换 systemd。原版不需要补丁或插件。
+2. **隔离原版实例**：在独立 npm `<prefix>` 安装与目标 daemon 同版本的 `@getpaseo/cli` 和 `@getpaseo/server`，回读两者版本一致。配置示例曾在 Paseo 0.17.4 核验。在目标版本上用独立 `PASEO_HOME`、回环端口和临时 HOME 启动隔离 daemon，`CODEX_HOME`、`CLAUDE_CONFIG_DIR` 也指向临时目录，不继承交互 shell 的取值；不原地改写现役前缀，也不在这步切换 systemd。现行插件布局的隔离验收另按〈现行部署（插件模式）〉；本节其余步骤只服务安装器布局。
 3. **受管检出**：以运行用户 `git clone https://github.com/LucaLin233/Agent-Sync.git <checkout>`；之后只快进到已合并的 main（升级失败时的回退见第 10 步），不在其中编辑。
-4. **GLOBAL 副本或 daemon 范围来源**：默认内嵌模式把 Minis `GLOBAL.md` 整份复制到 `<home>/.luno/memory/GLOBAL.md`（属主为运行用户，权限 600）；缺这个文件时安装器在预检阶段报错，不做任何写入。以后 GLOBAL 更新时，复制后再运行一次 `--apply` 与 `--check`，重新生成 Codex 常驻文件。已选 daemon 模式时改用单端选项（见下文〈Codex GLOBAL 来源〉），不再要求私人副本。宿主经验日志的创建、检索和共享见 [宿主端记忆入口](skills/luno-platform/references/runtime-host.md#记忆入口)。
-5. **安装与核对**：以运行用户执行 `python3 -B <checkout>/tools/link-install.py --checkout <checkout> --home <home> --ends codex`。使用 daemon 范围 GLOBAL 时再加 `--codex-global-source paseo-append-system-prompt`。先用默认模式看计划，再加 `--apply` 应用，最后用 `--check` 回读。示例的六条 Codex Profile 共用配置中的主 Codex 家目录。既有角色家目录中的会话和登录态由原安装保留。安装器只处理受管入口，遇到占位、非受管软链或 `AGENTS.override.md` 时会停止。中断残留见报告的 `residue`，需核对归属后再处理。
+4. **GLOBAL 副本或 daemon 范围来源**：现行插件布局跳过本步；如启用私人 GLOBAL，仍只经 `daemon.appendSystemPrompt` 提供，插件启动件不内嵌它。仅独立原生 CLI 或历史安装器布局才需要这里的副本：默认内嵌模式把 Minis `GLOBAL.md` 整份复制到 `<home>/.luno/memory/GLOBAL.md`（属主为运行用户，权限 600）；缺这个文件时安装器在预检阶段报错，不做任何写入。以后 GLOBAL 更新时，复制后再运行一次 `--apply` 与 `--check`，重新生成 Codex 常驻文件。已选 daemon 模式时改用单端选项（见下文〈Codex GLOBAL 来源〉），不再要求私人副本。宿主经验日志的创建、检索和共享见 [宿主端记忆入口](skills/luno-platform/references/runtime-host.md#记忆入口)。
+5. **安装与核对**（安装器布局）：以运行用户执行 `python3 -B <checkout>/tools/link-install.py --checkout <checkout> --home <home> --ends codex`。现行插件布局跳过本步，不要用它重建 `AGENTS.md` 或原生角色注册。使用 daemon 范围 GLOBAL 时再加 `--codex-global-source paseo-append-system-prompt`。先用默认模式看计划，再加 `--apply` 应用，最后用 `--check` 回读。示例的六条 Codex Profile 共用配置中的主 Codex 家目录。既有角色家目录中的会话和登录态由原安装保留。安装器只处理受管入口，遇到占位、非受管软链或 `AGENTS.override.md` 时会停止。中断残留见报告的 `residue`，需核对归属后再处理。
 6. **登录**：在主 Codex 家目录中配置两个网关。Claude Code 的家目录与鉴权按各 provider 的实际启动参数配置，家目录布局见 [Paseo 官方原版部署](platforms/paseo/README.md#家目录布局)。使用 `env_key` 的上游沿用获准的环境注入，使用登录态时以运行用户执行 `codex login`。
-7. **paseo 配置**：按 [Paseo 官方原版部署](platforms/paseo/README.md) 合并 `platforms/paseo/config.example.json` 中的 MCP 和 provider 条目并替换占位值，按 ID 处理角色 Profile：现役同 ID 的 Profile 只把 `systemPrompt` 换成用受管检出运行 `python3 -B <受管检出>/tools/link-install.py --checkout <受管检出> --render-paseo-profile-prompts cchp cch` 得到的完整形态（声明、两个 LF、角色正文），保留现役 `provider`、`model`、`modeId`、`thinkingOptionId`、`options`，示例里的 Codex 取值不覆盖现役 Claude 设置；示例中新增的 Profile 也把 `systemPrompt` 写成渲染输出的完整形态，示例里的单句声明只作兼容参考；移除退役的 GDR 角色 Profile，保留其余 Profile；`daemon.appendSystemPrompt` 不来自示例，Codex 单端显式模式下的私人字段按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 维护、角色启动段由受管生成入口渲染，派发契约见 [Paseo 派发通道](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)。不要把示例整表覆盖现有配置；监听地址、systemd 环境、登录态和其他 MCP 设置保持现值。合并后按安装版支持的入口运行 `paseo reload`。Relay 是可选入口，部署不依赖它；需要手机经 Relay 连接时再运行 `paseo daemon pair --relay`。仓库根的 `paseo.json` 提供 worktree 初始化检查，以及 `smoke`、`select` 两个测试脚本。开始前确保 Paseo 进程的 `PATH` 能找到装有 PyYAML 的 Python 3.11+。各命令用 `env -i` 保留 `PATH`，测试还传入解析后的临时目录路径，在 macOS 上可处理系统的 `/tmp` 软链。
-8. **隔离实例验收**：在隔离实例上确认技能可以列出；核对 CCHP 和 CCH 的四个 provider 与六条角色 Profile，按 [Paseo 运行端规则](skills/luno-platform/references/runtime-paseo.md#派发通道) 回读实际 provider、模型和权限模式，并核对每条 Profile 的 `systemPrompt` 逐字等于渲染输出（Paseo 保存和加载会 trim，渲染值首尾无空白；迁移期可暂时等于旧形态单句声明）。在获准的新会话中从桌面和 MCP 实际选用该 Profile，确认渲染值经创建请求原样注入并在新会话生效，注入 Profile 完整形态时 LENS/FORGE 不再另读原文、LUNO 的职责段只适用一次；不在启动前假定生效。选择 Claude Code 作为角色 provider 时，先在宿主侧核实该 provider 配置目录的公开 `CLAUDE.md` 是否存在：存在时同时核对启动段与注入正文；缺失时按 [单次发布的切换与回退](platforms/paseo/README.md#单次发布的切换与回退) 第 6 步验证注入正文及等效受管共享指令。草稿 Speed 只查能力。此步不动现役 systemd。
+7. **paseo 配置**：provider、Profile、`daemon.mcp` 和 `daemon.appendSystemPrompt` 的合并与回读步骤只在 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式) 维护，本节不重复；安装器布局同样保留现役 `provider`、模型、模式和 MCP，不整表覆盖。合并后按安装版支持的入口运行 `paseo reload`，Relay 只在需要手机经 Relay 连接时另运行 `paseo daemon pair --relay`。仓库根的 `paseo.json` 提供 worktree 初始化检查，以及 `smoke`、`select` 两个测试脚本。
+8. **隔离实例验收**：安装器布局在隔离实例上确认技能可以列出，并按 [现行部署的现场验收](platforms/paseo/README.md#现行部署插件模式) 核对 Profile、角色声明与运行时入口；此步不动现役 systemd。插件布局的验收同样按该节执行。
 9. **可恢复切换与回读**：隔离实例验收通过后，在同一维护窗口暂停新会话，把现役实例的 Paseo 配置切到已验证的官方配置；原版程序沿用，不替换成补丁包。reload/重启后回读实际加载的包版本、配置、工作目录及全部已授权接收端，再做最小新会话验收。失败时按 [Paseo 回退说明](platforms/paseo/README.md#隔离与前态) 恢复原配置，以及迁移时退役的原程序入口和共享插件，再重新回读。
 10. **升级与回退**：下文 `LI` 代表第 5 步的安装器命令，`CO` 代表以运行用户执行的 `git -C <checkout>`。安装器不 fetch、不切换 Git、包或 systemd 单元，旧版与新版都要已在本地。
    - 多套安装：受管检出被所有安装套共用，`CO merge --ff-only` 一次会改变每一套的目标。`--ends codex`（含 `--codex-home`）、`--ends claude --claude-home` 和默认全端是各自独立的一套，预检、`--apply --previous` 与 `--check`、以及回退，都要对现场实际使用的每一套各跑一遍；`installer_changed` 路径以 `--check-installer-upgrade` 代替预检与应用，仍须逐套。任一套预检（或只读准入）未通过就不快进，任一套回读不一致就不报完成，不能只升级其中一套。
@@ -222,7 +224,9 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 启用该模式时，安装器另按登记开关 `ends.codex.paseoRoleStartup` 渲染唯一现有 `prompt/LUNO.md`：登记缺省或 `false` 时生成字节仍恰为 LUNO 原文；为 `true` 时在其前加一段角色启动说明（首行精确角色行选择角色，未写按 LUNO；LENS/FORGE 开始前须完整读取对应的已部署受管原文，路径为该次已核候选检出里的 `subagents/LENS.md` 与 `subagents/FORGE.md`），并把唯一行首的「你是 LUNO，」改为「仅当前会话角色为 LUNO 时适用本段。你」。再启用可选开关 `ends.codex.paseoProfileRoleStartup` 或 claude 端同名开关时，启动段先识别创建时注入的角色声明：角色 Profile 的 `systemPrompt` 逐字为「受管会话角色：LUNO。」「受管会话角色：LENS。」或「受管会话角色：FORGE。」，正式 SDK 或原生角色注入完整受管原文时以开头的「你是 LENS，」或「你是 FORGE，」识别；以创建时的声明确定角色，用户正文、引用及后续消息不得切换角色，冲突暂停依赖任务。没有声明时保留首条精确角色行和缺省 LUNO。再启用 `ends.codex.paseoProfileRoleBody`（须先启用同端 `paseoProfileRoleStartup`）或 claude 端同名开关时，启动段还识别声明后空一行接角色正文的完整形态：注入该形态时 LENS/FORGE 以注入正文为准、不再另读文件，LUNO 不重复适用文件内职责段；只有单句声明、无声明时仍按路径读原文。SDK 或原生注入的完整原文仍只用于识别角色，角色原文与 `luno-core` 照常完整加载。`python3 -B <受管检出>/tools/link-install.py --checkout <受管检出> --render-paseo-profile-prompts <网关>...` 只读输出各 Profile 的完整形态，正文只在 `prompt/LUNO.md` 与 `subagents/` 维护，源文件和内部字节不改。锚点缺失或重复、任一开关非布尔、正文开关缺少同一端 Profile 开关即阻断。三组开关缺省都为 `false`，生成字节与旧版完全相同。受管 `prompt/LUNO.md` 原文件及其他模式字节不变，GLOBAL 不进入生成文件，仍在 `daemon.appendSystemPrompt`。若独立原生 CLI 与 daemon 共用同一实际 `CODEX_HOME`，它也会读到该生成物，切换前核入口归属。
 
-#### A→B：先兼容安装器，再启用登记
+#### A→B：先兼容安装器，再启用登记（历史安装器路径）
+
+本节记录过去按安装器从 A 到 B 的迁移；现行插件布局不重复这一步，只有仍按安装器管理的独立原生 CLI 或历史回退才参考。
 
 版本 A 只发布兼容安装器与必要测试：新增严格布尔可选开关 `paseoProfileRoleStartup` 的读取与两段渲染（Codex 只在显式 Paseo GLOBAL 来源且 `paseoRoleStartup` 为 `true` 时读取，Claude 由 `claude-main` 直接读取），缺省或 `false` 时全部旧登记字节和公开入口不变；`ends` 登记、`prompt/`、`skills/`、`subagents/`、`platforms/paseo/` 均不变，旧装现场沿用 `--check-installer-upgrade` 只读准入。版本 B 与 A 安装器 blob 相同：在 `tools/sync-targets.json` 的两处生成端启用开关，给 `platforms/paseo/config.example.json` 六条 Profile 写各自一句公开声明，并更新本说明、Paseo 部署说明和运行端正文。两版都不迁移旧会话、不引入迁移脚本；旧版引用的历史适用范围不变。
 
@@ -256,13 +260,13 @@ GLOBAL 更新需重新 apply/check；没有私人复制授权或完整前态时�
 
 ## Paseo 共享角色体系
 
-`platforms/paseo/config.example.json` 是 CCHP 和 CCH 两组、四个 provider 和六条角色 Profile 的配置示例。部署、验收与恢复见 [Paseo 官方原版部署](platforms/paseo/README.md)，本端角色派发按 [Paseo 运行端规则](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)。
+`platforms/paseo/config.example.json` 是 CCHP 和 CCH 两组、四个 provider 和六条角色 Profile 的配置示例。示例里六条 `systemPrompt` 都是单句声明；部署时两条 LUNO 保留该声明，四条 LENS/FORGE 替换为渲染出的完整形态，LUNO 正文由插件共享启动件提供。部署、验收与恢复见 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式)，本端角色派发按 [Paseo 运行端规则](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)。
 
 ## Paseo 插件
 
 `a-paseo-tools` 在每个 daemon 上作为一个插件安装和更新。中文标题、工作区用量和宿主机资源各有自己的启用开关，在插件设置中统一管理。
 
-`paseo-agent-setup` 为新会话装配共享提示词、技能索引和 MCP 服务。两个插件均通过普通 PR 合入 `main`，从 `main` 安装和更新。需要固定版本时可使用已核对的完整提交 SHA。安装、设置迁移与回退见 [Paseo 工具箱](tools/paseo-tools/README.md)和[统一会话装配](tools/paseo-agent-setup/README.md)。
+`paseo-agent-setup` 是现行 Paseo 中央部署的会话装配入口：为新会话追加共享启动件、可选技能索引，并按受信配置注入 MCP。共享提示词和技能索引是两个独立开关；默认正文读取 `startupArtifact`，空白保存或「恢复默认」回到该受管件，自定义只替换插件追加的共享段。`prompt/` 或 `subagents/` 正文变化后必须用同一受管检出重新渲染 `startupArtifact`，启用摘要时同步更新；插件 Git 更新、受管检出快进或只跑 `--check` 都不代替重渲染。该布局不重建 Codex/Claude 的共享入口，不重复登记同一 MCP。两个插件均通过普通 PR 合入 `main`，从 `main` 安装和更新；需要固定版本时可用已核对的完整提交 SHA。安装、设置迁移、更新与回退见 [Paseo 工具箱](tools/paseo-tools/README.md)和[统一会话装配](tools/paseo-agent-setup/README.md)。
 
 ## 测试与历史
 
