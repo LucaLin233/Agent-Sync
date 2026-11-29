@@ -258,11 +258,11 @@ GLOBAL 更新需重新 apply/check；没有私人复制授权或完整前态时�
 
 `platforms/paseo/config.example.json` 是 CCHP 和 CCH 两组、四个 provider 和六条角色 Profile 的配置示例。部署、验收与恢复见 [Paseo 官方原版部署](platforms/paseo/README.md)，本端角色派发按 [Paseo 运行端规则](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)。
 
-## Paseo 工具箱
+## Paseo 插件
 
 `a-paseo-tools` 在每个 daemon 上作为一个插件安装和更新。中文标题、工作区用量和宿主机资源各有自己的启用开关，在插件设置中统一管理。
 
-工具箱源码和安装版本都从 `main` 取用：改动经普通 PR 合入并验收后，直接以 `main` 安装或更新；需要固定版本时使用已核对的完整提交 SHA。安装、旧设置迁移与回滚见[工具箱 README](tools/paseo-tools/README.md)。
+`paseo-agent-setup` 为新会话装配共享提示词、技能索引和 MCP 服务。两个插件均通过普通 PR 合入 `main`，从 `main` 安装和更新。需要固定版本时可使用已核对的完整提交 SHA。安装、设置迁移与回退见 [Paseo 工具箱](tools/paseo-tools/README.md)和[统一会话装配](tools/paseo-agent-setup/README.md)。
 
 ## 测试与历史
 
