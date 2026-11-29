@@ -15,6 +15,7 @@ description: 当前运行端（Minis、宿主端 Codex、Claude Code 及 paseo�
 - Claude Code 端（宿主为 Claude Code）读 `references/runtime-claude.md` 和 `references/runtime-host.md`。
 - Codex 或 Claude Code 端通过 Paseo 派发、追问、处理子代理审批或核验角色前，完整读取 `references/runtime-paseo.md`〔分支 paseo-dispatch〕。
 - Paseo 的查询、管理、配置或恢复前，完整读取 `references/runtime-paseo.md`〔分支 paseo-operations〕。
+- Paseo 场景要交付或比较明确画板/可视化草图、线框、原型，或迭代已有画板时，完整读取 `references/runtime-paseo.md`〔分支 paseo-operations〕；纯文字方案取舍和按定稿实现不触发。
 - 接续 Paseo 主会话前，完整读取 `references/runtime-paseo.md`〔分支 paseo-resume〕。涉及子代理操作时同时读取〔分支 paseo-dispatch〕。
 
 无法确定当前端，或当前端没有登记资源时，只停依赖这些槽位的步骤并报告。当前端资源未列出某槽位时分两类处理。
