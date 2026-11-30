@@ -299,6 +299,19 @@ export function parseMemoryPressure(text: string): "normal" | "warning" | "criti
   return null;
 }
 
+/**
+ * Linux PSI memory pressure: the `some avg10=` field of /proc/pressure/memory,
+ * i.e. the share of the last 10 s in which at least one task was waiting on
+ * memory. It is a stall measure, never a severity level, and it is absent on
+ * kernels built without PSI.
+ */
+export function parsePsiSomeAvg10(text: string): number | null {
+  const match = /^some\s+avg10=([0-9]+(?:\.[0-9]+)?)/m.exec(text);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) && value >= 0 ? Math.min(100, value) : null;
+}
+
 /** df-style aggregate across deduplicated local disks. */
 export function diskTotals(rows: readonly { usedBytes: number; availableBytes: number }[]):
   | { usedBytes: number; availableBytes: number; percent: number | null }

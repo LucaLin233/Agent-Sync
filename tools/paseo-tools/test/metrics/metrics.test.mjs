@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { latestCacheSample, metricFirstTokenMs, observeTurn, parseMetricDuration, sessionKindOf, summarizeLatestSamples } from "../../shared/metrics/metrics.ts";
+import { formatTokenPair, latestCacheSample, metricFirstTokenMs, observeTurn, parseMetricDuration, sessionKindOf, summarizeLatestSamples } from "../../shared/metrics/metrics.ts";
 
 test("recent samples sum token counts, including cache reads in total input", () => {
   const smaller = latestCacheSample("codex", { inputTokens: 100, cachedInputTokens: 80 });
@@ -126,4 +126,38 @@ test("custom providers are classified by the adapter marker", () => {
   assert.equal(sessionKindOf("cchp", "codex"), "codex");
   assert.equal(sessionKindOf("claude"), "claude");
   assert.equal(sessionKindOf("opencode", "opencode"), null);
+});
+
+test("cache read / total input share one decimal unit chosen by the larger count", () => {
+  const million = formatTokenPair(134_200_000, 136_400_000);
+  assert.equal(million.unit, "M");
+  assert.equal(million.left.text, "134.2");
+  assert.equal(million.right.text, "136.4");
+  assert.equal(million.left.exact, "134,200,000");
+
+  const thousand = formatTokenPair(438_200, 443_200);
+  assert.equal(thousand.unit, "K");
+  assert.equal(thousand.left.text, "438.2");
+  assert.equal(thousand.right.text, "443.2");
+
+  // Below 1000 both stay raw integers, and the pair never gains a unit.
+  const small = formatTokenPair(12, 640);
+  assert.equal(small.unit, "");
+  assert.equal(small.left.text, "12");
+  assert.equal(small.right.text, "640");
+
+  // A real zero is 0, not a dash; null stays absent.
+  const zero = formatTokenPair(0, 1_200_000);
+  assert.equal(zero.left.text, "0.0");
+  assert.equal(formatTokenPair(null, 1_200_000).left.text, "—");
+  assert.equal(formatTokenPair(null, null).right.exact, null);
+
+  // A real but tiny count next to a large one is never silently "0.0".
+  const tiny = formatTokenPair(42, 136_400_000);
+  assert.equal(tiny.left.text, "<0.1");
+  assert.equal(tiny.left.belowPrecision, true);
+  assert.equal(tiny.left.exact, "42");
+
+  // Rounding at the boundary keeps one decimal and a shared unit.
+  assert.equal(formatTokenPair(999_950, 999_960).right.text, "1000.0");
 });

@@ -12,6 +12,7 @@ import {
   parseProcNetDev,
   parseProcStat,
   parseProcStatCpu,
+  parsePsiSomeAvg10,
   parseUptime,
   parseVmRss,
   parseVmStat,
@@ -26,6 +27,15 @@ export async function readProcStatCpu(): Promise<CpuTimes | null> {
 
 export async function readMemory(): Promise<{ totalBytes: number; availableBytes: number | null } | null> {
   return parseMeminfo(await readFile("/proc/meminfo", "utf8"));
+}
+
+/**
+ * Optional /proc/pressure/memory read. Kernels without CONFIG_PSI, containers
+ * that hide the file, or a permission error all return null; the caller keeps
+ * its main sample either way.
+ */
+export async function readPsiMemory(): Promise<number | null> {
+  return parsePsiSomeAvg10(await readFile("/proc/pressure/memory", "utf8"));
 }
 
 /** Cached/buffers split of /proc/meminfo; optional, never blocks the main reading. */

@@ -87,11 +87,18 @@ test("the panel reads every accent role from the palette, never from theme.color
   const source = await readFile(new URL("../../client/titles/regenerate.tsx", import.meta.url), "utf8");
   assert.equal(source.match(/colors\.accent\b|colors\.accentForeground\b/g), null);
   assert.equal(source.match(/theme\.colors\.accent\b/g), null);
-  assert.equal(source.match(/import \{ panelPalette \} from "\.\.\/\.\.\/shared\/titles\/palette";/g)?.length, 1);
-  const uses = source.match(/accent\.(mark|action|actionText|iconPlate|iconBorder|selectedPlate|selectedEdge)\b/g) ?? [];
-  assert.ok(uses.length >= 7, `expected every role in use, saw ${uses.length}`);
+  // The old purple panel palette is gone entirely; the panel has one source.
+  assert.equal(source.match(/panelPalette/g), null);
+  const uses = source.match(/accent\.(mark|action|actionText|selectedPlate|selectedEdge)\b/g) ?? [];
+  // The session and scope cards read the same tone twice, the button and its
+  // text once each, the status and feedback once each: at least six reads.
+  assert.ok(uses.length >= 6, `expected every role in use, saw ${uses.length}`);
   // Neutral surfaces, text and status colors still come from the Paseo theme.
-  for (const role of ["surface0", "surface1", "border", "foreground", "foregroundMuted", "statusSuccess", "statusWarning", "statusDanger"]) {
+  // surface0 is deliberately absent: the panel no longer paints a page
+  // background. surface1 lives in the shared OptionCard chrome.
+  const parts = await readFile(new URL("../../client/ui/parts.tsx", import.meta.url), "utf8");
+  for (const role of ["border", "foreground", "foregroundMuted", "statusSuccess", "statusWarning", "statusDanger"]) {
     assert.ok(source.includes(`colors.${role}`), `${role} should stay a theme read`);
   }
+  assert.match(parts, /backgroundColor: colors\.surface1/);
 });

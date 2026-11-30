@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { regenerateWorkspaceTitle } from "../../server/titles/regenerate.ts";
+import { applyTitlePreview, regenerateWorkspaceTitle } from "../../server/titles/regenerate.ts";
 import {
   WORKSPACE_SEED_METADATA_KEY,
   planWorkspaceTitleSeed,
@@ -1198,4 +1198,114 @@ test("successful, skipped and disposed jobs log nothing", async (t) => {
   release();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(warn.mock.callCount(), 0);
+});
+
+test("a preview proposes both titles and writes nothing", async () => {
+  const state = makeState();
+  const options = optionsFor(makePaseo(state), state, { scope: "both", previewOnly: true });
+  const result = await regenerateWorkspaceTitle(options);
+  assert.equal(result.status, "preview");
+  assert.equal(state.writes.length, 0);
+  assert.equal(state.sessionWrites.length, 0);
+  assert.equal(state.workspace.title, "Extend workspace usage plugin");
+  assert.equal(result.preview.proposed, "修复登录问题");
+  assert.equal(result.preview.workspaceOriginal, "Extend workspace usage plugin");
+  assert.equal(result.preview.sessionOriginal, "Extend workspace usage plugin");
+  assert.equal(result.preview.scope, "both");
+});
+
+test("applying an edited preview uses the same title rules and re-checks originals", async () => {
+  const state = makeState();
+  state.agents = [makeAgent()];
+  const paseo = makePaseo(state);
+  const preview = {
+    workspaceId: "w1",
+    agentId: "a1",
+    scope: "both",
+    workspaceOriginal: "Extend workspace usage plugin",
+    sessionOriginal: "Extend workspace usage plugin",
+    proposed: "修复登录问题",
+    maxChars: 40,
+  };
+  const result = await applyTitlePreview({
+    paseo,
+    settings: settingsSchema.parse({}),
+    preview,
+    title: "登录问题排查",
+    claims: new Set(),
+    agentClaims: new Set(),
+    renameSession: async (agentId, title) => {
+      state.sessionWrites.push(title);
+      state.agents.find((entry) => entry.id === agentId).title = title;
+      return { ok: true };
+    },
+  });
+  assert.equal(result.status, "done");
+  assert.equal(state.workspace.title, "登录问题排查");
+  assert.equal(state.sessionWrites[0], "登录问题排查");
+});
+
+test("an invalid edited title writes nothing", async () => {
+  const state = makeState();
+  state.agents = [makeAgent()];
+  const result = await applyTitlePreview({
+    paseo: makePaseo(state),
+    settings: settingsSchema.parse({}),
+    preview: {
+      workspaceId: "w1", agentId: "a1", scope: "both",
+      workspaceOriginal: "Extend workspace usage plugin", sessionOriginal: "Extend workspace usage plugin",
+      proposed: "修复登录问题", maxChars: 40,
+    },
+    title: "login bug",
+    claims: new Set(),
+    agentClaims: new Set(),
+    renameSession: async () => ({ ok: true }),
+  });
+  assert.equal(result.status, "error");
+  assert.equal(result.reason, "invalid_title");
+  assert.equal(state.writes.length, 0);
+  assert.equal(state.sessionWrites.length, 0);
+});
+
+test("a target renamed after the preview is a conflict, not an overwrite", async () => {
+  const state = makeState();
+  state.agents = [makeAgent()];
+  state.workspace.title = "手动改过的标题";
+  const result = await applyTitlePreview({
+    paseo: makePaseo(state),
+    settings: settingsSchema.parse({}),
+    preview: {
+      workspaceId: "w1", agentId: "a1", scope: "workspace",
+      workspaceOriginal: "Extend workspace usage plugin", sessionOriginal: null,
+      proposed: "修复登录问题", maxChars: 40,
+    },
+    title: "修复登录问题",
+    claims: new Set(),
+    agentClaims: new Set(),
+    renameSession: async () => ({ ok: true }),
+  });
+  assert.equal(result.status, "skipped");
+  assert.equal(result.reason, "manual_change");
+  assert.equal(state.writes.length, 0);
+  assert.equal(state.workspace.title, "手动改过的标题");
+});
+
+test("a concurrent claim makes the apply busy without writing", async () => {
+  const state = makeState();
+  state.agents = [makeAgent()];
+  const result = await applyTitlePreview({
+    paseo: makePaseo(state),
+    settings: settingsSchema.parse({}),
+    preview: {
+      workspaceId: "w1", agentId: "a1", scope: "both",
+      workspaceOriginal: "Extend workspace usage plugin", sessionOriginal: "Extend workspace usage plugin",
+      proposed: "修复登录问题", maxChars: 40,
+    },
+    title: "修复登录问题",
+    claims: new Set(["w1"]),
+    agentClaims: new Set(),
+    renameSession: async () => ({ ok: true }),
+  });
+  assert.equal(result.status, "busy");
+  assert.equal(state.writes.length, 0);
 });

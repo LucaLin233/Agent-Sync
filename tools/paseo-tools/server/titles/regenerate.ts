@@ -3,7 +3,7 @@ import type { ConversationGenerationResult } from "./helper";
 import type { PaseoAgent, PaseoApi } from "./paseo-types";
 import type { ConversationExcerpt } from "../../shared/titles/transcript.ts";
 import { selectableSessionsFor, resolveSessionSelection, isSelectableSession } from "../../shared/titles/session-options.ts";
-import { truncateChars } from "../../shared/titles/title.ts";
+import { sanitizeConversationTitle, truncateChars } from "../../shared/titles/title.ts";
 import { helperDirectory, isInsideDirectory } from "./state.ts";
 
 /**
@@ -20,7 +20,22 @@ const WRITE_RESERVE_MS = 6_000;
 /** Two writes plus two verifications need a little more than one. */
 const DOUBLE_WRITE_RESERVE_MS = 9_000;
 
-export type RegenerateStatus = "done" | "partial" | "busy" | "needs_selection" | "skipped" | "error";
+export type RegenerateStatus = "done" | "partial" | "busy" | "needs_selection" | "skipped" | "error" | "preview";
+
+/**
+ * What a generation proposed, without having written anything. The originals
+ * are the snapshot the preview was built against; the apply step re-reads them
+ * and refuses to overwrite a title that changed in the meantime.
+ */
+export interface TitlePreview {
+  workspaceId: string;
+  agentId: string;
+  scope: RegenerateScope;
+  workspaceOriginal: string | null;
+  sessionOriginal: string | null;
+  proposed: string;
+  maxChars: number;
+}
 
 /** Where the one generated summary is written. Omitted means the legacy workspace-only action. */
 export type RegenerateScope = "both" | "workspace" | "session";
@@ -69,6 +84,8 @@ export interface RegenerationDiagnostics {
 }
 
 export interface RegenerateResult {
+  /** Present only for status "preview": nothing was written. */
+  preview?: TitlePreview;
   status: RegenerateStatus;
   /** The summary title, present whenever the model returned one. */
   title?: string;
@@ -94,6 +111,12 @@ export interface RegenerateOptions {
   agentId?: string;
   /** Defaults to "workspace" so an older client keeps its previous behaviour. */
   scope?: RegenerateScope;
+  /**
+   * Stop right before the first write and return the proposal instead. The
+   * manual panel uses this so a GUI generation can never rename anything until
+   * the user explicitly applies the preview.
+   */
+  previewOnly?: boolean;
   /** Shared with the automatic first-task path so both cannot write at once. */
   claims: Set<string>;
   /** Shared with the automatic session path so a manual rename cannot race it. */
@@ -407,6 +430,26 @@ async function runRegeneration(
       atTimeout("write_preflight", "task_deadline", remainingBeforeWrite);
       return { status: "error", reason: "timeout", agentId, workspaceUpdated: false, sessionUpdated: false };
     }
+    if (options.previewOnly) {
+      // Everything above is read-only. Returning here is the guarantee that a
+      // preview can never rename a target; the explicit apply call owns writes.
+      return {
+        status: "preview",
+        title: summary,
+        workspaceUpdated: false,
+        sessionUpdated: false,
+        agentId,
+        preview: {
+          workspaceId,
+          agentId,
+          scope,
+          workspaceOriginal: startWorkspaceTitle,
+          sessionOriginal: startSessionTitle,
+          proposed: summary,
+          maxChars,
+        },
+      };
+    }
 
     // The two writes are independent; there is no cross-object transaction.
     // Each one reports its own verified outcome so a partial result is visible.
@@ -548,6 +591,152 @@ async function runRegeneration(
     if (timer) clearTimeout(timer);
     if (claimedAgentId) options.agentClaims.delete(claimedAgentId);
     if (wantsWorkspace) claims.delete(workspaceId);
+  }
+}
+
+
+export interface ApplyPreviewOptions {
+  paseo: PaseoApi;
+  settings: ChineseTitlesSettings;
+  preview: TitlePreview;
+  /** The title the user kept or edited in the preview; validated server-side. */
+  title: string;
+  claims: Set<string>;
+  agentClaims: Set<string>;
+  renameSession: (agentId: string, title: string, timeoutMs: number) => Promise<SessionRenameResult>;
+  deadlineAt?: number;
+  now?: () => number;
+  /** Checked immediately before every write, like the generation path. */
+  isCancelled?: () => boolean;
+  diagnostics?: RegenerationDiagnostics;
+}
+
+/**
+ * Writes a preview the user explicitly confirmed. No model call: the title is
+ * the one shown in the preview, re-validated with the same cleaning and length
+ * rules the generator uses. Both targets are re-read first, so a manual rename
+ * that landed while the preview sat open wins and nothing is overwritten.
+ */
+export async function applyTitlePreview(options: ApplyPreviewOptions): Promise<RegenerateResult> {
+  const { preview, paseo } = options;
+  const now = options.now ?? Date.now;
+  const deadlineAt = options.deadlineAt ?? now() + MANUAL_GENERATION_DEADLINE_MS;
+  const cancelled = options.isCancelled ?? (() => false);
+  const wantsWorkspace = preview.scope !== "session";
+  const wantsSession = preview.scope !== "workspace";
+  const notWritten = { workspaceUpdated: false, sessionUpdated: false } as const;
+  const diagnostics = options.diagnostics;
+  const atStage = (stage: RegenerationStage) => {
+    if (!diagnostics) return;
+    diagnostics.stage = stage;
+    diagnostics.budgetMs = undefined;
+    diagnostics.timeoutSource = undefined;
+  };
+
+  // The user may have edited the field: apply the generator's own rules, never
+  // a raw string. An invalid edit writes nothing and says why.
+  const accepted = sanitizeConversationTitle(options.title, options.settings.titleMaxChars);
+  if (!accepted) {
+    return { status: "error", reason: "invalid_title", ...notWritten };
+  }
+  // The accepted form may differ from the raw field (trimmed/shortened); all
+  // writes below use it, so the panel can echo what was actually written.
+  const title = accepted;
+
+  if (wantsWorkspace && options.claims.has(preview.workspaceId)) {
+    return { status: "busy", ...notWritten };
+  }
+  if (wantsSession && options.agentClaims.has(preview.agentId)) {
+    return { status: "busy", ...notWritten };
+  }
+  if (wantsWorkspace) options.claims.add(preview.workspaceId);
+  if (wantsSession) options.agentClaims.add(preview.agentId);
+
+  let workspaceUpdated = false;
+  let sessionUpdated = false;
+  let reason: string | undefined;
+  try {
+    atStage("write_preflight");
+    if (wantsWorkspace) {
+      const current = await paseo.workspaces.ref(preview.workspaceId).refresh();
+      if (!current || current.archivingAt) return { status: "skipped", reason: "not_found", ...notWritten };
+      if (normalizedTitle(current.title) !== preview.workspaceOriginal) {
+        return { status: "skipped", reason: "manual_change", ...notWritten };
+      }
+    }
+    if (wantsSession) {
+      const refreshed = await paseo.agents.ref(preview.agentId).refresh();
+      const current = refreshed?.agent;
+      if (!current) return { status: "skipped", reason: "session_not_found", ...notWritten };
+      if (current.archivedAt) return { status: "skipped", reason: "session_archived", ...notWritten };
+      if (current.workspaceId !== preview.workspaceId) return { status: "skipped", reason: "session_moved", ...notWritten };
+      if (normalizedTitle(current.title) !== preview.sessionOriginal) {
+        return { status: "skipped", reason: "session_manual_change", ...notWritten };
+      }
+    }
+    if (cancelled()) return { status: "error", reason: "cancelled", ...notWritten };
+
+    if (wantsWorkspace) {
+      atStage("workspace_write");
+      const remaining = deadlineAt - WRITE_RESERVE_MS - now();
+      if (remaining <= 0) {
+        reason = "timeout";
+      } else {
+        try {
+          await paseo.workspaces.ref(preview.workspaceId).setTitle(title);
+        } catch {
+          reason = "workspace_write_failed";
+        }
+        const verified = await paseo.workspaces.ref(preview.workspaceId).refresh().catch(() => null);
+        if (verified && normalizedTitle(verified.title) === title) workspaceUpdated = true;
+        else reason ??= "workspace_verification_failed";
+      }
+    }
+
+    if (wantsSession) {
+      atStage("session_write");
+      const latest = await paseo.agents.ref(preview.agentId).refresh().catch(() => null);
+      const latestAgent = latest?.agent;
+      if (!latestAgent || latestAgent.archivedAt || latestAgent.workspaceId !== preview.workspaceId ||
+        normalizedTitle(latestAgent.title) !== preview.sessionOriginal) {
+        reason ??= !latestAgent
+          ? "session_not_found"
+          : latestAgent.archivedAt
+            ? "session_archived"
+            : latestAgent.workspaceId !== preview.workspaceId
+              ? "session_moved"
+              : "session_manual_change";
+      } else if (cancelled()) {
+        reason ??= "cancelled";
+      } else {
+        const renameBudget = Math.max(1_000, deadlineAt - now() - 1_000);
+        let renamed: SessionRenameResult = { ok: false, failure: "failed" };
+        try {
+          renamed = await options.renameSession(preview.agentId, title, renameBudget);
+        } catch {
+          renamed = { ok: false, failure: "failed" };
+        }
+        const verified = await paseo.agents.ref(preview.agentId).refresh().catch(() => null);
+        if (verified?.agent && normalizedTitle(verified.agent.title) === title) sessionUpdated = true;
+        else reason ??= renamed.ok ? "session_verification_failed" : renamed.failure === "timeout" ? "timeout" : "session_write_failed";
+      }
+    }
+
+    const written = statusFor(wantsWorkspace, wantsSession, workspaceUpdated, sessionUpdated);
+    const status: RegenerateStatus = written === "done" || written === "partial" ? written : "error";
+    return {
+      status,
+      title,
+      ...(status === "done" ? {} : reason ? { reason } : { reason: "internal_failed" }),
+      workspaceUpdated,
+      sessionUpdated,
+      agentId: preview.agentId,
+    };
+  } catch {
+    return { status: "error", reason: "internal_failed", ...notWritten };
+  } finally {
+    if (wantsWorkspace) options.claims.delete(preview.workspaceId);
+    if (wantsSession) options.agentClaims.delete(preview.agentId);
   }
 }
 

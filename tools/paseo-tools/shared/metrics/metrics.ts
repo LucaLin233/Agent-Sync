@@ -238,6 +238,56 @@ export function formatTokenCount(value: number | null | undefined): string {
   return value === null || value === undefined || !Number.isSafeInteger(value) ? "—" : countFormat.format(value);
 }
 
+export interface TokenPairValue {
+  /** Abbreviated or raw text without a unit. */
+  text: string;
+  /** "K" or "M" in decimal units, empty when the raw count is shown. */
+  unit: string;
+  /** Full grouped integer for the exact-value affordance; null when absent. */
+  exact: string | null;
+  /** True when `text` is a deliberate "<0.1" stand-in and must be explained. */
+  belowPrecision: boolean;
+}
+
+export interface TokenPairDisplay {
+  left: TokenPairValue;
+  right: TokenPairValue;
+  /** One shared unit chosen by the larger of the two counts. */
+  unit: string;
+}
+
+function tokenPairValue(value: number | null | undefined, scale: number, unit: string): TokenPairValue {
+  if (value === null || value === undefined || !Number.isFinite(value) || value < 0) {
+    return { text: "—", unit: "", exact: null, belowPrecision: false };
+  }
+  const exact = countFormat.format(Math.round(value));
+  if (scale === 1) return { text: exact, unit: "", exact, belowPrecision: false };
+  const scaled = value / scale;
+  if (value > 0 && scaled < 0.05) {
+    // A real but tiny count must not read as 0 next to a large partner.
+    return { text: "<0.1", unit, exact, belowPrecision: true };
+  }
+  return { text: scaled.toFixed(1), unit, exact, belowPrecision: false };
+}
+
+/**
+ * A cache-read / total-input pair shares one decimal unit chosen by the larger
+ * count, as the artboard does (`134.2 M / 136.4 M`). Below 1000 both stay raw
+ * integers, so a small pair never gains a fake decimal; a real zero stays "0"
+ * and a missing value stays an em dash. The exact integer always travels with
+ * the value for the panel's exact-count affordance.
+ */
+export function formatTokenPair(left: number | null | undefined, right: number | null | undefined): TokenPairDisplay {
+  const usable = [left, right].filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0);
+  const largest = usable.length > 0 ? Math.max(...usable) : 0;
+  const [scale, unit] = largest >= 1_000_000 ? [1_000_000, "M"] : largest >= 1_000 ? [1_000, "K"] : [1, ""];
+  return {
+    left: tokenPairValue(left, scale, unit),
+    right: tokenPairValue(right, scale, unit),
+    unit,
+  };
+}
+
 export function formatDurationMs(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value) || value < 0) return "—";
   return value < 1_000 ? countFormat.format(value) + " ms" : secondsFormat.format(value / 1_000) + " 秒";

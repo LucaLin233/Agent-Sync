@@ -23,6 +23,11 @@
  */
 
 export const FOOTER_HEIGHT = 44;
+/** Labeled rows carry a second line for the short track. 42 DP is the desktop
+ *  minimum (name/number 17 + 5 gap + 5 track + 2 x 5 padding fits); touch keeps
+ *  the 44 DP target, and a large font scale grows the row past either. */
+export const FOOTER_TRACK_HEIGHT = 42;
+export const FOOTER_TOUCH_TRACK_HEIGHT = 44;
 export const FOOTER_PAD_X = 8;
 export const FOOTER_BORDER_X = 2;
 export const FOOTER_SLOTS = 3;
@@ -52,12 +57,35 @@ export const FOOTER_COMPACT_TAIL_PAD = 9;
 export const FOOTER_NETWORK_MAX_FONT_SCALE = 1.4;
 
 export const FOOTER_ICON_SIZE = 12;
+/** Visible label budget (CPU / 内存 / 硬盘) at the 12 px footer label size. */
+export const FOOTER_LABEL_GAP = 4;
+export const FOOTER_LABEL_FALLBACK = 26;
+/**
+ * A labeled row is denser, so it draws a shorter bar rather than losing either
+ * the name or the number: 10 DP still reads as the short progress bar.
+ */
+export const FOOTER_LABELED_METER_MIN = 10;
+/** The stacked track sits under name + number, so its floor is real room. */
+export const FOOTER_TRACK_MIN = 24;
 export const FOOTER_ICON_SIZE_STACKED = 11;
 export const FOOTER_ICON_GAP = 4;
 export const FOOTER_COL_PAD_X = 5;
+/**
+ * A labeled two-line group (name + number, track below) drops its icon once a
+ * column is this narrow: at the ~300 DP sidebar the three groups then read as
+ * name / number / track with real breathing room instead of three repeated
+ * glyphs, and the track keeps the whole column.
+ */
+export const FOOTER_LABELED_ICON_MIN_COLUMN = 120;
+/** Roomier side inset for those two-line groups. */
+export const FOOTER_LABELED_COL_PAD_X = 8;
 
-/** Conservative first-frame width for `100%` at 11 px bold tabular digits. */
-export const FOOTER_TEXT_FALLBACK = 40;
+/**
+ * Conservative first-frame width for `100%` at the 13 px bold tabular digits
+ * the footer now uses. Kept in step with the rendered size on purpose: a
+ * fallback measured off a smaller glyph would promise room the real text lacks.
+ */
+export const FOOTER_TEXT_FALLBACK = 46;
 
 export type FooterMode = "row" | "stacked" | "content";
 export type FooterTail = "none" | "time" | "network";
@@ -67,6 +95,11 @@ export interface FooterPlanInput {
   width: number | null;
   /** Intrinsic widths of the three percentage labels (null renders an em dash). */
   textWidths: readonly (number | null)[];
+  /**
+   * Intrinsic widths of the visible names (CPU / 内存 / 硬盘). Omitted by the
+   * older number-only plan, which keeps its measured tiers unchanged.
+   */
+  labelWidths?: readonly (number | null)[];
   /** The host exposes network counters and the last sample carries a rate. */
   networkAvailable: boolean;
   /** The host-scoped "show network in footer" switch. */
@@ -87,6 +120,10 @@ export interface FooterPlan {
   /** False before the first onLayout; columns then share the row with flex. */
   measured: boolean;
   mode: FooterMode;
+  /** The three names are drawn beside their numbers; hidden when too narrow. */
+  showLabels: boolean;
+  /** The short track is drawn on a second line under name + number. */
+  trackBelow: boolean;
   showIcons: boolean;
   showMeters: boolean;
   /** Drawn meter length in DP; 0 when hidden. */
@@ -114,6 +151,16 @@ function labelWidths(textWidths: readonly (number | null)[]): number[] {
   return Array.from({ length: FOOTER_SLOTS }, (_, index) => textWidths[index] ?? FOOTER_TEXT_FALLBACK);
 }
 
+/**
+ * Omitting the names reproduces the number-only plan. A zero measurement is
+ * treated as unmeasured: a hidden measuring node can report 0 width, and
+ * trusting that would silently drop the very label the user asked for.
+ */
+function nameWidths(widths: readonly (number | null)[] | undefined): number[] {
+  if (!widths || widths.every((entry) => !entry)) return [0, 0, 0];
+  return Array.from({ length: FOOTER_SLOTS }, (_, index) => widths[index] || FOOTER_LABEL_FALLBACK);
+}
+
 /** Inner width is outer minus chrome and the reserved tail track. */
 export function columnWidthFor(width: number): number {
   return Math.max(0, width - FOOTER_PAD_X * 2 - FOOTER_BORDER_X - tailBudget(width)) / FOOTER_SLOTS;
@@ -128,12 +175,20 @@ export function chooseFooterPlan(input: FooterPlanInput): FooterPlan {
   const measured = input.width !== null;
   const width = input.width ?? 0;
   const labels = labelWidths(input.textWidths);
+  const names = nameWidths(input.labelWidths);
   const widest = Math.max(...labels);
-
-  const rowNeeds = FOOTER_ICON_SIZE + FOOTER_ICON_GAP + widest;
+  const widestName = Math.max(...names);
+  const namesRequested = widestName > 0;
+  // Two labeled row shapes. The roomy one is icon + name + number; the tight
+  // one drops the icon so name + number + a real short track still fit in the
+  // sidebar's ~300 DP range, which is where the label most needs to be read.
+  const namedIconNeeds = FOOTER_ICON_SIZE + FOOTER_ICON_GAP + widestName + FOOTER_LABEL_GAP + widest;
+  const namedPlainNeeds = widestName + FOOTER_LABEL_GAP + widest;
+  let rowNeeds = FOOTER_ICON_SIZE + FOOTER_ICON_GAP + widest;
   const stackedNeeds = Math.max(widest, FOOTER_ICON_SIZE_STACKED);
   // A meter adds one more gap before it, so it only gets what remains after that.
-  const meterRoomFor = (column: number) => Math.max(0, column - FOOTER_COL_PAD_X * 2) - rowNeeds - FOOTER_ICON_GAP;
+  const meterRoomFor = (column: number, needs = rowNeeds) =>
+    Math.max(0, column - FOOTER_COL_PAD_X * 2) - needs - FOOTER_ICON_GAP;
   const usableFor = (column: number) => Math.max(0, column - FOOTER_COL_PAD_X * 2);
 
   // One budget for the widest label the short formatter can print (e.g.
@@ -153,7 +208,14 @@ export function chooseFooterPlan(input: FooterPlanInput): FooterPlan {
     if (networkWanted) {
       const candidate = rateReserve + FOOTER_COMPACT_TAIL_PAD;
       const column = columnWidthWithout(width, candidate);
-      if (usableFor(column) >= rowNeeds) {
+      // Names outrank the optional rate tail exactly as the numbers did: the
+      // tail only takes space while name + number + a real short bar still fit
+      // (the icon is optional at this width). Without names the original icon
+      // tier decides, unchanged.
+      const needed = namesRequested
+        ? namedPlainNeeds + FOOTER_ICON_GAP + FOOTER_LABELED_METER_MIN
+        : rowNeeds;
+      if (usableFor(column) >= needed) {
         tailWidth = candidate;
         tail = "network";
       }
@@ -175,9 +237,26 @@ export function chooseFooterPlan(input: FooterPlanInput): FooterPlan {
 
   const columnWidth = measured ? columnWidthWithout(width, tailWidth) : 0;
   const usable = usableFor(columnWidth);
-  const meterRoom = meterRoomFor(columnWidth);
+
+  // The number always wins, then the name. Labeled rows put the short track on
+  // its own second line, so the bar never competes with the name and the number
+  // for horizontal room. That is what makes three visible tracks reliable at
+  // the sidebar's ~300 DP width; the untouched number-only ladder is used only
+  // when even name + number no longer fit.
+  const showLabels = namesRequested && measured && usable >= namedPlainNeeds;
+  const trackBelow = showLabels;
+  const labelIcons =
+    showLabels &&
+    usable >= namedIconNeeds &&
+    (input.compact || columnWidth >= FOOTER_LABELED_ICON_MIN_COLUMN);
+  if (showLabels) rowNeeds = labelIcons ? namedIconNeeds : namedPlainNeeds;
+
+  const meterRoom = trackBelow ? usable : meterRoomFor(columnWidth, rowNeeds);
+  const meterFloor = trackBelow ? FOOTER_TRACK_MIN : FOOTER_METER_MIN;
   const meterEligible =
-    measured && meterRoom >= FOOTER_METER_MIN && (input.compact || width >= FOOTER_METER_MIN_WIDTH);
+    measured &&
+    (trackBelow || meterRoom >= meterFloor) &&
+    (input.compact || width >= FOOTER_METER_MIN_WIDTH);
 
   let mode: FooterMode = "row";
   let showIcons = true;
@@ -190,6 +269,8 @@ export function chooseFooterPlan(input: FooterPlanInput): FooterPlan {
     // First frame: icons and columns only, never a meter or tail text yet.
   } else if (meterEligible) {
     showMeters = true;
+  } else if (showLabels) {
+    // The track was not eligible; the name and number still hold the row.
   } else if (usable >= rowNeeds) {
     // Icons plus the full number on one line; the meter is retracted.
   } else if (usable >= stackedNeeds) {
@@ -204,13 +285,17 @@ export function chooseFooterPlan(input: FooterPlanInput): FooterPlan {
     iconGap = 0;
   }
 
+  if (showLabels && !labelIcons) showIcons = false;
+
   const showTail = measured && tailWidth > 0 && tail !== "none";
 
   return {
     measured,
     mode,
+    showLabels,
     showIcons,
     showMeters,
+    trackBelow,
     meterWidth: showMeters ? meterRoom : 0,
     stacked,
     showTail,
@@ -219,7 +304,7 @@ export function chooseFooterPlan(input: FooterPlanInput): FooterPlan {
     columnWidth,
     iconSize,
     iconGap,
-    columnPadX: FOOTER_COL_PAD_X,
+    columnPadX: trackBelow ? FOOTER_LABELED_COL_PAD_X : FOOTER_COL_PAD_X,
     tailStacked: input.compact,
   };
 }
