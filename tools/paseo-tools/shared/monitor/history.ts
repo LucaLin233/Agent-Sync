@@ -59,3 +59,38 @@ export function buildSeries<T extends TimePoint>(
 export function drawnPoints(runs: readonly SeriesRun[]): number {
   return runs.reduce((total, run) => total + run.length, 0);
 }
+
+/**
+ * Largest sampled value in a series: the real peak used to normalise a track.
+ * 0 means there is no usable sample, so callers must leave the track empty
+ * rather than invent a percentage.
+ */
+export function seriesPeak(runs: readonly SeriesRun[]): number {
+  let peak = 0;
+  for (const run of runs) {
+    for (const point of run) {
+      if (Number.isFinite(point.v) && point.v > peak) peak = point.v;
+    }
+  }
+  return peak;
+}
+
+/**
+ * Position of `current` inside a sampled window, as a 0..100 relative track.
+ * This is not a utilisation: it only says where the current reading sits
+ * against the peak actually seen in the three-minute samples.
+ */
+export function relativePeakPercent(current: number | null | undefined, peak: number): number | null {
+  if (current === null || current === undefined || !Number.isFinite(current)) return null;
+  if (!Number.isFinite(peak) || peak <= 0) return null;
+  return Math.min(100, Math.max(0, (current / peak) * 100));
+}
+
+/** Last real value in the window, or null when nothing was sampled. */
+export function seriesLatest(runs: readonly SeriesRun[]): number | null {
+  for (let run = runs.length - 1; run >= 0; run -= 1) {
+    const points = runs[run];
+    if (points && points.length > 0) return points[points.length - 1].v;
+  }
+  return null;
+}

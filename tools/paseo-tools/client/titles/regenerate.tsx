@@ -4,14 +4,17 @@ import {
   useWorkspace,
 } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
+  applyTitlePreviewRpc,
   listWorkspaceSessionsRpc,
   regenerationStatusRpc,
   startRegenerationRpc,
   type RegenerateResultPayload,
+  type TitlePreviewPayload,
 } from "../../shared/titles/rpc";
-import { panelPalette } from "../../shared/titles/palette";
+import { Feedback, OptionCard, PanelHeader, SurfaceCard } from "../ui/parts";
+import { actionPalette, toolboxColors, TYPE } from "../ui/toolbox";
 
 type Scope = "both" | "workspace" | "session";
 
@@ -23,6 +26,8 @@ const STATUS_POLL_LIMIT_MS = 10 * 60 * 1000;
 type Phase =
   | { kind: "idle" }
   | { kind: "running" }
+  | { kind: "applying" }
+  | { kind: "preview"; preview: TitlePreviewPayload; draft: string; error?: string }
   | { kind: "done"; title: string; workspace: boolean; session: boolean; coverage?: string }
   | { kind: "partial"; title: string; workspace: boolean; session: boolean; message: string }
   | { kind: "busy" }
@@ -119,12 +124,14 @@ function writtenTargets(workspace: boolean, session: boolean): string {
 
 export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspacePanelProps) {
   const compact = layout.compact;
-  const accent = panelPalette(theme.colors);
+  const colors = toolboxColors(theme.colors);
+  const accent = actionPalette(colors);
   const currentTitle = useWorkspace(workspaceId, (workspace) => workspace.title);
   // A new prompt in this workspace means a session may have joined or moved;
   // re-read the picker without touching any saved selection.
   const lastPromptAt = useWorkspace(workspaceId, (workspace) => workspace.lastPromptAt);
   const startRegeneration = useRpc(startRegenerationRpc);
+  const applyPreview = useRpc(applyTitlePreviewRpc);
   const regenerationStatus = useRpc(regenerationStatusRpc);
   const loadSessions = useRpc(listWorkspaceSessionsRpc);
   const [sessions, setSessions] = useState<SessionList>({ kind: "loading" });
@@ -132,7 +139,8 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
   const [scope, setScope] = useState<Scope>("both");
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [refreshKey, setRefreshKey] = useState(0);
-  const running = phase.kind === "running";
+  const applying = phase.kind === "applying";
+  const running = phase.kind === "running" || applying;
   // The poll loop belongs to this panel: closing or switching workspace stops
   // it, and a job that outlived the panel keeps its own bounded deadline.
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -176,139 +184,46 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
   }, [loadSessions, workspaceId, lastPromptAt, refreshKey]);
 
   const styles = useMemo(() => {
-    const colors = theme.colors;
+    const colors = toolboxColors(theme.colors);
     return {
-      screen: {
-        flex: 1,
-        backgroundColor: colors.surface0,
-      },
+      // The panel is a native screen: keep Paseo's own page background.
+      screen: { flex: 1 },
       content: {
         paddingHorizontal: compact ? 14 : 32,
         paddingTop: compact ? 16 : 24,
         paddingBottom: compact ? 24 : 32,
         gap: compact ? 14 : 20,
       },
-      header: { flexDirection: "row" as const, alignItems: "center" as const, gap: compact ? 10 : 13 },
-      headerCopy: { flexShrink: 1, minWidth: 0 },
-      badge: {
-        width: compact ? 32 : 38,
-        height: compact ? 32 : 38,
-        borderRadius: 10,
-        borderWidth: 1,
-        borderColor: accent.iconBorder,
-        backgroundColor: accent.iconPlate,
-        alignItems: "center" as const,
-        justifyContent: "center" as const,
-      },
-      badgeText: { color: accent.mark, fontSize: 17, fontWeight: "700" as const },
-      badgeSub: { color: accent.mark, fontSize: 9, marginLeft: 1 },
-      heading: {
-        color: colors.foreground,
-        fontSize: compact ? 19 : 21,
-        lineHeight: compact ? 27 : 29,
-        fontWeight: "700" as const,
-      },
-      context: {
-        marginTop: 3,
-        color: colors.foregroundMuted,
-        fontSize: 13,
-        lineHeight: 20,
-      },
-      card: {
-        paddingVertical: compact ? 12 : 17,
-        paddingHorizontal: compact ? 14 : 20,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 12,
-        backgroundColor: colors.surface1,
-      },
-      cardLabel: { color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 },
-      cardValue: {
-        marginTop: 4,
-        color: colors.foreground,
-        fontSize: compact ? 15 : 17,
-        lineHeight: compact ? 23 : 25,
-        fontWeight: "600" as const,
-      },
-      columns: {
-        flexDirection: compact ? ("column" as const) : ("row" as const),
-        alignItems: "stretch" as const,
-        gap: compact ? 14 : 24,
-      },
-      column: { flex: 1, minWidth: 0, gap: 4 },
+      // The artboard is one narrow reading column, not two form columns.
+      // The column owns the block rhythm: the groups inside it used to sit flush.
+      reading: { width: "100%" as const, maxWidth: compact ? undefined : 660, alignSelf: "center" as const, gap: compact ? 16 : 20 },
       sectionTitle: {
         color: colors.foreground,
-        fontSize: 15,
+        fontSize: TYPE.md,
         lineHeight: 22,
         fontWeight: "600" as const,
       },
       helper: {
         color: colors.foregroundMuted,
-        fontSize: 13,
+        fontSize: TYPE.sm,
         lineHeight: 20,
       },
-      options: { marginTop: compact ? 7 : 11, gap: compact ? 5 : 7 },
-      option: {
-        minHeight: compact ? 44 : undefined,
-        flexDirection: "row" as const,
-        alignItems: "flex-start" as const,
-        gap: 11,
-        paddingVertical: compact ? 7 : 10,
-        paddingHorizontal: compact ? 10 : 12,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 9,
-        backgroundColor: colors.surface1,
-        opacity: running ? 0.6 : 1,
-      },
-      optionSelected: { borderColor: accent.selectedEdge, backgroundColor: accent.selectedPlate },
-      radio: {
-        marginTop: 4,
-        width: 16,
-        height: 16,
-        flexGrow: 0,
-        flexShrink: 0,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: colors.border,
-        alignItems: "center" as const,
-        justifyContent: "center" as const,
-      },
-      radioDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: accent.mark },
-      optionCopy: { flex: 1, minWidth: 0, gap: 2 },
-      optionLabel: {
-        color: colors.foreground,
-        fontSize: 14,
-        lineHeight: 21,
-        fontWeight: "600" as const,
-      },
-      optionMeta: { color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 },
-      footer: {
-        flexDirection: compact ? ("column" as const) : ("row" as const),
-        alignItems: compact ? ("stretch" as const) : ("center" as const),
-        flexWrap: "wrap" as const,
-        gap: compact ? 9 : 16,
-        marginTop: compact ? 2 : 2,
-        paddingTop: compact ? 11 : 16,
-        borderTopWidth: 1,
-        borderTopColor: colors.border,
-      },
-      disclosure: {
-        flexGrow: 1,
-        flexBasis: compact ? undefined : 260,
-        color: colors.foregroundMuted,
-        fontSize: 13,
-        lineHeight: 20,
-      },
+      group: { gap: 8 },
+      options: { gap: 8 },
+      scope: { flexDirection: "row" as const, flexWrap: "wrap" as const, gap: 8 },
+      footer: { gap: 12, paddingTop: compact ? 12 : 16, borderTopWidth: 1, borderTopColor: colors.border },
+      disclosure: { color: colors.foregroundMuted, fontSize: TYPE.xs, lineHeight: 19 },
       button: {
-        minHeight: 44,
-        paddingVertical: 9,
-        paddingHorizontal: 16,
+        minHeight: compact ? 48 : 40,
+        paddingVertical: 10,
+        paddingHorizontal: 18,
         borderRadius: 9,
         backgroundColor: accent.action,
-        opacity: running || !selectedId ? 0.6 : 1,
+        opacity: running || !selectedId ? 0.55 : 1,
         alignItems: "center" as const,
         justifyContent: "center" as const,
+        // Sized by its own text on desktop and right-aligned; full width on phone.
+        ...(compact ? { width: "100%" as const } : { alignSelf: "flex-end" as const }),
       },
       buttonText: {
         color: accent.actionText,
@@ -317,24 +232,24 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
         fontWeight: "700" as const,
         textAlign: "center" as const,
       },
-      notice: {
-        width: compact ? undefined : ("100%" as const),
-        paddingVertical: 11,
-        paddingHorizontal: 12,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderLeftWidth: 3,
-        borderRadius: 9,
-        backgroundColor: colors.surface1,
-      },
-      noticeTitle: { fontSize: 15, lineHeight: 22, fontWeight: "600" as const },
-      noticeBody: { marginTop: 3, color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 },
-      muted: { color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 },
+      muted: { color: colors.foregroundMuted, fontSize: TYPE.sm, lineHeight: 20 },
+      miniLabel: { color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 },
+      previewOriginal: { color: colors.foreground, fontSize: 14, lineHeight: 21 },
       error: { color: colors.statusDanger, fontSize: 13, lineHeight: 20 },
     };
-  }, [theme, compact, running, selectedId]);
+  }, [theme, compact, running, selectedId, accent.action, accent.actionText]);
 
   const applyResult = useCallback((result: RegenerateResultPayload) => {
+    if (result.status === "preview") {
+      // A generation only proposes here. Nothing is written until the user
+      // presses 应用标题, which is a separate RPC with no model call.
+      if (result.preview) {
+        setPhase({ kind: "preview", preview: result.preview, draft: result.preview.proposed });
+      } else {
+        setPhase({ kind: "error", message: "预览结果不完整，未修改标题；可以重试。" });
+      }
+      return;
+    }
     const title = result.title ?? "";
     const workspace = result.workspaceUpdated;
     const session = result.sessionUpdated;
@@ -408,10 +323,49 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
     tick();
   }, [applyResult, regenerationStatus, stopPolling]);
 
+  /** The explicit second step: writes the shown title, no model call. */
+  const apply = () => {
+    if (phase.kind !== "preview" || applying) return;
+    const { preview, draft } = phase;
+    setPhase({ kind: "applying" });
+    void applyPreview({
+      workspaceId: preview.workspaceId,
+      agentId: preview.agentId,
+      scope: preview.scope,
+      workspaceOriginal: preview.workspaceOriginal,
+      sessionOriginal: preview.sessionOriginal,
+      title: draft,
+    }).then(
+      (result) => {
+        if (!alive.current) return;
+        if (result.status === "preview") {
+          setPhase({ kind: "error", message: "应用请求没有返回写入结果，未修改标题。" });
+          return;
+        }
+        if (result.status === "error" && result.reason === "invalid_title") {
+          // Keep the user's own draft on screen with an inline error, so it can
+          // be fixed in place; nothing was written.
+          setPhase({ kind: "preview", preview, draft, error: MESSAGES.invalid_title });
+          return;
+        }
+        applyResult(result);
+        if (result.status === "done" || result.status === "partial") setRefreshKey((value) => value + 1);
+      },
+      () => {
+        if (alive.current) setPhase({ kind: "error", message: "应用请求失败，未确认写入结果；请查看标题后重试。" });
+      },
+    );
+  };
+
+  const cancelPreview = () => {
+    setPhase({ kind: "idle" });
+    setRefreshKey((value) => value + 1);
+  };
+
   const press = () => {
-    if (running || !selectedId) return;
+    if (running || applying || !selectedId) return;
     setPhase({ kind: "running" });
-    void startRegeneration({ workspaceId, agentId: selectedId, scope }).then(
+    void startRegeneration({ workspaceId, agentId: selectedId, scope, previewOnly: true }).then(
       (started) => {
         if (!alive.current) return;
         if (started.status === "started" && started.jobId) {
@@ -460,135 +414,203 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
   const selectedScope = SCOPES.find((option) => option.value === scope) ?? SCOPES[0];
   const notice =
     phase.kind === "running"
-      ? { tone: accent.mark, title: "正在生成中文标题", body: "正在读取所选会话的可见文本。" }
+      ? { tone: accent.mark, title: "正在生成中文标题", body: "正在读取所选会话的可见文本；这一步不会改标题。" }
+      : phase.kind === "applying"
+        ? { tone: accent.mark, title: "正在应用标题", body: "已按预览内容写入并核对，不会再次调用模型。" }
       : phase.kind === "done"
         ? {
-            tone: theme.colors.statusSuccess,
+            tone: colors.statusSuccess,
             title: `已更新${writtenTargets(phase.workspace, phase.session)}`,
             body: `新标题为「${phase.title}」。` + (phase.coverage ? ` ${phase.coverage}` : ""),
           }
         : phase.kind === "partial"
-          ? { tone: theme.colors.statusWarning, title: `只更新了${writtenTargets(phase.workspace, phase.session)}标题`, body: phase.message }
+          ? { tone: colors.statusWarning, title: `只更新了${writtenTargets(phase.workspace, phase.session)}标题`, body: phase.message }
           : phase.kind === "busy"
-            ? { tone: theme.colors.statusWarning, title: "另一个生成正在进行", body: "请稍后重试。" }
+            ? { tone: colors.statusWarning, title: "另一个生成正在进行", body: "请稍后重试。" }
             : phase.kind === "error"
-              ? { tone: theme.colors.statusDanger, title: "未更新标题", body: phase.message }
+              ? { tone: colors.statusDanger, title: "未更新标题", body: phase.message }
               : null;
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-      <View style={styles.header}>
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>
-            文<Text style={styles.badgeSub}>A</Text>
-          </Text>
-        </View>
-        <View style={styles.headerCopy}>
-          <Text style={styles.heading}>工作区中文标题</Text>
-          <Text style={styles.context}>概括所选会话，生成新的中文显示标题</Text>
-        </View>
-      </View>
+      <View style={styles.reading}>
+        <PanelHeader
+          title="工作区中文标题"
+          entry="入口 · 工作区标题栏按钮"
+          colors={colors}
+          compact={compact}
+          status={
+            phase.kind === "running" || phase.kind === "busy"
+              ? { label: "运行中", tone: accent.mark }
+              : phase.kind === "error" || phase.kind === "partial"
+                ? { label: "未完成", tone: colors.statusWarning }
+                : phase.kind === "done"
+                  ? { label: "已更新", tone: colors.statusSuccess }
+                  : { label: "空闲", tone: colors.foregroundMuted }
+          }
+        />
 
-      <View style={styles.card}>
-        <Text style={styles.cardLabel}>当前工作区标题</Text>
-        <Text style={styles.cardValue}>{currentTitle ?? "（未命名）"}</Text>
-      </View>
+        <SurfaceCard
+          label="当前工作区标题"
+          colors={colors}
+          note="只改显示标题，目录、仓库和分支不变"
+          value={
+            <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: TYPE.reading, lineHeight: 27, fontWeight: "600" }}>
+              {currentTitle ?? "（未命名）"}
+            </Text>
+          }
+        />
 
-      <View style={styles.columns}>
-        <View style={styles.column}>
-          <Text style={styles.sectionTitle}>{multiple ? "选择要概括的会话" : "用于概括的会话"}</Text>
+        <View style={styles.group}>
+          <Text style={styles.sectionTitle}>用于概括的会话</Text>
           <Text style={styles.helper}>只读取所选会话的用户和助手可见文本。</Text>
           {sessions.kind === "loading" ? <Text style={styles.muted}>正在读取本工作区的会话…</Text> : null}
           {sessions.kind === "error" ? (
-            <Text style={styles.error}>
-              会话列表读取失败，未修改标题；重新打开面板可重试。
-            </Text>
+            <Text style={styles.error}>会话列表读取失败，未修改标题；重新打开面板可重试。</Text>
           ) : null}
           {sessions.kind === "ready" && readySessions.length === 0 ? (
             <Text style={styles.muted}>这个工作区还没有可选的普通会话，无法生成可选范围的摘要。</Text>
           ) : null}
-          <View style={styles.options}>
-            {readySessions.map((session) => {
-              const selected = session.id === selectedId;
-              const activity = activityText(session.lastActivityAt);
-              return (
-                <Pressable
-                  key={session.id}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected, disabled: running }}
-                  accessibilityLabel={`选择会话 ${sessionLabel(session)}`}
-                  disabled={running}
-                  onPress={() => {
-                    setSelectedId(session.id);
-                    setPhase({ kind: "idle" });
-                  }}
-                  style={[styles.option, selected ? styles.optionSelected : null]}
-                >
-                  <View style={styles.radio}>{selected ? <View style={styles.radioDot} /> : null}</View>
-                  <View style={styles.optionCopy}>
-                    <Text style={styles.optionLabel}>{sessionLabel(session)}</Text>
-                    {activity ? <Text style={styles.optionMeta}>最近活动 · {activity}</Text> : null}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
+          {readySessions.length === 1 && readySessions[0] ? (
+            // One eligible session is not a choice: show it as a read-only
+            // summary and keep the implicit selection the effect already set.
+            <View
+              accessibilityLabel={`用于概括的会话：${sessionLabel(readySessions[0])}`}
+              style={{ gap: 2, paddingVertical: 9, paddingHorizontal: 12, borderRadius: 9, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+            >
+              <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 15, lineHeight: 22, fontWeight: "600" }}>
+                {sessionLabel(readySessions[0])}
+              </Text>
+              {activityText(readySessions[0].lastActivityAt) ? (
+                <Text style={styles.helper}>最近活动 · {activityText(readySessions[0].lastActivityAt)}</Text>
+              ) : null}
+            </View>
+          ) : (
+            <View style={styles.options}>
+              {readySessions.map((session) => {
+                const activity = activityText(session.lastActivityAt);
+                return (
+                  <OptionCard
+                    key={session.id}
+                    tone={accent.mark}
+                    selected={session.id === selectedId}
+                    disabled={running}
+                    onPress={() => {
+                      setSelectedId(session.id);
+                      setPhase({ kind: "idle" });
+                    }}
+                    label={sessionLabel(session)}
+                    hint={activity ? "最近活动 · " + activity : undefined}
+                    accessibilityLabel={`选择会话 ${sessionLabel(session)}`}
+                    colors={colors}
+                    compact={compact}
+                  />
+                );
+              })}
+            </View>
+          )}
         </View>
 
-        <View style={styles.column}>
+        <View style={styles.group}>
           <Text style={styles.sectionTitle}>更新范围</Text>
-          <Text style={styles.helper}>只改显示标题，目录、仓库和分支保持原样。</Text>
-          <View style={styles.options}>
-            {SCOPES.map((option) => {
-              const selected = option.value === scope;
-              return (
-                <Pressable
-                  key={option.value}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected, disabled: running }}
-                  accessibilityLabel={`更新范围：${option.label}`}
+          <View style={styles.scope}>
+            {SCOPES.map((option) => (
+              <View key={option.value} style={{ flexGrow: 1, flexShrink: 1, flexBasis: compact ? "100%" : 150, alignItems: "stretch" }}>
+                <OptionCard
+                  grow
+                  tone={accent.mark}
+                  selected={option.value === scope}
                   disabled={running}
                   onPress={() => {
                     setScope(option.value);
                     setPhase({ kind: "idle" });
                   }}
-                  style={[styles.option, selected ? styles.optionSelected : null]}
-                >
-                  <View style={styles.radio}>{selected ? <View style={styles.radioDot} /> : null}</View>
-                  <View style={styles.optionCopy}>
-                    <Text style={styles.optionLabel}>{option.label}</Text>
-                    <Text style={styles.optionMeta}>{option.hint}</Text>
-                  </View>
-                </Pressable>
-              );
-            })}
+                  label={option.label}
+                  hint={option.hint}
+                  accessibilityLabel={`更新范围：${option.label}`}
+                  colors={colors}
+                  compact={compact}
+                />
+              </View>
+            ))}
           </View>
           {multiple ? <Text style={styles.helper}>其它会话不参与本次生成或改名。</Text> : null}
         </View>
-      </View>
 
-      <View style={styles.footer}>
-        <Text style={styles.disclosure}>所选会话的可见文本会发送到插件设置中的标题模型。</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`生成中文标题并更新${selectedScope.label}`}
-          accessibilityState={{ disabled: running || !selectedId }}
-          disabled={running || !selectedId}
-          onPress={press}
-          style={styles.button}
-        >
-          <Text style={styles.buttonText}>{running ? "正在生成…" : `生成并更新${selectedScope.label}`}</Text>
-        </Pressable>
-        {notice ? (
-          <View
-            accessibilityRole="alert"
-            accessibilityLiveRegion="polite"
-            style={[styles.notice, { borderLeftColor: notice.tone }]}
+        <View style={styles.footer}>
+          {phase.kind === "preview" ? (
+            <View style={{ gap: 10, padding: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 9, backgroundColor: colors.surface1 }}>
+              <Text style={styles.sectionTitle}>预览 · 尚未写入</Text>
+              {phase.preview.scope !== "session" ? (
+                <View style={{ gap: 2 }}>
+                  <Text style={styles.miniLabel}>工作区原标题</Text>
+                  <Text style={styles.previewOriginal}>{phase.preview.workspaceOriginal ?? "（未命名）"}</Text>
+                </View>
+              ) : null}
+              {phase.preview.scope !== "workspace" ? (
+                <View style={{ gap: 2 }}>
+                  <Text style={styles.miniLabel}>所选会话原标题</Text>
+                  <Text style={styles.previewOriginal}>{phase.preview.sessionOriginal ?? "（未命名）"}</Text>
+                </View>
+              ) : null}
+              <View style={{ gap: 4 }}>
+                <Text style={styles.miniLabel}>拟用新标题（可编辑）</Text>
+                <TextInput
+                  value={phase.draft}
+                  onChangeText={(draft) => setPhase({ kind: "preview", preview: phase.preview, draft, ...(phase.error ? { error: phase.error } : {}) })}
+                  accessibilityLabel="拟用新标题"
+                  multiline={false}
+                  maxLength={phase.preview.maxChars}
+                  style={{
+                    color: colors.foreground, fontSize: 15, lineHeight: 22,
+                    borderWidth: 1, borderColor: colors.border, borderRadius: 7,
+                    paddingVertical: 8, paddingHorizontal: 10, backgroundColor: colors.surface2,
+                  }}
+                />
+                <Text style={styles.helper}>最多 {phase.preview.maxChars} 字；须含中文。应用时会用同一规则再校验。</Text>
+                {phase.error ? <Text style={styles.error}>{phase.error}</Text> : null}
+              </View>
+              <View style={{ flexDirection: compact ? "column" : "row", justifyContent: "flex-end", gap: 8 }}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="取消预览，不写入标题"
+                  onPress={cancelPreview}
+                  style={({ pressed }) => ({
+                    minHeight: compact ? 44 : 36, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8,
+                    borderWidth: 1, borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : "transparent",
+                    alignItems: "center", justifyContent: "center",
+                  })}
+                >
+                  <Text style={{ color: colors.foreground, fontSize: 14, fontWeight: "600" }}>取消</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`应用标题到${selectedScope.label}`}
+                  accessibilityState={{ disabled: !phase.draft.trim() }}
+                  disabled={!phase.draft.trim()}
+                  onPress={apply}
+                  style={[styles.button, { alignSelf: compact ? "stretch" : "flex-end", opacity: phase.draft.trim() ? 1 : 0.55 }]}
+                >
+                  <Text style={styles.buttonText}>应用标题</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={phase.kind === "preview" ? "重新生成预览" : `生成中文标题预览（${selectedScope.label}）`}
+            accessibilityState={{ disabled: running || !selectedId }}
+            disabled={running || !selectedId}
+            onPress={press}
+            style={[styles.button, phase.kind === "preview" ? { alignSelf: compact ? "stretch" : "flex-end", backgroundColor: "transparent", borderWidth: 1, borderColor: accent.action } : null]}
           >
-            <Text style={[styles.noticeTitle, { color: notice.tone }]}>{notice.title}</Text>
-            <Text style={styles.noticeBody}>{notice.body}</Text>
-          </View>
-        ) : null}
+            <Text style={[styles.buttonText, phase.kind === "preview" ? { color: accent.action } : null]}>
+              {phase.kind === "applying" ? "正在应用…" : running ? "正在生成…" : phase.kind === "preview" ? "重新生成预览" : `生成标题预览（${selectedScope.label}）`}
+            </Text>
+          </Pressable>
+          {notice ? <Feedback tone={notice.tone} title={notice.title} body={notice.body} colors={colors} /> : null}
+          <Text style={styles.disclosure}>所选会话的可见文本会发送到插件设置中的标题模型。</Text>
+        </View>
       </View>
     </ScrollView>
   );

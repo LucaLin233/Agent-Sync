@@ -10,6 +10,8 @@ import {
   FOOTER_COMPACT_RATE_FALLBACK,
   FOOTER_COMPACT_TAIL_PAD,
   FOOTER_ICON_SIZE,
+  FOOTER_TRACK_MIN,
+  FOOTER_LABELED_METER_MIN,
   FOOTER_METER_MIN,
   FOOTER_METER_MIN_WIDTH,
   FOOTER_NETWORK_MIN_WIDTH,
@@ -293,4 +295,98 @@ test("phone screenshot case (≈423 DP, 8.8% / 62% / 79%) keeps both rates and m
   assert.equal(zero.tail, "network");
   assert.equal(missing.tail, "none");
   assert.ok(missing.meterWidth > zero.meterWidth);
+});
+
+// Visible names (CPU / 内存 / 硬盘): they are informative, never load-bearing.
+const names = [22, 26, 26];
+
+test("names are drawn while they fit and dropped before the numbers shrink", () => {
+  const wide = chooseFooterPlan({ ...base, width: 900, textWidths: widest, labelWidths: names });
+  assert.equal(wide.showLabels, true);
+  assert.equal(wide.mode, "row");
+  const narrow = chooseFooterPlan({ ...base, width: 200, textWidths: widest, labelWidths: names });
+  assert.equal(narrow.showLabels, false);
+  assert.equal(narrow.showMeters, false);
+  // The numbers still get a full line: the name never pushes them out.
+  assert.notEqual(narrow.mode, "content");
+});
+
+test("a rate tail never squeezes the names out on a compact row", () => {
+  // Real phone readings: 8.8 / 62 / 79 percent at 11 px bold.
+  const live = [27, 32, 30];
+  // Rates only take space when icon + name + number + a real meter still fit.
+  const plan = chooseFooterPlan({ ...compactBase, width: 390, textWidths: live, labelWidths: names });
+  assert.equal(plan.showLabels, true);
+  assert.equal(plan.showIcons, true);
+  assert.equal(plan.tail, "network");
+  assert.ok(plan.meterWidth >= FOOTER_METER_MIN);
+  // When the worst-case numbers no longer fit beside the rates, the rate group
+  // gives way before a percentage or a name does.
+  const tight = chooseFooterPlan({ ...compactBase, width: 340, textWidths: widest, labelWidths: names });
+  assert.equal(tight.showLabels, true);
+  assert.equal(tight.tail, "none");
+  assert.equal(tight.showTail, false);
+  // Once even name + number does not fit, only the numbers remain.
+  const numbersOnly = chooseFooterPlan({ ...compactBase, width: 240, textWidths: widest, labelWidths: names });
+  assert.equal(numbersOnly.showLabels, false);
+  assert.equal(numbersOnly.showIcons, true);
+});
+
+test("omitting names reproduces the number-only plan", () => {
+  for (const width of [200, 300, 480, 900]) {
+    const withZeroNames = chooseFooterPlan({ ...base, width, textWidths: widest, labelWidths: [0, 0, 0] });
+    const without = chooseFooterPlan({ ...base, width, textWidths: widest });
+    assert.equal(withZeroNames.showLabels, false);
+    assert.equal(withZeroNames.mode, without.mode);
+    assert.equal(withZeroNames.meterWidth, without.meterWidth);
+    assert.equal(withZeroNames.tail, without.tail);
+  }
+});
+
+// The real sidebar is about 300 DP wide. Name + number share the first line and
+// the short track takes its own second line, so all three tracks survive.
+const live = [27, 24, 30];
+
+test("every reading at a ~300 DP sidebar has a name, a number and a visible track", () => {
+  for (const width of [280, 300, 304, 312, 320]) {
+    for (const texts of [live, [27, 32, 30], [40, 40, 40]]) {
+      const plan = chooseFooterPlan({ ...base, width, textWidths: texts, labelWidths: names });
+      assert.equal(plan.showLabels, true, `name at ${width} ${texts}`);
+      assert.equal(plan.trackBelow, true, `track row at ${width}`);
+      assert.equal(plan.showMeters, true, `track drawn at ${width}`);
+      assert.ok(plan.meterWidth >= FOOTER_TRACK_MIN, `track width at ${width} is ${plan.meterWidth}`);
+      assert.equal(plan.mode, "row");
+    }
+  }
+});
+
+test("the track row owns the column, not the leftover beside the number", () => {
+  // With a stacked track the width must not depend on icon/name/number leftovers.
+  const narrow = chooseFooterPlan({ ...base, width: 300, textWidths: [40, 40, 40], labelWidths: names });
+  const wide = chooseFooterPlan({ ...base, width: 900, textWidths: [40, 40, 40], labelWidths: names });
+  assert.ok(narrow.meterWidth >= 60, `track keeps most of the column at 300 (${narrow.meterWidth})`);
+  assert.ok(wide.meterWidth > narrow.meterWidth);
+});
+
+test("a zero-width name measurement never drops the names", () => {
+  const measuredZero = chooseFooterPlan({ ...base, width: 300, textWidths: live, labelWidths: [0, 0, 0] });
+  assert.equal(measuredZero.showLabels, false);
+  const partial = chooseFooterPlan({ ...base, width: 300, textWidths: live, labelWidths: [0, 26, 0] });
+  assert.equal(partial.showLabels, true);
+});
+
+test("much narrower still falls back to the untouched number-only plan", () => {
+  const narrow = chooseFooterPlan({ ...base, width: 180, textWidths: live, labelWidths: names });
+  const plain = chooseFooterPlan({ ...base, width: 180, textWidths: live });
+  assert.equal(narrow.showLabels, false);
+  assert.deepEqual(narrow, plain);
+});
+
+test("omitting names reproduces the number-only plan", () => {
+  for (const width of [200, 300, 480, 900]) {
+    const withZeroNames = chooseFooterPlan({ ...base, width, textWidths: widest, labelWidths: [0, 0, 0] });
+    const without = chooseFooterPlan({ ...base, width, textWidths: widest });
+    assert.equal(withZeroNames.showLabels, false);
+    assert.deepEqual(withZeroNames, without);
+  }
 });

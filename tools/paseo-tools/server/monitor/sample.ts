@@ -24,6 +24,7 @@ import {
   readMemoryDetail,
   readNetDev,
   readProcStatCpu,
+  readPsiMemory,
   readProcess,
   readSystemDisk,
   readUptime,
@@ -183,6 +184,9 @@ async function tick(): Promise<HostResources | null> {
   const firstProcess = await readDaemonProcess();
   const memory = await readMemorySnapshot();
   const memoryDetail = process.platform === "linux" ? await readMemoryDetail().catch(() => null) : null;
+  // PSI is optional: a kernel without CONFIG_PSI, a hidden file or a permission
+  // error yields null and must never affect the rest of the sample.
+  const memoryWaitPercent = process.platform === "linux" ? await readPsiMemory().catch(() => null) : null;
   // One macOS read feeds both the used figure and the cached/pressure fields.
   const mac = process.platform === "darwin" ? await readMacMemory().catch(() => null) : null;
   // Failures stay isolated per collector: no counter can null out another.
@@ -299,6 +303,7 @@ async function tick(): Promise<HostResources | null> {
           ? { cachedBytes: memoryDetail.cachedBytes, buffersBytes: memoryDetail.buffersBytes }
           : null,
       memoryPressure: mac?.pressure ?? null,
+      memoryWaitPercent,
       history: { intervalMs, samples: history.slice() },
       process: processValue,
     };
@@ -480,6 +485,7 @@ export function emptyReading(): HostResources {
     diskTotal: null,
     memoryBreakdown: null,
     memoryPressure: null,
+    memoryWaitPercent: null,
     history: { intervalMs, samples: [] },
     process: null,
   };

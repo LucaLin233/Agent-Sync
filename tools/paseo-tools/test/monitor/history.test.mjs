@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildSeries, CHART_WINDOW_MS, drawnPoints } from "../../shared/monitor/history.ts";
+import { buildSeries, CHART_WINDOW_MS, drawnPoints, relativePeakPercent, seriesPeak } from "../../shared/monitor/history.ts";
 
 const at = (ms) => new Date(ms).toISOString();
 const END = Date.parse("2030-09-18T14:32:00.000Z");
@@ -52,4 +52,19 @@ test("unparsable timestamps are a hole, not a point", () => {
 test("an empty history yields no runs", () => {
   assert.deepEqual(buildSeries([], () => 1, END), []);
   assert.equal(drawnPoints([]), 0);
+});
+
+test("the sampled peak normalises the network track and never invents one", () => {
+  const runs = buildSeries(
+    [sample(-6000, 1024), sample(-4000, 4096), sample(-2000, 2048), sample(0, null)],
+    (point) => point.v,
+    END,
+  );
+  assert.equal(seriesPeak(runs), 4096);
+  assert.equal(relativePeakPercent(2048, seriesPeak(runs)), 50);
+  assert.equal(relativePeakPercent(8192, 4096), 100);
+  // No usable sample: empty track, no fake percentage.
+  assert.equal(seriesPeak([]), 0);
+  assert.equal(relativePeakPercent(2048, 0), null);
+  assert.equal(relativePeakPercent(null, 4096), null);
 });

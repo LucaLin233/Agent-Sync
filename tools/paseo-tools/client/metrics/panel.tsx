@@ -16,6 +16,7 @@ import {
   formatCacheRate,
   formatDurationMs,
   formatTokenCount,
+  formatTokenPair,
   formatTokenSpeed,
   summarizeLatestSamples,
   tokenCount,
@@ -36,6 +37,8 @@ import { useLiveTurn } from "./use-turn";
 import { useTurnOutput } from "./use-turn-output";
 import { useWorkspaceUsage, type UsageSnapshot } from "./use-usage";
 import { createSubscriptionRetry } from "./subscription-retry";
+import { PanelHeader, QuietButton, SectionBar as PanelSectionBar, Segment } from "../ui/parts";
+import { toolboxColors, TYPE, withAlpha } from "../ui/toolbox";
 
 type Colors = PluginWorkspacePanelProps["theme"]["colors"];
 const dates = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
@@ -56,37 +59,8 @@ const outcomes = { completed: "完成", failed: "失败", canceled: "取消" };
 const count = formatTokenCount;
 const duration = formatDurationMs;
 
-/**
- * Two accent hues borrowed from the Agent Observatory palette: teal for the
- * cumulative cache reading, indigo for the latest sample. Light themes use
- * the darker text shade so both stay readable on surface1.
- */
-const accents = {
-  teal: { light: "#0D9488", lightText: "#0F766E", dark: "#2DD4BF" },
-  indigo: { light: "#6366F1", lightText: "#4F46E5", dark: "#818CF8" },
-} as const;
-type Accent = keyof typeof accents;
-
 /** Both cache headlines reserve the same block so their secondary metrics align. */
-const CACHE_HEADLINE_MIN_HEIGHT = 64;
-
-function darkTheme(colors: Colors): boolean {
-  const hex = colors.surface0.replace("#", "");
-  if (!/^[0-9a-f]{6}$/i.test(hex)) return true;
-  const linear = (offset: number) => {
-    const value = parseInt(hex.slice(offset, offset + 2), 16) / 255;
-    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  // Same rule as the Observatory palette: compare against white and black.
-  const luminance = 0.2126 * linear(0) + 0.7152 * linear(2) + 0.0722 * linear(4);
-  return (luminance + 0.05) / 0.05 < 1.05 / (luminance + 0.05);
-}
-
-function withAlpha(color: string, alpha: number): string {
-  return /^#[0-9a-f]{6}$/i.test(color)
-    ? color + Math.round(alpha * 255).toString(16).padStart(2, "0")
-    : color;
-}
+const CACHE_HEADLINE_MIN_HEIGHT = 42;
 
 /** The percentage sign is its own type layer in the two cache headlines. */
 function cacheRateParts(rate: number | null | undefined): { value: string; unit: string } {
@@ -94,21 +68,11 @@ function cacheRateParts(rate: number | null | undefined): { value: string; unit:
   return text.endsWith("%") ? { value: text.slice(0, -1), unit: "%" } : { value: text, unit: "" };
 }
 
-/** `text` for the headline, `mark` for chips, `line`/`soft` for the card edges. */
-function accent(colors: Colors, name: Accent, use: "mark" | "text" | "soft" | "line"): string {
-  const dark = darkTheme(colors);
-  const mark = dark ? accents[name].dark : accents[name].light;
-  if (use === "mark") return mark;
-  if (use === "text") return dark ? accents[name].dark : accents[name].lightText;
-  if (use === "line") return withAlpha(mark, dark ? 0.55 : 0.4);
-  return withAlpha(mark, dark ? 0.18 : 0.09);
-}
-
 /**
  * Labels and values share one wrapping four-up grid on desktop and two-up on
  * compact screens, matching the finalized panels. Values never clip: they wrap.
  */
-function Metric({ label, value, unit, colors, valueSize = 17, basis }: {
+function Metric({ label, value, unit, colors, valueSize = TYPE.reading, basis }: {
   label: string;
   value: string;
   unit?: string;
@@ -138,89 +102,77 @@ function Metric({ label, value, unit, colors, valueSize = 17, basis }: {
 }
 
 /** A headline value and its unit on separate type layers, never one long string. */
-function Headline({ value, unit, tone, compact, emphasis = "primary", colors }: {
+function Headline({ value, unit, tone, colors }: {
   value: string;
   unit: string;
   tone: string;
-  compact: boolean;
-  emphasis?: "primary" | "secondary";
   colors: Colors;
 }) {
   const hasValue = value !== "—";
-  const metricSize = emphasis === "primary" ? (compact ? 42 : 46) : 36;
+  // Both cache cards use the artboard's single 30 px main reading.
+  const metricSize = TYPE.big;
   const lineHeight = Math.round(metricSize * 1.05);
   return (
     <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 4, minHeight: CACHE_HEADLINE_MIN_HEIGHT }}>
       <Text
         style={{
           color: hasValue ? tone : colors.foregroundMuted,
-          fontSize: metricSize - 2,
+          fontSize: metricSize,
           fontWeight: "700",
           lineHeight,
-          letterSpacing: -1.5,
+          letterSpacing: -0.5,
           fontVariant: ["tabular-nums"],
         }}
       >
         {value}
       </Text>
-      {hasValue ? <Text style={{ color: colors.foregroundMuted, fontSize: 20, fontWeight: "600" }}>{unit}</Text> : null}
+      {hasValue ? <Text style={{ color: colors.foregroundMuted, fontSize: TYPE.md, fontWeight: "600" }}>{unit}</Text> : null}
     </View>
   );
 }
 
-/** One card component for both rows: an accent edge names the metric, the body keeps the theme surface. */
-function Card({ title, tone, compact, children, colors }: {
-  title: string;
-  tone: Accent;
+/** One neutral card for every figure: theme border, theme surface. */
+function Card({ compact, children, colors, basis }: {
   compact: boolean;
   children: ReactNode;
   colors: Colors;
+  /** Fixed width fraction for side-by-side cards; omitted to fill the row. */
+  basis?: number;
 }) {
   return (
     <View
       style={{
         flexGrow: 1,
         flexShrink: 1,
-        flexBasis: compact ? undefined : 300,
+        flexBasis: compact ? "100%" : basis ?? 0,
         minWidth: 0,
         alignSelf: "stretch",
-        gap: compact ? 9 : 10,
-        padding: compact ? 12 : 14,
-        borderRadius: 12,
+        gap: 6,
+        padding: 14,
+        borderRadius: 9,
         borderWidth: 1,
-        borderColor: accent(colors, tone, "line"),
+        borderColor: colors.border,
         backgroundColor: colors.surface1,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: accent(colors, tone, "mark") }} />
-        <Text style={{ flexShrink: 1, color: accent(colors, tone, "text"), fontSize: 15, lineHeight: 22, fontWeight: "600" }}>
-          {title}
-        </Text>
-      </View>
-      <View style={{ flexGrow: 1, gap: compact ? 10 : 12 }}>{children}</View>
+      {children}
     </View>
   );
 }
 
-/** A 4 px meter under each cache headline; width is the rate, never a fake value. */
-function CacheMeter({ rate, tone, colors }: { rate: number | null; tone: Accent; colors: Colors }) {
+/** A 6 px meter under each cache headline; width is the rate, never a fake value. */
+function CacheMeter({ rate, colors, tone }: { rate: number | null; colors: Colors; tone: string }) {
   const width = rate === null ? 0 : Math.max(0, Math.min(100, rate * 100));
   return (
-    <View style={{ height: 4, borderRadius: 10, backgroundColor: colors.surface2, overflow: "hidden" }}>
-      <View style={{ height: "100%", width: `${width}%`, borderRadius: 10, backgroundColor: accent(colors, tone, "mark") }} />
+    <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.border, overflow: "hidden" }}>
+      <View style={{ height: "100%", width: `${width}%`, borderRadius: 3, backgroundColor: tone }} />
     </View>
   );
 }
 
-/** The section bar used by "输出表现" and "会话": 18 px title, optional right-hand line. */
+/** The section bar used by "输出表现" and "会话"; shared with the other panels. */
 function SectionBar({ title, right, colors }: { title: string; right?: ReactNode; colors: Colors }) {
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-      <Text style={{ flexShrink: 1, color: colors.foreground, fontSize: 17, lineHeight: 24, fontWeight: "600" }}>{title}</Text>
-      {right}
-    </View>
-  );
+  return <PanelSectionBar title={title} right={right} colors={colors} />;
 }
 
 function TurnDetails({ agentRef, kind, workspaceId, cumulativeEnabled, scopeKey, scopeRevision, refreshRevision, compact, colors }: {
@@ -365,8 +317,8 @@ function AgentRow({ agentRef, workspaceId, cumulativeEnabled, scopeKey, scopeRev
             {agent.title || "会话 " + id.slice(0, 8)}
           </Text>
           {sample ? (
-            <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 5, backgroundColor: accent(colors, "teal", "soft") }}>
-              <Text style={{ color: accent(colors, "teal", "text"), fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+            <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 5, backgroundColor: colors.surface2 }}>
+              <Text style={{ color: colors.accent, fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
                 缓存 {formatCacheRate(sample.cached / sample.input)}
               </Text>
             </View>
@@ -429,6 +381,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
   const compact = sheet || layout.compact;
   const workspaceTitle = useWorkspace(workspaceId, (workspace) => workspace.title);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [outputMode, setOutputMode] = useState<"recent" | "cumulative">("recent");
   const refs = useAgents({
     hosts: [host.id],
     where: (agent) => agent.workspaceId === workspaceId && !agent.background,
@@ -511,7 +464,8 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
   const samples = refs.map(({ id }) => sampleFor(id));
   const claudeAgents = refs.filter(({ id }) => query.data?.get(id)?.kind === "claude").length;
   const totals = summarizeLatestSamples(samples);
-  const colors = theme.colors;
+  const colors = toolboxColors(theme.colors);
+  const palette = colors;
   const recentPending = refs.length > 0 && query.isPending;
   const recentUnavailable = refs.length - (query.data?.size ?? 0);
   const scopePending = scope === null && scopeSubscription.status === "connecting";
@@ -617,222 +571,244 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
         gap: compact ? 8 : 12,
       },
       numbers: { flexDirection: "row" as const, flexWrap: "wrap" as const, columnGap: 8, rowGap: 8 },
-      // Cache cards keep three figures on one line; the four-figure detail rows use
-      // two columns once the panel is narrow, like the artboards.
-      cacheBasis: compact ? 100 : 96,
-      detailBasis: compact ? 160 : 96,
-      refresh: {
-        minHeight: 36,
-        paddingVertical: 4,
-        paddingHorizontal: 10,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: 8,
-        backgroundColor: colors.surface1,
-      },
-      refreshText: {
-        color: refreshing ? colors.foregroundMuted : colors.accent,
-        fontSize: 13,
-        lineHeight: 20,
-        fontWeight: "600" as const,
-      },
     };
-  }, [colors, compact, refreshing]);
+  }, [colors, compact]);
 
-  const cacheBasis = styles.cacheBasis;
-  const detailBasis = styles.detailBasis;
+  /** A labelled figure inside a card: label above, 20 px value below. */
+  const Figure = ({ label, value }: { label: string; value: string }) => (
+    // Content height, not a stretched column cell: the old basis 140 + grow
+    // left ~100 DP of blank under the two cache cards. 46% keeps two columns
+    // for a 9-digit grouped count and still wraps at very narrow widths.
+    <View style={{ flexGrow: 0, flexShrink: 1, flexBasis: "46%", minWidth: 0, gap: 2 }}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{label}</Text>
+      <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 20, lineHeight: 26, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+        {value}
+      </Text>
+    </View>
+  );
+
+  /**
+   * The two cache counts share one decimal unit chosen by the larger value.
+   * `formatTokenPair` keeps the exact integers, so a compact "精确值" toggle can
+   * reveal them in place: the row itself is a Pressable, keyboard-activatable,
+   * and the exact counts wrap as a separate line instead of shrinking the pair.
+   */
+  const PairFigure = ({ label, pair, hidden }: {
+    label: string;
+    pair: ReturnType<typeof formatTokenPair>;
+    hidden: boolean;
+  }) => {
+    const [exact, setExact] = useState(false);
+    const left = hidden ? null : pair.left;
+    const right = hidden ? null : pair.right;
+    const canToggle = Boolean(left?.exact && right?.exact);
+    const exactPair = left?.exact && right?.exact ? `${left.exact} / ${right.exact}` : null;
+    return (
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: "46%", minWidth: 0, gap: 2 }}>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{label}</Text>
+        <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 4 }}>
+          <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 20, lineHeight: 26, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+            {left?.text ?? "—"}
+          </Text>
+          {left?.unit && !hidden ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{left.unit}</Text> : null}
+          <Text style={{ color: colors.foregroundMuted, fontSize: 16, lineHeight: 26 }}>/</Text>
+          <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 20, lineHeight: 26, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+            {right?.text ?? "—"}
+          </Text>
+          {right?.unit && !hidden ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{right.unit}</Text> : null}
+        </View>
+        {canToggle ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: exact }}
+            accessibilityLabel={exact ? "隐藏精确值" : "显示精确值"}
+            onPress={() => setExact((value) => !value)}
+            hitSlop={6}
+            style={{ alignSelf: "flex-start", marginTop: 1 }}
+          >
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18, textDecorationLine: "underline" }}>
+              {exact ? "隐藏精确值" : "精确值"}
+            </Text>
+          </Pressable>
+        ) : null}
+        {exact && exactPair ? (
+          <Text selectable style={{ color: colors.foreground, fontSize: 13, lineHeight: 19, fontVariant: ["tabular-nums"] }}>
+            {exactPair}
+          </Text>
+        ) : (left?.belowPrecision || right?.belowPrecision) && !hidden ? (
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
+            有真实但很小的计数，未显示为 0，点「精确值」查看原数。
+          </Text>
+        ) : null}
+      </View>
+    );
+  };
 
   const cumulativeCard = (
-    <Card title="累计缓存" tone="teal" compact={compact} colors={colors}>
-      <View>
-        {cumulativeReady ? (
-          <Headline
-            value={cumulativeParts.value}
-            unit={cumulativeParts.unit}
-            tone={accent(colors, "teal", "text")}
-            compact={compact}
-            emphasis="primary"
-            colors={colors}
-          />
-        ) : (
-          <Text style={[styles.helper, { minHeight: CACHE_HEADLINE_MIN_HEIGHT }]}>{cumulativeStatusNote}</Text>
-        )}
-      </View>
-      {cumulativeReady ? <CacheMeter rate={cumulativeRate} tone="teal" colors={colors} /> : null}
-      {hasCumulative && (
-        <View style={styles.numbers}>
-          <Metric label="缓存读取" value={detail(formatTokenCount(cumulative.data?.cachedInputTokens ?? null))} colors={colors} basis={cacheBasis} />
-          <Metric label="总输入" value={detail(formatTokenCount(cumulative.data?.inputTokens ?? null))} colors={colors} basis={cacheBasis} />
-          <Metric
-            label="会话覆盖"
-            value={hasCumulative ? cumulative.data?.covered + " / " + cumulative.data?.eligible : "—"}
-            colors={colors}
-            basis={cacheBasis}
-          />
-        </View>
+    <Card compact={compact} colors={colors}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>累计缓存</Text>
+      {cumulativeReady ? (
+        <Headline value={cumulativeParts.value} unit={cumulativeParts.unit} tone={colors.foreground} colors={colors} />
+      ) : (
+        <Text numberOfLines={2} style={[styles.helper, { minHeight: CACHE_HEADLINE_MIN_HEIGHT }]}>{cumulativeStatusNote}</Text>
       )}
-      <View style={{ marginTop: "auto", gap: 4 }}>
-        {hasCumulative && ((cumulative.data?.missing ?? 0) > 0 || (cumulative.data?.unavailable ?? 0) > 0) && (
-          <>
-            {(cumulative.data?.missing ?? 0) > 0 && (
-              <Text style={styles.small}>
-                {cumulative.data?.missing} 个符合条件会话缺少累计快照，未按 0 计入。
-              </Text>
-            )}
-            {(cumulative.data?.unavailable ?? 0) > 0 && (
-              <Text style={styles.small}>
-                {cumulative.data?.unavailable} 个请求会话无法确认为当前工作区的 Codex 或 Claude 会话，已排除。
-              </Text>
-            )}
-          </>
-        )}
-        {!cumulativeReady ? null : (
-          <Text style={styles.helper}>按 Codex 累计快照与 Claude 会话记录汇总。</Text>
-        )}
-      </View>
+      {cumulativeReady ? <CacheMeter rate={cumulativeRate} colors={colors} tone={palette.chart1} /> : null}
+      {hasCumulative ? (
+        // 2 + 1: the two token counts share a row, coverage takes its own, so a
+        // seven- or eight-digit count is never shrunk to fit beside a third.
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <PairFigure
+              label="缓存读取 / 总输入"
+              pair={formatTokenPair(cumulative.data?.cachedInputTokens ?? null, cumulative.data?.inputTokens ?? null)}
+              hidden={!hasCumulative || cumulativePending}
+            />
+          </View>
+          <Figure label="会话覆盖" value={"覆盖 " + cumulative.data?.covered + " / " + cumulative.data?.eligible} />
+        </View>
+      ) : null}
+      {hasCumulative && ((cumulative.data?.missing ?? 0) > 0 || (cumulative.data?.unavailable ?? 0) > 0) && (
+        <Text style={styles.small}>
+          {(cumulative.data?.missing ?? 0) > 0 ? `${cumulative.data?.missing} 个会话缺少累计快照，未按 0 计入。` : ""}
+          {(cumulative.data?.unavailable ?? 0) > 0 ? `${cumulative.data?.missing ? " " : ""}${cumulative.data?.unavailable} 个请求无法确认为本工作区会话，已排除。` : ""}
+        </Text>
+      )}
+      {cumulativeReady ? <Text style={styles.small}>口径 · Codex 累计快照 + Claude 会话记录</Text> : null}
     </Card>
   );
 
   const recentCard = (
-    <Card title="最近样本缓存" tone="indigo" compact={compact} colors={colors}>
-      <View>
-        {recentRate !== null ? (
-          <Headline
-            value={recentParts.value}
-            unit={recentParts.unit}
-            tone={accent(colors, "indigo", "text")}
-            compact={compact}
-            emphasis={cumulativeReady ? "secondary" : "primary"}
-            colors={colors}
-          />
-        ) : (
-          <Text style={[styles.helper, { minHeight: CACHE_HEADLINE_MIN_HEIGHT }]}>{recentStatusNote}</Text>
-        )}
-      </View>
-      {recentRate !== null ? <CacheMeter rate={recentRate} tone="indigo" colors={colors} /> : null}
-      <View style={styles.numbers}>
-        <Metric label="缓存读取" value={recentCount(totals.cached)} colors={colors} basis={cacheBasis} />
-        <Metric label="总输入" value={recentCount(totals.input)} colors={colors} basis={cacheBasis} />
-        <Metric
-          label="会话覆盖"
-          value={refs.length === 0 ? "—" : recentPending ? "读取中…" : totals.covered + " / " + refs.length}
-          colors={colors}
-          basis={cacheBasis}
+    <Card compact={compact} colors={colors}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>最近样本缓存</Text>
+      {recentRate !== null ? (
+        <Headline value={recentParts.value} unit={recentParts.unit} tone={colors.foreground} colors={colors} />
+      ) : (
+        <Text numberOfLines={2} style={[styles.helper, { minHeight: CACHE_HEADLINE_MIN_HEIGHT }]}>{recentStatusNote}</Text>
+      )}
+      {recentRate !== null ? <CacheMeter rate={recentRate} colors={colors} tone={palette.chart2} /> : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <PairFigure
+          label="缓存读取 / 总输入"
+          pair={formatTokenPair(totals.cached, totals.input)}
+          hidden={recentPending || totals.covered === 0}
         />
       </View>
-      <View style={{ marginTop: "auto", gap: 4 }}>
-        {!recentPending && recentUnavailable > 0 && (
-          <Text style={styles.small}>{recentUnavailable} 个会话当前无法读取最近用量快照。</Text>
-        )}
-        {!recentPending && claudeAgents > 0 && !cumulativeEnabled && (
-          <Text style={styles.small}>Claude 会话的最近样本取自会话记录，需开启累计统计后读取。</Text>
-        )}
-        <Text style={styles.helper}>{recentStatusNote}</Text>
-      </View>
+      <Figure
+        label="会话覆盖"
+        value={refs.length === 0 ? "—" : recentPending ? "读取中…" : "覆盖 " + totals.covered + " / " + refs.length}
+      />
+      {!recentPending && recentUnavailable > 0 && (
+        <Text style={styles.small}>{recentUnavailable} 个会话当前无法读取最近用量快照。</Text>
+      )}
+      {!recentPending && claudeAgents > 0 && !cumulativeEnabled && (
+        <Text style={styles.small}>Claude 会话的最近样本取自会话记录，需开启累计统计后读取。</Text>
+      )}
+      <Text style={styles.small}>口径 · 各会话最近一次用量</Text>
     </Card>
   );
 
-  const recentOutputCard = (
-    <Card title="最近完成轮" tone="indigo" compact={compact} colors={colors}>
-      <View style={styles.numbers}>
-        <Metric
-          label="整轮输出速率"
-          value={recentSpeedParts.value}
-          unit={recentSpeedParts.unit}
-          valueSize={17}
-          colors={colors}
-          basis={detailBasis}
-        />
-        <Metric label="首 Token" value={detail(formatDurationMs(recentTurn?.firstTokenMs ?? null))} colors={colors} basis={detailBasis} />
-        <Metric label="整轮耗时" value={detail(formatDurationMs(recentTurn?.elapsedMs ?? null))} colors={colors} basis={detailBasis} />
-        <Metric label="输出 Token" value={detail(formatTokenCount(recentTurn?.outputTokens ?? null))} colors={colors} basis={detailBasis} />
-      </View>
-      <View style={{ marginTop: "auto", gap: 4 }}>
-        {cumulativeEnabled && hasCumulative && recentTurn && recentSpeed === null && (
-          <Text style={styles.small}>该轮缺少有效输出计数或正向耗时，速率留空。</Text>
-        )}
-        <Text style={styles.helper}>{recentCompletedNote}</Text>
-      </View>
-    </Card>
+  /** 2x2 output figures, shared by both modes so the grid never jumps. */
+  const OutputGrid = ({ cells }: { cells: ReadonlyArray<{ label: string; value: string; unit?: string }> }) => (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {cells.map((cell) => (
+        <View
+          key={cell.label}
+          style={{
+            flexGrow: 1,
+            flexShrink: 1,
+            flexBasis: compact ? "46%" : "46%",
+            minWidth: 0,
+            gap: 2,
+            paddingVertical: 10,
+            paddingHorizontal: 12,
+            borderWidth: 1,
+            borderColor: colors.border,
+            borderRadius: 9,
+            backgroundColor: colors.surface1,
+          }}
+        >
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{cell.label}</Text>
+          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 3 }}>
+            <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 20, lineHeight: 26, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+              {cell.value}
+            </Text>
+            {cell.unit ? <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{cell.unit}</Text> : null}
+          </View>
+        </View>
+      ))}
+    </View>
   );
 
-  const cumulativeOutputCard = (
-    <Card title="累计整轮" tone="teal" compact={compact} colors={colors}>
-      <View style={styles.numbers}>
-        <Metric
-          label="整轮输出速率"
-          value={cumulativeSpeedParts.value}
-          unit={cumulativeSpeedParts.unit}
-          valueSize={17}
-          colors={colors}
-          basis={detailBasis}
-        />
-        <Metric label="平均首 Token" value={detail(formatDurationMs(cumulativeFirstToken))} colors={colors} basis={detailBasis} />
-      </View>
-      <Text style={styles.small}>
-        {"完成轮 " + detail(formatTokenCount(turns?.completed ?? null))
+  // The artboard spells the unit out; the shared formatter's "t/s" is only for
+  // the tight composer pill.
+  const rateUnit = (value: number | null) => (value === null ? "" : "Token/s");
+  const recentCells = [
+    { label: "首 Token", value: detail(formatDurationMs(recentTurn?.firstTokenMs ?? null)), unit: "" },
+    { label: "整轮耗时", value: detail(formatDurationMs(recentTurn?.elapsedMs ?? null)), unit: "" },
+    { label: "输出 Token", value: detail(formatTokenCount(recentTurn?.outputTokens ?? null)), unit: "" },
+    { label: "输出速率", value: recentSpeedParts.value, unit: rateUnit(recentSpeed) },
+  ];
+  const cumulativeCells = [
+    { label: "平均首 Token", value: detail(formatDurationMs(cumulativeFirstToken)), unit: "" },
+    { label: "累计整轮耗时", value: detail(formatDurationMs(turns?.elapsedMs ?? null)), unit: "" },
+    { label: "累计输出 Token", value: detail(formatTokenCount(turns?.outputTokens ?? null)), unit: "" },
+    { label: "加权输出速率", value: cumulativeSpeedParts.value, unit: rateUnit(cumulativeSpeed) },
+  ];
+  const recentNote = cumulativeEnabled && hasCumulative && recentTurn && recentSpeed === null
+    ? "该轮缺少有效输出计数或正向耗时，速率留空。"
+    : recentCompletedNote;
+  const cumulativeNote = outputBlockedNote
+    ?? (refs.length === 0
+      ? "当前工作区暂无可见会话"
+      : cumulativePending
+        ? "正在读取累计用量…"
+        : "完成轮 " + detail(formatTokenCount(turns?.completed ?? null))
           + " · 速率样本 " + detail(formatTokenCount(turns?.speedSamples ?? null))
           + " · 首 Token 样本 " + detail(formatTokenCount(turns?.firstTokenSamples ?? null))
-          + " · 会话 " + detail(formatTokenCount(turns?.sessions ?? null))}
-      </Text>
-      <Text style={[styles.helper, { marginTop: "auto" }]}>{cumulativeOutputNote}</Text>
-    </Card>
-  );
+          + " · 口径：按整轮耗时加权，含工具与等待。");
 
   const content = (
     <>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 10 : 13 }}>
-        <View
-          style={{
-            width: compact ? 32 : 38,
-            height: compact ? 32 : 38,
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor: withAlpha(colors.accent, 0.55),
-            backgroundColor: withAlpha(colors.accent, 0.12),
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 3, height: 16 }}>
-            <View style={{ width: 3, height: 7, borderRadius: 1, backgroundColor: colors.accent }} />
-            <View style={{ width: 3, height: 11, borderRadius: 1, backgroundColor: colors.accent }} />
-            <View style={{ width: 3, height: 16, borderRadius: 1, backgroundColor: colors.accent }} />
-          </View>
-        </View>
-        <View style={{ flexShrink: 1, minWidth: 0 }}>
-          <Text style={{ color: colors.foreground, fontSize: compact ? 22 : 24, lineHeight: compact ? 30 : 33, fontWeight: "700" }}>
-            工作区用量
-          </Text>
-          <Text style={{ marginTop: 3, color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 }}>
-            {workspaceTitle ? workspaceTitle + " · 当前工作区" : "当前工作区"}
-          </Text>
-        </View>
-      </View>
+      <PanelHeader
+        title="工作区用量"
+        entry={workspaceTitle ? workspaceTitle + " · 当前工作区" : "当前工作区"}
+        colors={colors}
+        compact={compact}
+        status={
+          cumulativeError || (cumulativeEnabled && cumulative.data?.error)
+            ? { label: "读取失败", tone: colors.statusDanger }
+            : !cumulativeEnabled
+              ? { label: "累计关闭", tone: colors.foregroundMuted }
+              : refreshing || cumulativePending || recentPending
+                ? { label: "读取中", tone: colors.statusWarning }
+                : { label: "最新", tone: colors.statusSuccess }
+        }
+        actions={
+          refs.length > 0 ? (
+            <QuietButton label={refreshing ? "正在读取…" : "刷新"} disabled={refreshing} onPress={refresh} colors={colors} tone={palette.chart1} />
+          ) : null
+        }
+      />
       <View style={styles.grid}>
-        {cumulativeReady ? cumulativeCard : recentCard}
-        {cumulativeReady ? recentCard : cumulativeCard}
+        {cumulativeCard}
+        {recentCard}
       </View>
-      <View style={{ gap: 8 }}>
-        <SectionBar
-          title="输出表现"
-          colors={colors}
-          right={refs.length > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled: refreshing }}
-              disabled={refreshing}
-              onPress={refresh}
-              style={styles.refresh}
-            >
-              <Text style={styles.refreshText}>{refreshing ? "正在读取…" : "刷新用量"}</Text>
-            </Pressable>
-          ) : undefined}
-        />
-        <View style={styles.grid}>
-          {cumulativeReady ? cumulativeOutputCard : recentOutputCard}
-          {cumulativeReady ? recentOutputCard : cumulativeOutputCard}
+      <View style={{ gap: 10 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+          <Text style={{ flexShrink: 1, color: colors.foreground, fontSize: TYPE.md, lineHeight: 22, fontWeight: "600" }}>输出表现</Text>
+          <Segment
+            options={[
+              { id: "recent", label: "最近完成轮" },
+              { id: "cumulative", label: "累计整轮" },
+            ]}
+            value={outputMode}
+            onChange={(id) => setOutputMode(id as "recent" | "cumulative")}
+            colors={colors}
+            disabled={(id) => id === "cumulative" && !cumulativeEnabled}
+          />
         </View>
+        <OutputGrid cells={outputMode === "recent" ? recentCells : cumulativeCells} />
+        <Text style={styles.small}>{outputMode === "recent" ? recentNote : cumulativeNote}</Text>
       </View>
       <View style={{ gap: 8 }}>
         <SectionBar
@@ -869,7 +845,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
 
   return (
     <ScrollView
-      style={{ flex: 1, backgroundColor: colors.surface0 }}
+      style={{ flex: 1 }}
       contentContainerStyle={{ paddingHorizontal: compact ? 14 : 32, paddingTop: compact ? 16 : 24, paddingBottom: compact ? 24 : 32, gap: compact ? 14 : 20 }}
     >
       {content}

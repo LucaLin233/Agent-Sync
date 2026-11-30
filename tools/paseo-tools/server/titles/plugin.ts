@@ -1,5 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
+  applyTitlePreviewRpc,
   listWorkspaceSessionsRpc,
   reconcileRpc,
   regenerationStatusRpc,
@@ -82,10 +83,15 @@ export function createChineseTitles(server: PluginServerContext) {
   }));
   // The start call only registers the job, so it returns well inside the
   // daemon's 30 s RPC transport. The panel then polls the job state.
-  server.handle(startRegenerationRpc, async ({ workspaceId, agentId, scope }, { paseo }) =>
+  server.handle(startRegenerationRpc, async ({ workspaceId, agentId, scope, previewOnly }, { paseo }) =>
     engine
-      ? engine.startRegeneration(workspaceId, paseo, agentId, scope)
+      ? engine.startRegeneration(workspaceId, paseo, agentId, scope, previewOnly === true)
       : { status: "error" as const, reason: "disabled" });
+  server.handle(applyTitlePreviewRpc, async (input, { paseo }) => {
+    if (!engine) return { status: "error" as const, reason: "disabled", workspaceUpdated: false, sessionUpdated: false };
+    const { title, ...preview } = input;
+    return engine.applyPreview(paseo, { ...preview, title });
+  });
   server.handle(regenerationStatusRpc, async (input) =>
     engine ? engine.regenerationStatus(input) : { status: "unknown" as const });
   server.handle(titleCatalogRpc, async (_input, { paseo }) =>

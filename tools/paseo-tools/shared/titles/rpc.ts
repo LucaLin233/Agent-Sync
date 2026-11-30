@@ -54,13 +54,28 @@ export const listWorkspaceSessionsRpc = defineRpc({
  */
 export const regenerateScopeSchema = z.enum(["both", "workspace", "session"]);
 
+/** The server-side snapshot a preview was built against; apply re-checks it. */
+export const titlePreviewSchema = z.object({
+  workspaceId: z.string(),
+  agentId: z.string(),
+  scope: regenerateScopeSchema,
+  workspaceOriginal: z.string().nullable(),
+  sessionOriginal: z.string().nullable(),
+  proposed: z.string(),
+  maxChars: z.number().int().positive(),
+});
+
+export type TitlePreviewPayload = z.output<typeof titlePreviewSchema>;
+
 export const regenerateResultSchema = z.object({
-  status: z.enum(["done", "partial", "busy", "needs_selection", "skipped", "error"]),
+  status: z.enum(["done", "partial", "busy", "needs_selection", "skipped", "error", "preview"]),
   title: z.string().optional(),
   reason: z.string().optional(),
   /** Each write is independent; the two flags say exactly what was written. */
   workspaceUpdated: z.boolean(),
   sessionUpdated: z.boolean(),
+  /** Present only with status "preview"; nothing was written. */
+  preview: titlePreviewSchema.optional(),
   /**
    * Present only when some readable turns were not covered (page/entry/char
    * limit, a timeline reset or gap, a read error or the segment budget). The
@@ -87,6 +102,12 @@ export const startRegenerationRpc = defineRpc({
     /** The session the user picked; omitted only when the workspace has exactly one eligible session. */
     agentId: z.string().trim().min(1).max(200).optional(),
     scope: regenerateScopeSchema.optional(),
+    /**
+     * The manual panel always sends true: generate and stop before writing, so
+     * a GUI path can never rename anything before the user applies it. Older
+     * callers omit it and keep the previous write-on-finish behaviour.
+     */
+    previewOnly: z.boolean().optional(),
   }),
   output: z.object({
     status: z.enum(["started", "busy", "error"]),
@@ -113,4 +134,23 @@ export const regenerationStatusRpc = defineRpc({
     z.object({ status: z.literal("done"), jobId: z.string(), result: regenerateResultSchema }),
     z.object({ status: z.literal("unknown") }),
   ]),
+});
+
+/**
+ * Writes a preview the user confirmed (possibly after editing the title). It
+ * never calls the model; the server re-validates the title and re-reads both
+ * targets, refusing to overwrite anything that changed since the preview.
+ */
+export const applyTitlePreviewRpc = defineRpc({
+  name: "chinese-titles.apply-preview",
+  input: z.object({
+    workspaceId: z.string().trim().min(1).max(200),
+    agentId: z.string().trim().min(1).max(200),
+    scope: regenerateScopeSchema,
+    workspaceOriginal: z.string().nullable(),
+    sessionOriginal: z.string().nullable(),
+    /** The edited or accepted title; re-validated server-side. */
+    title: z.string().min(1).max(400),
+  }),
+  output: regenerateResultSchema,
 });

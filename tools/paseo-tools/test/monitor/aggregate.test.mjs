@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  parsePsiSomeAvg10,
   cpuUsagePercent,
   diskUsage,
   memoryUsagePercent,
@@ -84,4 +85,16 @@ test("network rates use the monotonic window and refuse unusable baselines", () 
     txBytesPerSecond: null,
   });
   assert.deepEqual(netRates(before, after, 0), { rxBytesPerSecond: null, txBytesPerSecond: null });
+});
+
+test("PSI memory some avg10 parses as a wait share, not a severity", () => {
+  assert.equal(parsePsiSomeAvg10("some avg10=1.23 avg60=0.50 avg300=0.10 total=1234\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"), 1.23);
+  assert.equal(parsePsiSomeAvg10("some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"), 0);
+  // Missing file body, a kernel without PSI, or an unparsable line is null and
+  // must never be turned into a percentage.
+  assert.equal(parsePsiSomeAvg10(""), null);
+  assert.equal(parsePsiSomeAvg10("full avg10=1.00 avg60=1.00 avg300=1.00 total=1\n"), null);
+  assert.equal(parsePsiSomeAvg10("some avg10=NaN avg60=0 avg300=0"), null);
+  // Values are clamped to a real share.
+  assert.equal(parsePsiSomeAvg10("some avg10=250.0 avg60=0 avg300=0"), 100);
 });

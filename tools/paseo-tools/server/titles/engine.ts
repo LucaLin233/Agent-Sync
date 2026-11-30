@@ -41,6 +41,7 @@ import {
 } from "../../shared/titles/workspace-repair.ts";
 import {
   regenerateWorkspaceTitle as runWorkspaceRegeneration,
+  applyTitlePreview as runApplyPreview,
   MANUAL_GENERATION_DEADLINE_MS,
   type RegenerateResult,
   type RegenerateScope,
@@ -275,6 +276,7 @@ export class ChineseTitlesEngine {
     paseo: PaseoApi,
     agentId?: string,
     scope?: RegenerateScope,
+    previewOnly = false,
   ): StartRegenerationOutcome {
     const wantsWorkspace = (scope ?? "workspace") !== "session";
     const wantsSession = (scope ?? "workspace") !== "workspace";
@@ -302,6 +304,7 @@ export class ChineseTitlesEngine {
         workspaceId,
         ...(agentId ? { agentId } : {}),
         ...(scope ? { scope } : {}),
+        previewOnly,
         claims: this.processingWorkspaces,
         agentClaims: this.processingAgents,
         deadlineAt,
@@ -320,6 +323,58 @@ export class ChineseTitlesEngine {
       return result;
     });
     return started;
+  }
+
+
+  /**
+   * Applies one confirmed preview. It runs synchronously inside the RPC because
+   * it makes no model call, only two reads, two writes and their verification;
+   * the claim sets and the pre-write re-read keep it from racing an automatic
+   * naming or another concurrent confirm.
+   */
+  async applyPreview(
+    paseo: PaseoApi,
+    input: {
+      workspaceId: string;
+      agentId: string;
+      scope: RegenerateScope;
+      workspaceOriginal: string | null;
+      sessionOriginal: string | null;
+      title: string;
+    },
+  ): Promise<RegenerateResult> {
+    await this.ready;
+    const settings = await this.currentSettings();
+    if (!settings) {
+      return { status: "error", reason: "settings_unavailable", workspaceUpdated: false, sessionUpdated: false };
+    }
+    this.attach(paseo);
+    const diagnostics: RegenerationDiagnostics = {};
+    const result = await runApplyPreview({
+      paseo,
+      settings,
+      preview: {
+        workspaceId: input.workspaceId,
+        agentId: input.agentId,
+        scope: input.scope,
+        workspaceOriginal: input.workspaceOriginal,
+        sessionOriginal: input.sessionOriginal,
+        proposed: input.title,
+        maxChars: settings.titleMaxChars,
+      },
+      title: input.title,
+      claims: this.processingWorkspaces,
+      agentClaims: this.processingAgents,
+      deadlineAt: Date.now() + MANUAL_GENERATION_DEADLINE_MS,
+      isCancelled: () => this.disposed,
+      diagnostics,
+      renameSession: async (sessionId, title, timeoutMs) => {
+        const renamed = await renameAgentViaCli(settings, sessionId, title, timeoutMs);
+        return renamed.ok ? { ok: true } : { ok: false, failure: renamed.failure ?? "failed" };
+      },
+    });
+    await this.recordRegeneration(input.workspaceId, result, diagnostics);
+    return result;
   }
 
   /** Reads the bounded live job state the panel polls after starting. */

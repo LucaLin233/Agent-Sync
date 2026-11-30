@@ -85,6 +85,12 @@ export const hostResourcesRpc = defineRpc({
       .nullable(),
     /** macOS kernel pressure level; null on platforms without the concept. */
     memoryPressure: z.enum(["normal", "warning", "critical"]).nullable(),
+    /**
+     * Linux PSI `some avg10` for memory, in percent of the last 10 s during
+     * which at least one task waited on memory. Optional so older samples and
+     * hosts without CONFIG_PSI still parse; absent means "not provided".
+     */
+    memoryWaitPercent: z.number().min(0).max(100).nullable().optional(),
     /** Bounded in-memory history, oldest first. Disks are not repeated here. */
     history: z.object({
       intervalMs: z.number().int().positive(),
