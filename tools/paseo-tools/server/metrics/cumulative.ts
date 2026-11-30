@@ -50,6 +50,12 @@ interface CacheCounts {
 
 interface SessionRead {
   sample: CacheCounts | null;
+  /**
+   * The newest valid `last_token_usage` in this rollout: the latest request's
+   * input and cache reads. This is the per-turn figure a closed session may
+   * still have when Paseo reports no `lastUsage` at all.
+   */
+  lastValidSample: CacheCounts | null;
   /** Detail semantics: a failed or aborted turn clears this. */
   lastTurn: CompletedTurn | null;
   /** Latest successful turn; a later failure does not erase it. */
@@ -71,6 +77,8 @@ interface FileState {
   valid: boolean;
   input: number;
   cached: number;
+  /** Newest valid last_token_usage; rollback clears it like the success turn. */
+  lastValidSample: CacheCounts | null;
   trustedOutput: number | null;
   lastTurn: CompletedTurn | null;
   lastSuccessful: CompletedTurn | null;
@@ -136,6 +144,9 @@ interface ProjectedEvent {
   input: number | null;
   cached: number | null;
   output: number | null;
+  /** From last_token_usage: the latest request's input and cached reads. */
+  lastInput: number | null;
+  lastCached: number | null;
   /** False when the top-level object did not close; partial records are ignored. */
   closed: boolean;
 }
@@ -144,7 +155,7 @@ function emptyProjection(): ProjectedEvent {
   return {
     eventType: null, payloadType: null, timestamp: null, turnId: null,
     firstTokenMs: null, errorPresent: false, input: null, cached: null, output: null,
-    closed: false,
+    lastInput: null, lastCached: null, closed: false,
   };
 }
 
@@ -236,6 +247,31 @@ function projectUsageFields(raw: string, index: number, out: ProjectedEvent): nu
   return raw.length;
 }
 
+/**
+ * The same bounded field projection as projectUsageFields, writing the
+ * last_token_usage pair. Only these three counters are read; everything else is
+ * skipped structurally, so no message text or path enters the object graph.
+ */
+function projectLastUsageFields(raw: string, index: number, out: ProjectedEvent): number {
+  index = skipSpace(raw, index);
+  if (raw[index] !== "{") return skipValue(raw, index);
+  index += 1;
+  while (index < raw.length) {
+    index = skipSpace(raw, index);
+    if (raw[index] === "}") return index + 1;
+    if (raw[index] === ",") { index += 1; continue; }
+    if (raw[index] !== '"') return skipValue(raw, index);
+    const key = readSmallString(raw, index, 64);
+    index = skipSpace(raw, key.end);
+    if (raw[index] !== ":") return raw.length;
+    index = skipSpace(raw, index + 1);
+    if (key.value === "input_tokens") { const value = readSafeNumber(raw, index); out.lastInput = value.value; index = value.end; }
+    else if (key.value === "cached_input_tokens") { const value = readSafeNumber(raw, index); out.lastCached = value.value; index = value.end; }
+    else index = skipValue(raw, index);
+  }
+  return raw.length;
+}
+
 function projectInfo(raw: string, index: number, out: ProjectedEvent): number {
   index = skipSpace(raw, index);
   if (raw[index] !== "{") return skipValue(raw, index);
@@ -249,9 +285,9 @@ function projectInfo(raw: string, index: number, out: ProjectedEvent): number {
     index = skipSpace(raw, key.end);
     if (raw[index] !== ":") return raw.length;
     index = skipSpace(raw, index + 1);
-    index = key.value === "total_token_usage"
-      ? projectUsageFields(raw, index, out)
-      : skipValue(raw, index);
+    if (key.value === "total_token_usage") index = projectUsageFields(raw, index, out);
+    else if (key.value === "last_token_usage") index = projectLastUsageFields(raw, index, out);
+    else index = skipValue(raw, index);
   }
   return raw.length;
 }
@@ -396,15 +432,29 @@ function parseLine(line: string, state: FileState) {
   }
 
   if (type === "thread_rolled_back") {
-    // A rollback erases the turn it rewinds, including the successful result.
+    // A rollback erases the turn it rewinds, including the successful result
+    // and the last request's counters.
     state.openTurn = null;
     state.lastTurn = null;
     state.lastSuccessful = null;
+    state.lastValidSample = null;
     state.trustedOutput = null;
     return;
   }
 
   if (type !== "token_count") return;
+  // The latest request's own counters. Only a request that actually consumed
+  // input is a sample: a 0/0 placeholder is not evidence of a 0% request and
+  // must not replace the previous valid sample. A zero cached count with real
+  // input stays a real 0% sample.
+  if (
+    event.lastInput !== null &&
+    event.lastCached !== null &&
+    event.lastInput > 0 &&
+    event.lastCached <= event.lastInput
+  ) {
+    state.lastValidSample = { input: event.lastInput, cached: event.lastCached };
+  }
   const input = event.input;
   const cached = event.cached;
   const output = event.output;
@@ -453,6 +503,7 @@ function resetState(file: { dev: number; ino: number; size: number; mtimeMs: num
     offset: 0,
     input: 0,
     cached: 0,
+    lastValidSample: null,
     lastTurn: null,
     lastSuccessful: null,
     turns: emptyTurnTotals(),
@@ -475,6 +526,7 @@ function sameState(a: FileState, b: { dev: number; ino: number; size: number; mt
 function countsOf(state: FileState): SessionRead {
   return {
     sample: state.valid ? { input: state.input, cached: state.cached } : null,
+    lastValidSample: state.lastValidSample,
     lastTurn: state.lastTurn,
     lastSuccessful: state.lastSuccessful,
     turns: state.turns,
@@ -1561,6 +1613,8 @@ async function collectCumulativeUsageUncached(
   const claudeEligible = new Map<string, string | null>();
   /** The requesting agent that first named each Claude session; one sample per conversation. */
   const claudeAgent = new Map<string, string>();
+  /** The requesting agent that named each Codex session's native handle. */
+  const codexAgent = new Map<string, string>();
   let unavailable = 0;
 
   for (const agentId of agentIds) {
@@ -1598,6 +1652,7 @@ async function collectCumulativeUsageUncached(
     const created = typeof agent.createdAt === "string" ? Date.parse(agent.createdAt) : NaN;
     const createdMs = Number.isFinite(created) ? created : null;
     const uuid = nativeHandle.toLowerCase();
+    if (!codexAgent.has(uuid)) codexAgent.set(uuid, agentId);
     const previous = eligible.get(uuid);
     if (previous === undefined) eligible.set(uuid, createdMs);
     else if (createdMs !== null && (previous === null || createdMs < previous)) eligible.set(uuid, createdMs);
@@ -1653,10 +1708,14 @@ async function collectCumulativeUsageUncached(
   const generation = cacheGeneration;
   let task!: Promise<RpcOutput<typeof cumulativeUsageRpc>>;
   task = (async () => {
+    // Each Codex read keeps the requesting agent ID, so the per-request counters
+    // can be returned keyed exactly like the Claude samples.
     const reads = realRoot === null ? [] : await Promise.all([...eligible].map(async ([uuid, createdMs]) => {
       const file = await findSessionFile(realRoot!, uuid, createdMs, refresh);
       if (!file) return null;
-      return readSessionCounts(file);
+      const read = await readSessionCounts(file);
+      const agentId = codexAgent.get(uuid);
+      return read && agentId ? { agentId, read } : null;
     }));
     const claudeReads = realClaudeRoot === null ? [] : await Promise.all([...claudeEligible].map(async ([uuid, cwd]) => {
       const file = await findClaudeTranscript(realClaudeRoot!, uuid, cwd, refresh);
@@ -1667,17 +1726,31 @@ async function collectCumulativeUsageUncached(
     if (await settingsChangedSince(options.settings, context.revision)) {
       return empty(workspaceId, total, unavailable, STALE);
     }
-    const samples = [...reads.map((read) => read?.sample ?? null), ...claudeReads.map((entry) => entry?.read.sample ?? null)]
+    const samples = [...reads.map((entry) => entry?.read.sample ?? null), ...claudeReads.map((entry) => entry?.read.sample ?? null)]
       .filter((sample): sample is CacheCounts => sample !== null);
-    const latestSamples = claudeReads.flatMap((entry) =>
-      entry?.read.latest ? [{ agentId: entry.agentId, input: entry.read.latest.input, cached: entry.read.latest.cached }] : []);
+    // Per-session latest cache sample, keyed by the requesting agent:
+    // - Claude reports no cache-write count, so its newest transcript request is
+    //   the only source.
+    // - A Codex session with no live lastUsage (typically closed) may still
+    //   carry a valid last_token_usage in the rollout this request already read.
+    //   That is a measured per-request figure, never the cumulative rate, and it
+    //   is only a fallback: a live snapshot in the client still wins.
+    // A session whose rollout is absent/unreadable contributes nothing.
+    const latestSamples = [
+      ...reads.flatMap((entry) =>
+        entry?.read.lastValidSample
+          ? [{ agentId: entry.agentId, input: entry.read.lastValidSample.input, cached: entry.read.lastValidSample.cached }]
+          : []),
+      ...claudeReads.flatMap((entry) =>
+        entry?.read.latest ? [{ agentId: entry.agentId, input: entry.read.latest.input, cached: entry.read.latest.cached }] : []),
+    ];
     const totals = summarizeLatestSamples(samples);
     // One successful turn per rollout is already folded into constant-space
     // sums while reading; newest wins by completion time, never by speed.
     let turns = emptyTurnTotals();
     let recentTurn: CompletedTurn | null = null;
     let turnSessions = 0;
-    for (const read of [...reads, ...claudeReads.map((entry) => entry?.read ?? null)]) {
+    for (const read of [...reads.map((entry) => entry?.read ?? null), ...claudeReads.map((entry) => entry?.read ?? null)]) {
       if (!read) continue;
       turns = mergeTurnTotals(turns, read.turns);
       if (read.turns.completed > 0) turnSessions += 1;

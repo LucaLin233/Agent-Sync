@@ -53,6 +53,82 @@ export function formatCacheRate(rate: number | null | undefined): string {
   return rate === null || rate === undefined || !Number.isFinite(rate) ? "—" : cachePercent.format(rate);
 }
 
+/** How the latest pass obtained one session's usage snapshot. */
+export type UsageReadState = "fresh" | "stale" | "failed" | "gone";
+
+/**
+ * A transient read failure may reuse the last snapshot, but it is marked stale
+ * and never counts as this pass's coverage. No snapshot at all stays failed
+ * instead of becoming a zero or an empty reading. A session that left or was
+ * archived is "gone": a real absence that must not replay an old row.
+ */
+export function carryUsageRead<T>(previous: T | undefined): { value: T | null; state: "stale" | "failed" } {
+  return previous === undefined ? { value: null, state: "failed" } : { value: previous, state: "stale" };
+}
+
+/** One visible session's latest cache sample, plus whether it is stale. */
+export interface CacheReading {
+  sample: CacheSample | null;
+  stale: boolean;
+  /**
+   * Where the sample came from: the live reported usage, or the same rollout's
+   * newest last_token_usage (a closed Codex session's last real request).
+   */
+  source: "live" | "rollout" | null;
+}
+
+/** Why a visible, readable session has no cache sample at all. */
+export function missingCacheReason(status: string | undefined): string {
+  if (status === "running") return "本轮尚未读到可用的用量快照。";
+  if (status === "closed") return "会话已关闭，本轮未读到最近一次用量";
+  if (status === "error") return "本轮未读到用量快照；不计为 0%，也不使用累计率替代。";
+  return "本轮未读到用量快照；不计为 0%，也不使用累计率替代。";
+}
+
+/**
+ * Pick one row's cache reading. A session that left, was archived or moved is a
+ * real absence and gets no sample at all, not even a still-cached Claude
+ * transcript reading. Priority is by freshness, then source: this pass's live
+ * sample, this pass's historical sample, a live sample carried from an earlier
+ * pass (stale), and finally a historical sample from an earlier pass (stale).
+ */
+export function cacheReadingFor(
+  snapshot: { cacheSample: CacheSample | null; state: UsageReadState } | undefined,
+  /**
+   * The newest per-request sample from the same rollout (Codex) or transcript
+   * (Claude), keyed by this exact session. Never the cumulative rate.
+   */
+  cumulativeSample: CacheSample | null,
+  /** The cumulative sample is the last successful cumulative pass, not this one. */
+  cumulativeStale = false,
+): CacheReading {
+  if (snapshot?.state === "gone") return { sample: null, stale: false, source: null };
+  // This pass's live usage is authoritative over every fallback.
+  if (snapshot?.state === "fresh" && snapshot.cacheSample) {
+    return { sample: snapshot.cacheSample, stale: false, source: "live" };
+  }
+  // A sample read on this pass is newer than a live snapshot carried from an
+  // earlier pass; only freshness decides between the two sources.
+  if (cumulativeSample && !cumulativeStale) {
+    return { sample: cumulativeSample, stale: false, source: "rollout" };
+  }
+  if (snapshot?.cacheSample) {
+    return { sample: snapshot.cacheSample, stale: true, source: "live" };
+  }
+  if (cumulativeSample) {
+    return { sample: cumulativeSample, stale: true, source: "rollout" };
+  }
+  return { sample: null, stale: false, source: null };
+}
+
+/**
+ * Coverage and totals count only this pass's fresh samples. A stale row stays
+ * visible in its own row, but it cannot inflate the shared coverage figure.
+ */
+export function summarizeFreshSamples(readings: readonly CacheReading[]): CacheSummary {
+  return summarizeLatestSamples(readings.map((reading) => (reading.stale ? null : reading.sample)));
+}
+
 /** One latest sample per conversation. Repeated snapshots are never added over time. */
 export function summarizeLatestSamples(samples: readonly (CacheSample | null)[]): CacheSummary {
   let input = 0;

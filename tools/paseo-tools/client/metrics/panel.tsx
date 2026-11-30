@@ -8,17 +8,20 @@ import {
   useWorkspace,
 } from "@getpaseo/plugin/client";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import {
   averageFirstTokenMs,
+  cacheReadingFor,
+  missingCacheReason,
+  type CacheReading,
   type CacheSample,
   formatCacheRate,
   formatDurationMs,
   formatTokenCount,
   formatTokenPair,
   formatTokenSpeed,
-  summarizeLatestSamples,
+  summarizeFreshSamples,
   tokenCount,
   tokensPerSecond,
   weightedTurnSpeed,
@@ -38,7 +41,7 @@ import { useTurnOutput } from "./use-turn-output";
 import { useWorkspaceUsage, type UsageSnapshot } from "./use-usage";
 import { createSubscriptionRetry } from "./subscription-retry";
 import { PanelHeader, QuietButton, SectionBar as PanelSectionBar, Segment } from "../ui/parts";
-import { toolboxColors, TYPE, withAlpha } from "../ui/toolbox";
+import { toolboxColors, TYPE, type ToolboxPalette } from "../ui/toolbox";
 
 type Colors = PluginWorkspacePanelProps["theme"]["colors"];
 const dates = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
@@ -102,11 +105,11 @@ function Metric({ label, value, unit, colors, valueSize = TYPE.reading, basis }:
 }
 
 /** A headline value and its unit on separate type layers, never one long string. */
-function Headline({ value, unit, tone, colors }: {
+function Headline({ value, unit, tone, muted }: {
   value: string;
   unit: string;
   tone: string;
-  colors: Colors;
+  muted: string;
 }) {
   const hasValue = value !== "—";
   // Both cache cards use the artboard's single 30 px main reading.
@@ -116,7 +119,7 @@ function Headline({ value, unit, tone, colors }: {
     <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 4, minHeight: CACHE_HEADLINE_MIN_HEIGHT }}>
       <Text
         style={{
-          color: hasValue ? tone : colors.foregroundMuted,
+          color: hasValue ? tone : muted,
           fontSize: metricSize,
           fontWeight: "700",
           lineHeight,
@@ -126,36 +129,7 @@ function Headline({ value, unit, tone, colors }: {
       >
         {value}
       </Text>
-      {hasValue ? <Text style={{ color: colors.foregroundMuted, fontSize: TYPE.md, fontWeight: "600" }}>{unit}</Text> : null}
-    </View>
-  );
-}
-
-/** One neutral card for every figure: theme border, theme surface. */
-function Card({ compact, children, colors, basis }: {
-  compact: boolean;
-  children: ReactNode;
-  colors: Colors;
-  /** Fixed width fraction for side-by-side cards; omitted to fill the row. */
-  basis?: number;
-}) {
-  return (
-    <View
-      style={{
-        flexGrow: 1,
-        flexShrink: 1,
-        flexBasis: compact ? "100%" : basis ?? 0,
-        minWidth: 0,
-        alignSelf: "stretch",
-        gap: 6,
-        padding: 14,
-        borderRadius: 9,
-        borderWidth: 1,
-        borderColor: colors.border,
-        backgroundColor: colors.surface1,
-      }}
-    >
-      {children}
+      {hasValue ? <Text style={{ color: muted, fontSize: TYPE.md, fontWeight: "600" }}>{unit}</Text> : null}
     </View>
   );
 }
@@ -279,7 +253,7 @@ function TurnDetails({ agentRef, kind, workspaceId, cumulativeEnabled, scopeKey,
   );
 }
 
-function AgentRow({ agentRef, workspaceId, cumulativeEnabled, scopeKey, scopeRevision, refreshRevision, open, toggle, snapshot, cacheSample, compact, colors }: {
+function AgentRow({ agentRef, workspaceId, cumulativeEnabled, scopeKey, scopeRevision, refreshRevision, open, toggle, snapshot, cacheSample, stale, source, compact, first, colors }: {
   agentRef: AgentRef;
   workspaceId: string;
   cumulativeEnabled: boolean;
@@ -291,8 +265,14 @@ function AgentRow({ agentRef, workspaceId, cumulativeEnabled, scopeKey, scopeRev
   snapshot: UsageSnapshot | undefined;
   /** The row's latest cache sample: Codex from reported usage, Claude from its transcript. */
   cacheSample: CacheSample | null;
+  /** This row's sample came from an earlier pass and must be labelled old. */
+  stale: boolean;
+  /** "rollout" = a closed Codex session's newest last_token_usage. */
+  source: CacheReading["source"];
   compact: boolean;
-  colors: Colors;
+  /** The first row of the shared list draws no top divider. */
+  first: boolean;
+  colors: ToolboxPalette;
 }) {
   const { id } = agentRef;
   const agent = useAgent(agentRef, ({ title, provider, model, status, updatedAt }) => ({
@@ -305,7 +285,7 @@ function AgentRow({ agentRef, workspaceId, cumulativeEnabled, scopeKey, scopeRev
   const basis = compact ? 130 : 118;
 
   return (
-    <View style={{ borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1, borderRadius: 9 }}>
+    <View style={{ borderTopWidth: first ? 0 : 1, borderTopColor: colors.border }}>
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
@@ -316,13 +296,27 @@ function AgentRow({ agentRef, workspaceId, cumulativeEnabled, scopeKey, scopeRev
           <Text style={{ flex: 1, minWidth: 0, color: colors.foreground, fontSize: 15, lineHeight: 22, fontWeight: "600" }}>
             {agent.title || "会话 " + id.slice(0, 8)}
           </Text>
-          {sample ? (
-            <View style={{ paddingHorizontal: 6, paddingVertical: 1, borderRadius: 5, backgroundColor: colors.surface2 }}>
-              <Text style={{ color: colors.accent, fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
-                缓存 {formatCacheRate(sample.cached / sample.input)}
-              </Text>
-            </View>
-          ) : null}
+          {/* The chip is always present: a missing sample reads 缓存 — rather
+              than disappearing, and an old reading says so in the same place. */}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0 }}>
+            <View
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: stale
+                  ? colors.statusWarning
+                  : sample
+                    ? colors.sessionDot
+                    : colors.border,
+              }}
+            />
+            <Text style={{ color: sample ? colors.foreground : colors.foregroundMuted, fontSize: 15, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+              缓存 {sample ? formatCacheRate(sample.cached / sample.input) : "—"}
+            </Text>
+            {stale ? <Text style={{ color: colors.statusWarning, fontSize: 11, fontWeight: "600" }}>旧读数</Text> : null}
+            {!stale && source === "rollout" ? <Text style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600" }}>记录</Text> : null}
+          </View>
           <Text style={{ color: colors.foregroundMuted, fontSize: 13 }}>{open ? "收起" : "详情"}</Text>
           <View
             style={{
@@ -342,6 +336,20 @@ function AgentRow({ agentRef, workspaceId, cumulativeEnabled, scopeKey, scopeRev
       </Pressable>
       {open && (
         <View style={{ padding: 12, borderTopWidth: 1, borderTopColor: colors.border, gap: 10 }}>
+          {stale || snapshot?.state === "gone" ? (
+            <Text style={{ color: snapshot?.state === "gone" ? colors.foregroundMuted : colors.statusWarning, fontSize: 12, lineHeight: 18 }}>
+              {snapshot?.state === "gone"
+                ? "本轮已无法读到这个会话：可能已离开当前工作区或归档；未沿用旧读数。"
+                : "本轮没有新的成功读数，以下为上次成功读数，未计入本轮覆盖。"}
+            </Text>
+          ) : null}
+          {!stale && snapshot?.state !== "gone" && !sample ? (
+            // A readable session with no sample says why, using its own state;
+            // an active and a closed session fail for different reasons.
+            <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
+              {missingCacheReason(agent.status)}
+            </Text>
+          ) : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 8, rowGap: 8 }}>
             <Metric label="上报输入 Token" value={count(tokenCount(usage?.inputTokens))} colors={colors} basis={basis} />
             <Metric label="上报缓存读取" value={count(tokenCount(usage?.cachedInputTokens))} colors={colors} basis={basis} />
@@ -450,24 +458,66 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
     shared.refreshIntent(workspaceId, refreshRevision),
   );
   // Paseo's reported Claude usage has no cache-write count, so Claude
-  // sessions take their newest request from the transcript instead.
+  // sessions take their newest request from the transcript instead. A manual
+  // refresh moves the query key, so the last successful pass is remembered
+  // under one exact host + workspace + scope/settings + member set: pending and
+  // a transient failure keep showing it (marked old), while closing the read,
+  // changing the allowed scope or the member set drops it immediately.
+  const claudeKey = JSON.stringify([
+    host.id,
+    workspaceId,
+    cumulativeEnabled ? scopeKey : null,
+    settingsRevision,
+    refs.map(({ id }) => id),
+  ]);
+  const claudeMemory = useRef<{ key: string; samples: Map<string, CacheSample> } | null>(null);
+  if (!cumulativeEnabled || claudeMemory.current?.key !== claudeKey) claudeMemory.current = null;
+  // A background refetch failure can leave the previous data in place, so
+  // `data` alone is not proof of a fresh pass: an errored query is not fresh.
+  const claudeFresh =
+    cumulativeEnabled && !cumulative.isPending && !cumulative.isError && !!cumulative.data && !cumulative.data.error;
   const claudeLatest = useMemo(() => {
     const map = new Map<string, CacheSample>();
-    if (!cumulativeEnabled || cumulative.isPending || !cumulative.data || cumulative.data.error) return map;
+    if (!claudeFresh || !cumulative.data) return map;
     for (const entry of cumulative.data.latestSamples ?? []) {
       if (entry.input > 0 && entry.cached <= entry.input) map.set(entry.agentId, { input: entry.input, cached: entry.cached });
     }
     return map;
-  }, [cumulativeEnabled, cumulative.isPending, cumulative.data]);
-  const sampleFor = (id: string): CacheSample | null =>
-    query.data?.get(id)?.cacheSample ?? claudeLatest.get(id) ?? null;
-  const samples = refs.map(({ id }) => sampleFor(id));
+  }, [claudeFresh, cumulative.data]);
+  // A successful pass replaces the memory even when it read no Claude sample:
+  // the newest success is the authority, never an older, larger map.
+  if (claudeFresh) claudeMemory.current = { key: claudeKey, samples: claudeLatest };
+  // Only a successful current pass counts as fresh; a remembered sample is old.
+  const claudeKept = !claudeFresh && cumulativeEnabled ? claudeMemory.current?.samples : undefined;
+  const claudeStale = Boolean(claudeKept);
+  // One reading per visible session. A stale snapshot keeps its last sample for
+  // that row only, and never counts as this pass's coverage.
+  // Per-row samples: live reported usage first, then this exact session's
+  // newest rollout/transcript request. The cumulative rate is never used.
+  const readingFor = (id: string): CacheReading =>
+    cacheReadingFor(
+      query.data?.get(id),
+      claudeLatest.get(id) ?? claudeKept?.get(id) ?? null,
+      claudeStale,
+    );
+  const readings = refs.map(({ id }) => readingFor(id));
   const claudeAgents = refs.filter(({ id }) => query.data?.get(id)?.kind === "claude").length;
-  const totals = summarizeLatestSamples(samples);
+  const totals = summarizeFreshSamples(readings);
+  const staleCount = readings.filter((reading) => reading.stale).length;
+  const missingCount = readings.filter((reading) => reading.sample === null && !reading.stale).length;
+  // One wording for both the header pill and the card figure: a complete pass
+  // says 覆盖, anything short (missing, stale or still loading) says 部分读到.
+  const coverageText = (covered: number, total: number, complete: boolean) =>
+    `${complete ? "覆盖" : "部分读到"} ${covered} / ${total}`;
   const colors = toolboxColors(theme.colors);
   const palette = colors;
+  const { fontScale } = useWindowDimensions();
+  // Both halves stay side by side at the standard 360 phone width; only a
+  // genuinely narrow panel or a large system font stacks them.
+  const [cacheWidth, setCacheWidth] = useState(0);
+  const cacheStacked = cacheWidth > 0 && cacheWidth - (12 * 2 + 1) < 260 * fontScale;
   const recentPending = refs.length > 0 && query.isPending;
-  const recentUnavailable = refs.length - (query.data?.size ?? 0);
+  const recentPartial = !recentPending && refs.length > 0 && totals.covered < refs.length;
   const scopePending = scope === null && scopeSubscription.status === "connecting";
   const scopeRequestFailed = scope === null &&
     (scopeSubscription.status === "error" || scopeSubscription.status === "closed");
@@ -565,22 +615,16 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
     return {
       helper,
       small: { color: colors.foregroundMuted, fontSize: 13, lineHeight: 18 },
-      grid: {
-        flexDirection: compact ? ("column" as const) : ("row" as const),
-        alignItems: "stretch" as const,
-        gap: compact ? 8 : 12,
-      },
-      numbers: { flexDirection: "row" as const, flexWrap: "wrap" as const, columnGap: 8, rowGap: 8 },
     };
   }, [colors, compact]);
 
   /** A labelled figure inside a card: label above, 20 px value below. */
-  const Figure = ({ label, value }: { label: string; value: string }) => (
+  const Figure = ({ label, value, muted }: { label: string; value: string; muted: string }) => (
     // Content height, not a stretched column cell: the old basis 140 + grow
     // left ~100 DP of blank under the two cache cards. 46% keeps two columns
     // for a 9-digit grouped count and still wraps at very narrow widths.
     <View style={{ flexGrow: 0, flexShrink: 1, flexBasis: "46%", minWidth: 0, gap: 2 }}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{label}</Text>
+      <Text style={{ color: muted, fontSize: 12, lineHeight: 18 }}>{label}</Text>
       <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 20, lineHeight: 26, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
         {value}
       </Text>
@@ -593,10 +637,11 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
    * reveal them in place: the row itself is a Pressable, keyboard-activatable,
    * and the exact counts wrap as a separate line instead of shrinking the pair.
    */
-  const PairFigure = ({ label, pair, hidden }: {
+  const PairFigure = ({ label, pair, hidden, muted }: {
     label: string;
     pair: ReturnType<typeof formatTokenPair>;
     hidden: boolean;
+    muted: string;
   }) => {
     const [exact, setExact] = useState(false);
     const left = hidden ? null : pair.left;
@@ -605,17 +650,17 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
     const exactPair = left?.exact && right?.exact ? `${left.exact} / ${right.exact}` : null;
     return (
       <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: "46%", minWidth: 0, gap: 2 }}>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{label}</Text>
+        <Text style={{ color: muted, fontSize: 12, lineHeight: 18 }}>{label}</Text>
         <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 4 }}>
           <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 20, lineHeight: 26, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
             {left?.text ?? "—"}
           </Text>
-          {left?.unit && !hidden ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{left.unit}</Text> : null}
-          <Text style={{ color: colors.foregroundMuted, fontSize: 16, lineHeight: 26 }}>/</Text>
+          {left?.unit && !hidden ? <Text style={{ color: muted, fontSize: 12, lineHeight: 18 }}>{left.unit}</Text> : null}
+          <Text style={{ color: muted, fontSize: 16, lineHeight: 26 }}>/</Text>
           <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 20, lineHeight: 26, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
             {right?.text ?? "—"}
           </Text>
-          {right?.unit && !hidden ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{right.unit}</Text> : null}
+          {right?.unit && !hidden ? <Text style={{ color: muted, fontSize: 12, lineHeight: 18 }}>{right.unit}</Text> : null}
         </View>
         {canToggle ? (
           <Pressable
@@ -626,7 +671,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
             hitSlop={6}
             style={{ alignSelf: "flex-start", marginTop: 1 }}
           >
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18, textDecorationLine: "underline" }}>
+            <Text style={{ color: muted, fontSize: 12, lineHeight: 18, textDecorationLine: "underline" }}>
               {exact ? "隐藏精确值" : "精确值"}
             </Text>
           </Pressable>
@@ -636,7 +681,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
             {exactPair}
           </Text>
         ) : (left?.belowPrecision || right?.belowPrecision) && !hidden ? (
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
+          <Text style={{ color: muted, fontSize: 12, lineHeight: 18 }}>
             有真实但很小的计数，未显示为 0，点「精确值」查看原数。
           </Text>
         ) : null}
@@ -644,15 +689,34 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
     );
   };
 
+  /** Both cache summaries share a frame, with a different plate for each half. */
+  const CacheHalf = ({ background, stacked, children }: {
+    background: string;
+    stacked: boolean;
+    children: ReactNode;
+  }) => (
+    <View
+      style={{
+        flexGrow: 1, flexShrink: 1, flexBasis: stacked ? undefined : 0, minWidth: 0,
+        gap: 6, padding: 12, backgroundColor: background,
+      }}
+    >
+      {children}
+    </View>
+  );
+  const cumulativeLabel = { color: palette.usageCumulativeLabel };
+  const recentLabel = { color: palette.usageRecentLabel };
   const cumulativeCard = (
-    <Card compact={compact} colors={colors}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>累计缓存</Text>
+    <CacheHalf background={palette.usageCumulativePlate} stacked={cacheStacked}>
+      <Text style={[{ fontSize: 12, lineHeight: 18 }, cumulativeLabel]}>
+        <Text style={{ color: palette.usageTone, fontWeight: "700" }}>■ </Text>累计缓存 · 全部历史
+      </Text>
       {cumulativeReady ? (
-        <Headline value={cumulativeParts.value} unit={cumulativeParts.unit} tone={colors.foreground} colors={colors} />
+        <Headline value={cumulativeParts.value} unit={cumulativeParts.unit} tone={colors.foreground} muted={cumulativeLabel.color} />
       ) : (
-        <Text numberOfLines={2} style={[styles.helper, { minHeight: CACHE_HEADLINE_MIN_HEIGHT }]}>{cumulativeStatusNote}</Text>
+        <Text numberOfLines={2} style={[styles.helper, cumulativeLabel, { minHeight: CACHE_HEADLINE_MIN_HEIGHT }]}>{cumulativeStatusNote}</Text>
       )}
-      {cumulativeReady ? <CacheMeter rate={cumulativeRate} colors={colors} tone={palette.chart1} /> : null}
+      {cumulativeReady ? <CacheMeter rate={cumulativeRate} colors={colors} tone={palette.usageTone} /> : null}
       {hasCumulative ? (
         // 2 + 1: the two token counts share a row, coverage takes its own, so a
         // seven- or eight-digit count is never shrunk to fit beside a third.
@@ -662,69 +726,98 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
               label="缓存读取 / 总输入"
               pair={formatTokenPair(cumulative.data?.cachedInputTokens ?? null, cumulative.data?.inputTokens ?? null)}
               hidden={!hasCumulative || cumulativePending}
+              muted={cumulativeLabel.color}
             />
           </View>
-          <Figure label="会话覆盖" value={"覆盖 " + cumulative.data?.covered + " / " + cumulative.data?.eligible} />
+          <Figure label="会话覆盖" value={"覆盖 " + cumulative.data?.covered + " / " + cumulative.data?.eligible} muted={cumulativeLabel.color} />
         </View>
       ) : null}
       {hasCumulative && ((cumulative.data?.missing ?? 0) > 0 || (cumulative.data?.unavailable ?? 0) > 0) && (
-        <Text style={styles.small}>
+        <Text style={[styles.small, cumulativeLabel]}>
           {(cumulative.data?.missing ?? 0) > 0 ? `${cumulative.data?.missing} 个会话缺少累计快照，未按 0 计入。` : ""}
           {(cumulative.data?.unavailable ?? 0) > 0 ? `${cumulative.data?.missing ? " " : ""}${cumulative.data?.unavailable} 个请求无法确认为本工作区会话，已排除。` : ""}
         </Text>
       )}
-      {cumulativeReady ? <Text style={styles.small}>口径 · Codex 累计快照 + Claude 会话记录</Text> : null}
-    </Card>
+      {cumulativeReady ? <Text style={[styles.small, cumulativeLabel]}>口径 · Codex 累计快照 + Claude 会话记录</Text> : null}
+    </CacheHalf>
   );
 
   const recentCard = (
-    <Card compact={compact} colors={colors}>
-      <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>最近样本缓存</Text>
+    <CacheHalf background={palette.usageRecentPlate} stacked={cacheStacked}>
+      <Text style={[{ fontSize: 12, lineHeight: 18 }, recentLabel]}>
+        <Text style={{ color: palette.usageToneSoft, fontWeight: "700" }}>■ </Text>最近样本缓存 · 每会话最后一次
+      </Text>
       {recentRate !== null ? (
-        <Headline value={recentParts.value} unit={recentParts.unit} tone={colors.foreground} colors={colors} />
+        <Headline value={recentParts.value} unit={recentParts.unit} tone={colors.foreground} muted={recentLabel.color} />
       ) : (
-        <Text numberOfLines={2} style={[styles.helper, { minHeight: CACHE_HEADLINE_MIN_HEIGHT }]}>{recentStatusNote}</Text>
+        <Text numberOfLines={2} style={[styles.helper, recentLabel, { minHeight: CACHE_HEADLINE_MIN_HEIGHT }]}>{recentStatusNote}</Text>
       )}
-      {recentRate !== null ? <CacheMeter rate={recentRate} colors={colors} tone={palette.chart2} /> : null}
+      {recentRate !== null ? <CacheMeter rate={recentRate} colors={colors} tone={palette.usageToneSoft} /> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <PairFigure
           label="缓存读取 / 总输入"
           pair={formatTokenPair(totals.cached, totals.input)}
           hidden={recentPending || totals.covered === 0}
+          muted={recentLabel.color}
         />
       </View>
       <Figure
         label="会话覆盖"
-        value={refs.length === 0 ? "—" : recentPending ? "读取中…" : "覆盖 " + totals.covered + " / " + refs.length}
+        muted={recentLabel.color}
+        value={
+          refs.length === 0
+            ? "—"
+            : recentPending
+              ? "读取中…"
+              : coverageText(totals.covered, refs.length, !recentPartial && staleCount === 0)
+        }
       />
-      {!recentPending && recentUnavailable > 0 && (
-        <Text style={styles.small}>{recentUnavailable} 个会话当前无法读取最近用量快照。</Text>
+      {!recentPending && staleCount > 0 && (
+        <Text style={[styles.small, recentLabel]}>{staleCount} 个会话本轮读取失败，显示上一轮旧读数，未计入本轮覆盖。</Text>
+      )}
+      {!recentPending && missingCount > 0 && (
+        <Text style={[styles.small, recentLabel]}>{missingCount} 个会话本轮没有可用样本，未按 0 计入；已离开或归档的会话不沿用旧读数。</Text>
       )}
       {!recentPending && claudeAgents > 0 && !cumulativeEnabled && (
-        <Text style={styles.small}>Claude 会话的最近样本取自会话记录，需开启累计统计后读取。</Text>
+        <Text style={[styles.small, recentLabel]}>Claude 会话的最近样本取自会话记录，需开启累计统计后读取。</Text>
       )}
-      <Text style={styles.small}>口径 · 各会话最近一次用量</Text>
-    </Card>
+      <Text style={[styles.small, recentLabel]}>口径 · 各会话最近一次用量</Text>
+    </CacheHalf>
   );
 
   /** 2x2 output figures, shared by both modes so the grid never jumps. */
   const OutputGrid = ({ cells }: { cells: ReadonlyArray<{ label: string; value: string; unit?: string }> }) => (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {cells.map((cell) => (
+    // One panel, four columns wide and 2x2 compact: the dividers sit inside the
+    // panel instead of around four separate cards.
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        borderWidth: 1,
+        borderColor: colors.border,
+        borderRadius: 9,
+        backgroundColor: colors.surface1,
+        overflow: "hidden",
+      }}
+    >
+      {cells.map((cell, index) => (
         <View
           key={cell.label}
           style={{
             flexGrow: 1,
             flexShrink: 1,
-            flexBasis: compact ? "46%" : "46%",
+            flexBasis: compact ? "50%" : "25%",
             minWidth: 0,
             gap: 2,
             paddingVertical: 10,
             paddingHorizontal: 12,
-            borderWidth: 1,
+            ...(compact
+              ? {
+                  borderLeftWidth: index % 2 === 1 ? 1 : 0,
+                  borderTopWidth: index >= 2 ? 1 : 0,
+                }
+              : { borderLeftWidth: index === 0 ? 0 : 1 }),
             borderColor: colors.border,
-            borderRadius: 9,
-            backgroundColor: colors.surface1,
           }}
         >
           <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{cell.label}</Text>
@@ -767,6 +860,22 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
           + " · 首 Token 样本 " + detail(formatTokenCount(turns?.firstTokenSamples ?? null))
           + " · 口径：按整轮耗时加权，含工具与等待。");
 
+  // Coverage is "fresh samples / visible sessions"; loading, an empty pass and
+  // partial or stale coverage each get their own label.
+  const recentPill = (() => {
+    if (refs.length === 0) return { label: "暂无会话", tone: colors.foregroundMuted };
+    if (recentPending || (cumulativeEnabled && cumulativePending)) return { label: "读取中", tone: colors.statusWarning };
+    if (totals.covered === 0) return { label: "0 份有效样本", tone: colors.statusDanger };
+    // Only a complete pass says 覆盖; anything short says 部分读到 n/m.
+    const complete = !recentPartial && staleCount === 0;
+    // A full pass reads blue in the host pill; a partial one keeps the warning
+    // orange. Loading, failure and no-sample states above stay semantic.
+    return {
+      label: coverageText(totals.covered, refs.length, complete),
+      tone: complete ? palette.coverageFull : palette.coveragePartial,
+    };
+  })();
+
   const content = (
     <>
       <PanelHeader
@@ -775,22 +884,48 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
         colors={colors}
         compact={compact}
         status={
-          cumulativeError || (cumulativeEnabled && cumulative.data?.error)
-            ? { label: "读取失败", tone: colors.statusDanger }
-            : !cumulativeEnabled
-              ? { label: "累计关闭", tone: colors.foregroundMuted }
-              : refreshing || cumulativePending || recentPending
-                ? { label: "读取中", tone: colors.statusWarning }
-                : { label: "最新", tone: colors.statusSuccess }
+          // The pill reports the recent pass over visible sessions. A full pass
+          // is blue and a partial one orange, never a false "all covered": a
+          // danger state (no samples) keeps its red, and a cumulative failure
+          // can only downgrade a complete pass to partial, never upgrade.
+          recentPill.tone === colors.statusDanger
+            ? { label: recentPill.label, tone: colors.statusDanger }
+            : cumulativeError || (cumulativeEnabled && cumulative.data?.error)
+              ? {
+                  // A failed cumulative half is never a blue full-success pill:
+                  // the same recent coverage reads in the partial orange, while
+                  // the cumulative card names the failure.
+                  label: recentPill.label,
+                  tone: palette.coveragePartial,
+                  plate: palette.coveragePartialPlate,
+                  text: palette.coveragePartialText,
+                }
+              : recentPill.tone === palette.coverageFull
+                ? { label: recentPill.label, tone: palette.coverageFull, plate: palette.coverageFullPlate, text: palette.coverageFullText }
+                : recentPill.tone === palette.coveragePartial
+                  ? { label: recentPill.label, tone: palette.coveragePartial, plate: palette.coveragePartialPlate, text: palette.coveragePartialText }
+                  : { label: recentPill.label, tone: recentPill.tone }
         }
         actions={
           refs.length > 0 ? (
-            <QuietButton label={refreshing ? "正在读取…" : "刷新"} disabled={refreshing} onPress={refresh} colors={colors} tone={palette.chart1} />
+            <QuietButton label="刷新" accessibilityLabel="刷新用量" disabled={refreshing} busy={refreshing} onPress={refresh} colors={colors} />
           ) : null
         }
       />
-      <View style={styles.grid}>
+      <View
+        onLayout={(event) => setCacheWidth(Math.max(0, event.nativeEvent.layout.width))}
+        style={{
+          flexDirection: cacheStacked ? "column" : "row",
+          alignItems: "stretch",
+          borderWidth: 1,
+          borderColor: colors.border,
+          borderRadius: 9,
+          backgroundColor: colors.surface1,
+          overflow: "hidden",
+        }}
+      >
         {cumulativeCard}
+        <View style={cacheStacked ? { height: 1, backgroundColor: colors.border } : { width: 1, backgroundColor: colors.border }} />
         {recentCard}
       </View>
       <View style={{ gap: 10 }}>
@@ -817,10 +952,19 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
           right={<Text style={styles.helper}>{refs.length > 0 ? refs.length + " 个可见会话" : ""}</Text>}
         />
         {refs.length === 0 && <Text style={styles.helper}>当前工作区暂无可见会话。</Text>}
-        <View style={{ gap: 6 }}>
-          {refs.map((agentRef) => (
+        <View
+          style={{
+            borderWidth: 1,
+            borderColor: colors.border,
+            borderRadius: 9,
+            backgroundColor: colors.surface1,
+            overflow: "hidden",
+          }}
+        >
+          {refs.map((agentRef, index) => (
             <AgentRow
               key={agentRef.key}
+              first={index === 0}
               agentRef={agentRef}
               workspaceId={workspaceId}
               cumulativeEnabled={cumulativeEnabled}
@@ -830,7 +974,9 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
               open={selectedId === agentRef.id}
               toggle={() => setSelectedId((current) => current === agentRef.id ? null : agentRef.id)}
               snapshot={query.data?.get(agentRef.id)}
-              cacheSample={sampleFor(agentRef.id)}
+              cacheSample={readingFor(agentRef.id).sample}
+              stale={readingFor(agentRef.id).stale}
+              source={readingFor(agentRef.id).source}
               compact={compact}
               colors={colors}
             />

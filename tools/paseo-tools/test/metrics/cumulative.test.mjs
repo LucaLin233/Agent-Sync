@@ -61,6 +61,17 @@ async function makeRoot(t) {
   return root;
 }
 
+async function makeCodexSession(t) {
+  const root = await makeRoot(t);
+  const id = uuid(71);
+  const file = sessionFile(root, id);
+  await fs.writeFile(file, [other].join("\n") + "\n");
+  return { root, uuid: id, file };
+}
+const writeCodexLine = async (root, id, line) => { await fs.appendFile(sessionFile(root, id), line + "\n"); return root; };
+const codexSnapshot = (agentId, nativeHandle) => snapshot(agentId, nativeHandle);
+const runCumulative = run;
+
 async function makeHome(t) {
   const base = await fs.mkdtemp(join(tmpdir(), "workspace-metrics-home-"));
   t.after(async () => { await fs.rm(base, { recursive: true, force: true }); });
@@ -997,6 +1008,8 @@ test("structural projection ignores content and nested fields while keeping the 
     input: null,
     cached: null,
     output: null,
+    lastInput: null,
+    lastCached: null,
     closed: true,
   });
   const notEvent = JSON.stringify({
@@ -1718,4 +1731,81 @@ test("the latest Claude sample is the newest main-chain request, deduplicated pe
   );
   assert.equal(result.eligible, 1);
   assert.deepEqual(result.latestSamples, [{ agentId: "agent-c", input: 100, cached: 90 }]);
+});
+
+// --- Codex last_token_usage: the per-request fallback for a closed session ----
+
+const cAt2 = (s) => `2026-11-22T00:02:${String(s).padStart(2, "0")}Z`;
+const codexUsageLine = (second, { input, cached, output, lastInput, lastCached, turn = "t1" } = {}) => JSON.stringify({
+  timestamp: cAt2(second),
+  type: "event_msg",
+  payload: {
+    type: "token_count",
+    turn_id: turn,
+    info: {
+      total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output },
+      last_token_usage: { input_tokens: lastInput, cached_input_tokens: lastCached, output_tokens: 7 },
+    },
+  },
+});
+
+test("the projection reads last_token_usage without touching message text", () => {
+  const line = JSON.stringify({
+    timestamp: cAt2(1), type: "event_msg",
+    payload: {
+      type: "token_count",
+      info: {
+        total_token_usage: { input_tokens: 900, cached_input_tokens: 800, output_tokens: 120 },
+        last_token_usage: { input_tokens: 120, cached_input_tokens: 90, output_tokens: 7 },
+        model: "hidden", note: "secret prose must not appear",
+      },
+    },
+  });
+  const projected = projectEventLine(line);
+  assert.equal(projected.lastInput, 120);
+  assert.equal(projected.lastCached, 90);
+  assert.equal(projected.input, 900);
+  // Nothing but the whitelisted counters is projected.
+  assert.equal(JSON.stringify(projected).includes("secret prose"), false);
+});
+
+test("a real zero-cache last request stays a valid zero, not a missing sample", async (t) => {
+  clearCumulativeCaches();
+  const { root, uuid: id } = await makeCodexSession(t);
+  await writeCodexLine(root, id, codexUsageLine(1, { input: 500, cached: 400, output: 20, lastInput: 100, lastCached: 0 }));
+  const result = await runCumulative(root, [codexSnapshot("agent-x", id)]);
+  assert.deepEqual(result.latestSamples, [{ agentId: "agent-x", input: 100, cached: 0 }]);
+});
+
+test("only the newest valid last_token_usage is returned, and a rollback clears it", async (t) => {
+  clearCumulativeCaches();
+  const { root, uuid: id, file } = await makeCodexSession(t);
+  await writeCodexLine(root, id, codexUsageLine(1, { input: 500, cached: 400, output: 20, lastInput: 100, lastCached: 80 }));
+  await fs.appendFile(file, codexUsageLine(2, { input: 620, cached: 500, output: 25, lastInput: 120, lastCached: 100 }) + "\n");
+  clearCumulativeRequestCache();
+  let result = await runCumulative(root, [codexSnapshot("agent-x", id)]);
+  assert.deepEqual(result.latestSamples, [{ agentId: "agent-x", input: 120, cached: 100 }]);
+
+  // A malformed pair never replaces a valid one.
+  await fs.appendFile(file, JSON.stringify({ timestamp: cAt2(3), type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 10, cached_input_tokens: 50 } } } }) + "\n");
+  clearCumulativeRequestCache();
+  result = await runCumulative(root, [codexSnapshot("agent-x", id)]);
+  assert.deepEqual(result.latestSamples, [{ agentId: "agent-x", input: 120, cached: 100 }]);
+
+  // A 0/0 placeholder is not a consumed request and must not erase the last
+  // real sample; a later real 0% request still counts.
+  await fs.appendFile(file, codexUsageLine(3, { input: 700, cached: 600, output: 30, lastInput: 0, lastCached: 0 }) + "\n");
+  clearCumulativeRequestCache();
+  result = await runCumulative(root, [codexSnapshot("agent-x", id)]);
+  assert.deepEqual(result.latestSamples, [{ agentId: "agent-x", input: 120, cached: 100 }]);
+  await fs.appendFile(file, codexUsageLine(4, { input: 820, cached: 700, output: 40, lastInput: 40, lastCached: 0 }) + "\n");
+  clearCumulativeRequestCache();
+  result = await runCumulative(root, [codexSnapshot("agent-x", id)]);
+  assert.deepEqual(result.latestSamples, [{ agentId: "agent-x", input: 40, cached: 0 }]);
+
+  // A rollback erases the turn it rewinds, including its last request counters.
+  await fs.appendFile(file, JSON.stringify({ timestamp: cAt2(5), type: "event_msg", payload: { type: "thread_rolled_back" } }) + "\n");
+  clearCumulativeRequestCache();
+  result = await runCumulative(root, [codexSnapshot("agent-x", id)]);
+  assert.deepEqual(result.latestSamples, []);
 });

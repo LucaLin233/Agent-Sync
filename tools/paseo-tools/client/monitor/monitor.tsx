@@ -9,11 +9,19 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { hostResourcesRpc, type HostResources } from "../../shared/monitor/contract.ts";
-import { buildSeries, drawnPoints, relativePeakPercent, seriesLatest, seriesPeak, type SeriesRun } from "../../shared/monitor/history.ts";
+import {
+  buildSeries,
+  drawnPoints,
+  percentOfLimit,
+  seriesLatest,
+  seriesPeak,
+  type SeriesRun,
+} from "../../shared/monitor/history.ts";
 import { chooseFooterPlan, FOOTER_HEIGHT, FOOTER_LABEL_FALLBACK, FOOTER_TOUCH_TRACK_HEIGHT, FOOTER_TRACK_HEIGHT } from "../../shared/monitor/layout.ts";
 import { DEFAULT_SETTINGS, monitorSettings } from "../../shared/monitor/settings.ts";
 import { bytesText, loadText, percentText, rateText, shortRate, timeText, uptimeText } from "./format.ts";
-import { toolboxColors, type ToolboxPalette } from "../ui/toolbox";
+import { PanelHeader, QuietButton, SectionBar, Feedback } from "../ui/parts";
+import { TYPE, toolboxColors, type ToolboxPalette } from "../ui/toolbox";
 
 type Colors = PluginPopoverProps["theme"]["colors"];
 type Status = "loading" | "live" | "stale" | "failed";
@@ -25,6 +33,18 @@ const hostStatusLabels: Record<string, string> = {
   offline: "离线",
   error: "连接异常",
 };
+
+/**
+ * Fixed full scale for both summary tracks: 1 Gbps = 1,000,000,000 bit/s / 8
+ * = 125,000,000 B/s. At or above it a track is full; unknown stays empty.
+ */
+const NETWORK_LINK_LIMIT_BYTES_PER_SECOND = 125_000_000;
+
+/**
+ * The aggregate disk trend is written on the 30 s disk pass. 45 s tolerates one
+ * late pass and still cuts the line across a missed one instead of bridging it.
+ */
+const DISK_SAMPLE_GAP_MS = 45_000;
 
 /**
  * One shared reading per daemon: the footer and the popover both poll, but the
@@ -267,9 +287,9 @@ export function HostMonitorItem({ theme, host, layout, openPopover }: PluginSide
   };
 
   const readings = [
-    { icon: "Cpu", label: "CPU", percent: value?.cpuPercent, tone: colors.chart1 },
-    { icon: "MemoryStick", label: "内存", percent: value?.memoryPercent, tone: colors.chart2 },
-    { icon: "HardDrive", label: "硬盘", percent: value?.diskTotal?.percent ?? value?.disk?.percent, tone: colors.chart3 },
+    { icon: "Cpu", label: "CPU", percent: value?.cpuPercent, tone: colors.seriesCpu },
+    { icon: "MemoryStick", label: "内存", percent: value?.memoryPercent, tone: colors.seriesMemory },
+    { icon: "HardDrive", label: "硬盘", percent: value?.diskTotal?.percent ?? value?.disk?.percent, tone: colors.seriesDisk },
   ] as const;
 
   const rateLabel = networkAvailable
@@ -298,7 +318,7 @@ export function HostMonitorItem({ theme, host, layout, openPopover }: PluginSide
         paddingHorizontal: 8,
         borderRadius: 9,
         borderWidth: 1,
-        borderColor: pressed ? colors.accent : colors.border,
+        borderColor: pressed ? colors.hostTone : colors.border,
         backgroundColor: pressed ? colors.surface2 : colors.surface1,
         overflow: "hidden",
       })}
@@ -527,7 +547,7 @@ function Chart({ runs, max, colors, second, height = 44, tone, title, legend, st
 /**
  * The network card keeps the number and unit in separate text runs, as the
  * artboard does, so the unit can sit at its own (smaller) size while the number
- * keeps the shared 30 px primary reading.
+ * keeps the shared 24 px primary reading.
  */
 function rateParts(value: number | null | undefined): { reading: string; unit: string } {
   if (value === null || value === undefined) return { reading: "—", unit: "" };
@@ -538,14 +558,13 @@ function rateParts(value: number | null | undefined): { reading: string; unit: s
 }
 
 /**
- * The cards.html host panel, rebuilt in native primitives: header with
- * connection + refresh, one footer-style summary line, a compact uptime/load
- * row, a 2x2 grid (CPU / memory / system disk / network) with the real reading,
- * a same-colour short bar and one field line, then the daemon row and the
- * sampling feedback. The 3-minute trend, per-disk rows and the long /proc
- * wording move into disclosures so four cards and the daemon row fit the
- * popover's first screen; the shrink/grow of the host is never changed by
- * opening a disclosure.
+ * The host panel follows the usage panel's logic and the shared parts: a
+ * PanelHeader (title, host, status, refresh), the headline figures as cards,
+ * then an expandable detail section. Four reading cards (CPU / memory / system
+ * disk / network) share a two-column grid that wraps on narrow popovers; the
+ * daemon process is its own full-width card. The 3-minute trends, the per-mount
+ * charts and the sampling-basis notes are folded so the first screen stays
+ * short; opening a disclosure never changes the host's shrink/grow.
  *
  * The host wrapper (PluginPopoverSurface -> MenuSurface) owns the only scroll
  * area and caps this content at minWidth 280 / maxWidth 420 / maxHeight 440 DP.
@@ -569,7 +588,6 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
     shown === "live" ? "采样成功" : shown === "stale" ? "本次采样未更新，显示旧样本" : shown === "failed" ? "无法读取主机资源" : "正在采样…";
   const statusTone =
     shown === "live" ? colors.statusSuccess : shown === "stale" ? colors.statusWarning : shown === "failed" ? colors.statusDanger : colors.foregroundMuted;
-  const connectionText = hostStatusLabels[connection] ?? connection;
 
   const history = value?.history;
   const interval = history?.intervalMs ?? settingsInterval;
@@ -578,7 +596,7 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
   const samples = history?.samples ?? [];
   const cpuRuns = buildSeries(samples, (point) => point.cpuPercent, endMs, undefined, maxGap);
   const memoryRuns = buildSeries(samples, (point) => point.memoryPercent, endMs, undefined, maxGap);
-  const diskRuns = buildSeries(samples, (point) => point.diskPercent, endMs, undefined, 45_000);
+  const diskRuns = buildSeries(samples, (point) => point.diskPercent, endMs, undefined, DISK_SAMPLE_GAP_MS);
   const rxRuns = buildSeries(samples, (point) => point.rxBytesPerSecond, endMs, undefined, maxGap);
   const txRuns = buildSeries(samples, (point) => point.txBytesPerSecond, endMs, undefined, maxGap);
   const networkPeak = Math.max(
@@ -586,13 +604,21 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
     ...rxRuns.flat().map((point) => point.v),
     ...txRuns.flat().map((point) => point.v),
   );
-  // The network track is a relative position inside the real three-minute
-  // receive samples, never a utilisation. Without a non-zero sampled peak the
-  // track stays empty instead of inventing a percentage.
-  const networkPercent = relativePeakPercent(value?.network?.rxBytesPerSecond ?? null, seriesPeak(rxRuns));
+  // Fixed linear scale for this local usrd build: full means 1 Gbps
+  // (125,000,000 B/s) for each direction. Unknown stays empty.
+  const downPercent = percentOfLimit(
+    value?.network?.rxBytesPerSecond ?? null,
+    NETWORK_LINK_LIMIT_BYTES_PER_SECOND,
+  );
+  const upPercent = percentOfLimit(
+    value?.network?.txBytesPerSecond ?? null,
+    NETWORK_LINK_LIMIT_BYTES_PER_SECOND,
+  );
   const downParts = rateParts(value?.network?.rxBytesPerSecond);
+  const upParts = rateParts(value?.network?.txBytesPerSecond);
 
   const diskTotal = value?.diskTotal ?? null;
+  const disks = value?.disks ?? [];
   // Share one unit across the pair so the note stays on a single line
   // ("已用 12.3 · 可用 25.6 GiB") instead of wrapping to a second line.
   const diskPair = (used: number, available: number) => {
@@ -609,9 +635,6 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
   const cpu = percentText(value?.cpuPercent);
   const memory = percentText(value?.memoryPercent);
   const disk = percentText(diskTotal?.percent);
-  const down = rateText(value?.network?.rxBytesPerSecond);
-  const up = rateText(value?.network?.txBytesPerSecond);
-
   // The host owns the frame: it measures this content, caps the desktop surface
   // at 440 DP and clamps to the viewport on its own. The plugin sets no
   // minHeight, so a collapsed popover closes right after the last row with only
@@ -621,92 +644,61 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
     width: "100%" as const,
     maxWidth: 400,
     alignSelf: "stretch" as const,
-    // 4 DP between groups: enough to read them as separate blocks without
-    // spending height on the collapsed first screen.
-    gap: 4,
+    // 6 DP between groups: the same rhythm as the usage panel's sections.
+    gap: 6,
   };
 
   return (
     <View style={rootStyle}>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-          <Text style={{ color: colors.foreground, fontSize: 18, lineHeight: 25, fontWeight: "700" }}>宿主机资源</Text>
-          <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 14, lineHeight: 21 }}>
-            {host.label}
-          </Text>
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0, paddingTop: 2 }}>
-          <View
-            style={{
-              flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 9, paddingVertical: 2,
-              borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2,
-            }}
-          >
-            <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: statusTone }} />
-            <Text style={{ color: colors.foreground, fontSize: 12, lineHeight: 18 }}>{shown === "live" ? "已连接" : statusText}</Text>
+      <PanelHeader
+        title="宿主机资源"
+        entry={host.label}
+        colors={colors}
+        compact={layout.compact}
+        status={{ label: shown === "live" ? "已连接" : statusText, tone: statusTone }}
+        actions={
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <QuietButton
+              label="刷新"
+              accessibilityLabel="重新采样"
+              disabled={status === "loading"}
+              busy={status === "loading"}
+              onPress={refresh}
+              colors={colors}
+            />
+            <Pressable accessibilityRole="button" accessibilityLabel="关闭宿主机资源详情" onPress={close} hitSlop={8} style={{ paddingHorizontal: 4, paddingVertical: 4, borderRadius: 6 }}>
+              <Text style={{ color: colors.foregroundMuted, fontSize: 20 }}>×</Text>
+            </Pressable>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="重新采样"
-            onPress={refresh}
-            disabled={status === "loading"}
-            style={({ pressed }) => ({
-              paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, borderWidth: 1,
-              borderColor: colors.border, backgroundColor: pressed ? colors.surface2 : colors.surface1,
-              opacity: status === "loading" ? 0.6 : 1,
-            })}
-          >
-            <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 20, fontWeight: "600" }}>刷新</Text>
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="关闭宿主机资源详情" onPress={close} hitSlop={8} style={{ paddingHorizontal: 4, paddingVertical: 2, borderRadius: 6 }}>
-            <Text style={{ color: colors.foregroundMuted, fontSize: 20 }}>×</Text>
-          </Pressable>
-        </View>
-      </View>
+        }
+      />
 
-      {/* Four independent summary items: the name stays neutral, only the
-          number carries its series colour, and whole items wrap on narrow
-          popovers instead of splitting a name from its reading. */}
-      <View
-        style={{
-          flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10, rowGap: 4,
-          paddingVertical: 4, paddingHorizontal: 10,
-          borderRadius: 9, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2,
-        }}
-      >
-        {[
-          { key: "cpu", name: "CPU", value: cpu, tone: colors.chart1 },
-          { key: "memory", name: "内存", value: memory, tone: colors.chart2 },
-          { key: "disk", name: "硬盘", value: disk, tone: colors.chart3 },
-          { key: "network", name: "下行", value: down, tone: colors.chart4 },
-        ].map((item) => (
-          <View key={item.key} style={{ flexDirection: "row", alignItems: "baseline", gap: 4, flexShrink: 0 }}>
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{item.name}</Text>
-            <Text style={{ color: item.tone, fontSize: 13, lineHeight: 18, fontWeight: "700", fontVariant: ["tabular-nums"] }}>{item.value}</Text>
-          </View>
-        ))}
-      </View>
-
+      {/* The old footer-style strip repeated CPU / 内存 / 硬盘 / 下行 right above
+          the four cards; it is gone, so the first screen states each figure once. */}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", gap: 4 }}>
-        <Text style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>
+        <Text style={{ color: colors.foregroundMuted, fontSize: TYPE.sm, lineHeight: 19 }}>
           运行 <Text style={{ color: colors.foreground, fontWeight: "600", fontVariant: ["tabular-nums"] }}>{uptimeText(value?.uptimeSeconds)}</Text>
         </Text>
-        <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>
-          负载 <Text style={{ color: colors.foreground, fontWeight: "600", fontVariant: ["tabular-nums"] }}>{loadText(value?.loadAverage)}</Text>
+        <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: TYPE.sm, lineHeight: 19 }}>
+          负载 1 / 5 / 15 分钟 <Text style={{ color: colors.foreground, fontWeight: "600", fontVariant: ["tabular-nums"] }}>{loadText(value?.loadAverage)}</Text>
         </Text>
       </View>
 
       {shown === "stale" ? (
-        <View style={{ paddingVertical: 8, paddingHorizontal: 10, borderRadius: 9, borderLeftWidth: 3, borderLeftColor: colors.statusWarning, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2 }}>
-          <Text style={{ color: colors.statusWarning, fontSize: 13, lineHeight: 20, fontWeight: "700" }}>正在显示旧样本</Text>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>本次采样失败，读数来自最近一次成功采样。</Text>
-        </View>
+        <Feedback
+          tone={colors.statusWarning}
+          title="正在显示旧样本"
+          body="本次采样失败，读数来自最近一次成功采样。"
+          colors={colors}
+        />
       ) : null}
       {shown === "failed" ? (
-        <View style={{ paddingVertical: 8, paddingHorizontal: 10, borderRadius: 9, borderLeftWidth: 3, borderLeftColor: colors.statusDanger, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface2 }}>
-          <Text style={{ color: colors.statusDanger, fontSize: 13, lineHeight: 20, fontWeight: "700" }}>无法读取主机资源</Text>
-          <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>此主机暂无可用样本，请确认连接后重试。</Text>
-        </View>
+        <Feedback
+          tone={colors.statusDanger}
+          title="无法读取主机资源"
+          body="此主机暂无可用样本，请确认连接后重试。"
+          colors={colors}
+        />
       ) : null}
 
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
@@ -715,8 +707,8 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
           percent={value?.cpuPercent ?? null}
           reading={cpu.replace("%", "")}
           unit="%"
-          tone={colors.chart1}
-          note={value ? `${value.cpuCores} 逻辑核心` : "—"}
+          tone={colors.seriesCpu}
+          note={value ? `${value.cpuCores} 逻辑核心 · 全核口径` : "—"}
           colors={colors}
         />
         <HostCard
@@ -724,7 +716,7 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
           percent={value?.memoryPercent ?? null}
           reading={memory.replace("%", "")}
           unit="%"
-          tone={colors.chart2}
+          tone={colors.seriesMemory}
           note={
             value
               ? `${bytesText(value.memoryUsedBytes)} / ${bytesText(value.memoryTotalBytes)}` +
@@ -738,48 +730,27 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
           colors={colors}
         />
         <HostCard
-          label={diskTotal?.scope === "root-disk" ? "系统盘 /" : "本地磁盘"}
+          label={diskTotal?.scope === "root-disk" ? "系统盘" : "本地磁盘"}
           percent={diskTotal?.percent ?? null}
           reading={disk.replace("%", "")}
           unit="%"
-          tone={colors.chart3}
-          note={diskTotal ? diskPair(diskTotal.usedBytes, diskTotal.availableBytes) : "—"}
+          tone={colors.seriesDisk}
+          note={
+            <View style={{ gap: 1 }}>
+              <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] }}>
+                {diskTotal ? diskPair(diskTotal.usedBytes, diskTotal.availableBytes) : "容量未读到"}
+              </Text>
+              {disks.length > 0 ? (
+                <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{disks.length} 个挂载点</Text>
+              ) : null}
+            </View>
+          }
           colors={colors}
         />
-        <HostCard
-          label="网络 ↓ 下行"
-          percent={networkPercent}
-          reading={downParts.reading}
-          unit={downParts.unit}
-          tone={colors.chart4}
-          note={`↑ 上行 ${up}`}
-          colors={colors}
-        />
+        <NetworkCard rx={downParts} tx={upParts} downPercent={downPercent} upPercent={upPercent} colors={colors} />
       </View>
 
-      <View
-        style={{
-          flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8, flexWrap: "wrap",
-          paddingVertical: 4, paddingHorizontal: 12, borderRadius: 9, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1,
-        }}
-      >
-        <Text style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>Paseo daemon 主进程</Text>
-        {process ? (
-          <View style={{ flexDirection: "row", alignItems: "baseline", gap: 12, flexWrap: "wrap" }}>
-            <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 19, fontVariant: ["tabular-nums"] }}>
-              CPU{" "}
-              <Text style={{ fontWeight: "700" }}>{process.cpuPercent === null ? "待采样" : `${process.cpuPercent.toFixed(1)}%`}</Text>
-            </Text>
-            <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 19, fontVariant: ["tabular-nums"] }}>
-              占用内存 <Text style={{ fontWeight: "700" }}>{bytesText(process.rssBytes)}</Text>
-            </Text>
-          </View>
-        ) : (
-          <Text style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>
-            {value && value.platform !== "linux" ? "此平台未提供主进程读数" : "暂未读到可靠读数"}
-          </Text>
-        )}
-      </View>
+      <ProcessCard process={process} platform={value?.platform ?? null} colors={colors} />
 
       {/* One control row: sampling feedback on the left, the disclosure
           toggle on the right. The interval moves into the opened 采样口径. */}
@@ -809,7 +780,7 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
         memoryWait={value?.memoryWaitPercent ?? null}
         cpuSource={value?.cpuSource ?? null}
         memoryBasis={value?.memoryBasis ?? null}
-        memoryBreakdown={value?.memoryBreakdown ? `缓存 ${bytesText(value.memoryBreakdown.cachedBytes)}${value.memoryBreakdown.buffersBytes !== null ? `, 缓冲 ${bytesText(value.memoryBreakdown.buffersBytes)}` : ""}` : null}
+        memoryBreakdown={value?.memoryBreakdown ? `缓存 ${bytesText(value.memoryBreakdown.cachedBytes)}${value.memoryBreakdown.buffersBytes !== null ? `，缓冲 ${bytesText(value.memoryBreakdown.buffersBytes)}` : ""}` : null}
         diskScope={diskScopeText}
         disks={value?.disks ?? []}
         cpuRuns={cpuRuns}
@@ -824,8 +795,55 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
 }
 
 /**
+ * The daemon process is its own full-width card, the old panel's RSS and PID
+ * included. A missing baseline stays "待采样" and a rejected read stays
+ * "无可靠读数"; a real 0.0% is printed as is, so absence and zero never blur.
+ */
+function ProcessCard({ process, platform, colors }: {
+  process: HostResources["process"];
+  platform: string | null;
+  colors: ToolboxPalette;
+}) {
+  const cpu = process ? (process.cpuPercent === null ? "待采样" : `${process.cpuPercent.toFixed(1)}%`) : null;
+  const rss = process ? bytesText(process.rssBytes) : null;
+  return (
+    <View
+      style={{
+        gap: 2, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 9, borderWidth: 1,
+        borderColor: colors.border, backgroundColor: colors.surface1,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+        <Text style={{ color: colors.foregroundMuted, fontSize: TYPE.sm, lineHeight: 19 }}>Paseo daemon 主进程</Text>
+        {process ? (
+          <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: 12, rowGap: 2, flexWrap: "wrap", flexShrink: 1 }}>
+            <Text style={{ color: colors.foreground, fontSize: TYPE.sm, lineHeight: 19, fontVariant: ["tabular-nums"] }}>
+              进程 CPU <Text style={{ fontWeight: "700" }}>{cpu}</Text>
+            </Text>
+            <Text style={{ color: colors.foreground, fontSize: TYPE.sm, lineHeight: 19, fontVariant: ["tabular-nums"] }}>
+              常驻内存 RSS <Text style={{ fontWeight: "700" }}>{rss}</Text>
+            </Text>
+            <Text style={{ color: colors.foregroundMuted, fontSize: TYPE.sm, lineHeight: 19, fontVariant: ["tabular-nums"] }}>
+              PID <Text style={{ color: colors.foreground, fontWeight: "600" }}>{process.pid}</Text>
+            </Text>
+          </View>
+        ) : (
+          <Text style={{ color: colors.foregroundMuted, fontSize: TYPE.sm, lineHeight: 19 }}>
+            {platform !== null && platform !== "linux" ? "此平台未提供主进程读数" : "暂未读到可靠读数"}
+          </Text>
+        )}
+      </View>
+      {/* The old panel's process-CPU basis, kept next to the number it explains. */}
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
+        进程 CPU 按宿主全部逻辑核心计（进程 ticks ÷ 全核 ticks），不是单核百分比。
+      </Text>
+    </View>
+  );
+}
+
+/**
  * One host reading card in the artboard's four layers: label on its own first
- * line, the 30 px reading with its smaller unit on the second, the same-colour
+ * line, the 24 px reading with its smaller unit on the second, the same-colour
  * short track on the third and one short field note on the fourth. Fixed basis
  * 47% keeps the 2x2 grid at any width the popover can take (min 280 DP -> two
  * columns of ~110 DP); below that it wraps naturally to one column. Only the
@@ -834,41 +852,132 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
  */
 function HostCard({ label, percent, reading, unit, tone, note, colors }: {
   label: string;
-  /** null means the metric has no percentage (network uses a rate). */
+  /** null means the metric has no percentage (network draws its own card). */
   percent: number | null;
   reading: string;
   unit: string;
   tone: string;
-  note: string;
+  /** A node so a card can keep a real secondary line at its own colour. */
+  note: ReactNode;
   colors: ToolboxPalette;
 }) {
+  const missing = percent === null && reading === "—";
   return (
     <View
       style={{
-        flexGrow: 1, flexShrink: 1, flexBasis: "47%", minWidth: 104,
-        gap: 2, paddingVertical: 5, paddingHorizontal: 12,
+        flexGrow: 1, flexShrink: 1, flexBasis: "47%", minWidth: 118,
+        paddingVertical: 8, paddingHorizontal: 10,
         borderRadius: 9, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1,
       }}
     >
-      <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>{label}</Text>
-      <View style={{ flexDirection: "row", alignItems: "baseline", gap: 2, minWidth: 0 }}>
-        <Text
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.6}
-          style={{ flexShrink: 1, minWidth: 0, color: colors.foreground, fontSize: 30, lineHeight: 32, fontWeight: "700", fontVariant: ["tabular-nums"] }}
-        >
-          {reading}
+      <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8, minWidth: 0 }}>
+        <Text numberOfLines={2} style={{ flexShrink: 1, minWidth: 0, color: colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>
+          {label}
         </Text>
-        {unit ? <Text style={{ flexShrink: 0, color: colors.foregroundMuted, fontSize: 12, lineHeight: 16, fontWeight: "600" }}>{unit}</Text> : null}
+        <View style={{ flexDirection: "row", alignItems: "baseline", flexShrink: 0 }}>
+          <Text style={{ color: missing ? colors.foregroundMuted : colors.foreground, fontSize: 18, lineHeight: 22, fontWeight: "700", fontVariant: ["tabular-nums"] }}>
+            {reading}
+          </Text>
+          {!missing && unit ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{unit}</Text> : null}
+        </View>
       </View>
-      <Meter percent={percent} tone={tone} colors={colors} width={0} block />
-      <Text numberOfLines={2} style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 18, fontVariant: ["tabular-nums"] }}>{note}</Text>
+      <View style={{ marginTop: 6, marginBottom: 5 }}>
+        <Meter percent={percent} tone={tone} colors={colors} width={0} block />
+      </View>
+      {typeof note === "string" ? (
+        // RN rejects bare strings inside a View; a string note becomes a
+        // wrapping Text so a long CPU/memory line is never clipped.
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 16, fontVariant: ["tabular-nums"] }}>{note}</Text>
+      ) : (
+        note
+      )}
     </View>
   );
 }
 
-/** The three-minute trends, per-disk rows and every sampling-basis note, folded. */
+/**
+ * The network card keeps download and upload side by side at one level: the
+ * readings stay neutral foreground, only the direction marks carry the two
+ * series colours, and each short track is linear against 1 Gbps (125,000,000
+ * B/s). An unknown rate leaves its own track empty instead of drawing a zero.
+ */
+function NetworkCard({ rx, tx, downPercent, upPercent, colors }: {
+  rx: { reading: string; unit: string };
+  tx: { reading: string; unit: string };
+  downPercent: number | null;
+  upPercent: number | null;
+  colors: ToolboxPalette;
+}) {
+  const [width, setWidth] = useState(0);
+  const { fontScale } = useWindowDimensions();
+  // onLayout reports the card's outer width; the two columns share the inner
+  // width after 10 DP padding on each side and the 1 DP divider. They stack
+  // only when that shared inner width falls below 112 DP at the current font
+  // scale, so a standard 360 phone keeps them side by side.
+  const inner = Math.max(0, width - (10 * 2 + 1));
+  // 112 DP is the two-column total: a standard 360 phone leaves ~142 DP and
+  // stays side by side; a narrower or large-font card stacks.
+  const stacked = width > 0 && inner < 112 * fontScale;
+  const column = (direction: "↓" | "↑", label: string, parts: { reading: string; unit: string }, percent: number | null, tone: string) => (
+    <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>
+        <Text style={{ color: tone, fontWeight: "700" }}>{direction}</Text>
+        {` ${label}`}
+      </Text>
+      <View style={{ flexDirection: "row", alignItems: "baseline", columnGap: 2, flexWrap: "wrap", marginTop: 2 }}>
+        <Text style={{ color: colors.foreground, fontSize: 18, lineHeight: 22, fontWeight: "700", fontVariant: ["tabular-nums"] }}>
+          {parts.reading}
+        </Text>
+        {parts.unit ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{parts.unit}</Text> : null}
+      </View>
+      {/* The remaining height belongs to the track, so both of them end on the
+          same line even when only one reading wraps its unit. */}
+      <View style={{ flexGrow: 1, justifyContent: "flex-end", marginTop: 6 }}>
+        <Meter percent={percent} tone={tone} colors={colors} width={0} block />
+      </View>
+    </View>
+  );
+  return (
+    <View
+      onLayout={(event) => setWidth(Math.max(0, event.nativeEvent.layout.width))}
+      style={{
+        flexGrow: 1, flexShrink: 1, flexBasis: "47%", minWidth: 118,
+        paddingVertical: 8, paddingHorizontal: 10,
+        borderRadius: 9, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8, minWidth: 0 }}>
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>网络</Text>
+        <Text style={{ flexShrink: 1, textAlign: "right", color: colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>满格 1 Gbps</Text>
+      </View>
+      <View style={{ flexDirection: stacked ? "column" : "row", alignItems: "stretch", marginTop: 2 }}>
+        <View
+          style={
+            stacked
+              ? { minWidth: 0 }
+              : { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, paddingRight: 8 }
+          }
+        >
+          {column("↓", "下行", rx, downPercent, colors.seriesRx)}
+        </View>
+        <View style={stacked
+          ? { height: 1, marginVertical: 6, backgroundColor: colors.border }
+          : { width: 1, backgroundColor: colors.border }} />
+        <View
+          style={
+            stacked
+              ? { minWidth: 0 }
+              : { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0, paddingLeft: 8 }
+          }
+        >
+          {column("↑", "上行", tx, upPercent, colors.seriesTx)}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** The three-minute trends, compact disk rows and every sampling-basis note, folded. */
 function HostDetails({ open, intervalSeconds, colors, isLinux, memoryWait, cpuSource, memoryBasis, memoryBreakdown, diskScope, disks, cpuRuns, memoryRuns, diskRuns, rxRuns, txRuns, networkPeak }: {
   open: boolean;
   intervalSeconds: number;
@@ -906,6 +1015,7 @@ function HostDetails({ open, intervalSeconds, colors, isLinux, memoryWait, cpuSo
   ].filter(Boolean);
   const lines = [
     `每 ${intervalSeconds} 秒采样一次；最近成功时间取本次样本的采样时刻。`,
+    "每块磁盘的趋势只在真实磁盘刷新（每 30 秒一次 statfs）时记录一个点；同一刷新周期内的 2 秒采样不重复计入，缺测的空档留白、不跨空档连线。",
     cpuSource === "proc" || (!cpuSource && isLinux)
       ? "CPU 取自宿主 /proc/stat 相邻两次计数；100% 代表全部逻辑核心满载。"
       : "CPU 取自宿主 os.cpus() 相邻两次计数；100% 代表全部逻辑核心满载。",
@@ -917,7 +1027,9 @@ function HostDetails({ open, intervalSeconds, colors, isLinux, memoryWait, cpuSo
         ? "内存等待取自 /proc/pressure/memory 的 some avg10：当前主机未提供（内核未启用 PSI 或文件不可读）。"
         : "内存等待取自 /proc/pressure/memory 的 some avg10：最近 10 秒内，至少一个任务因内存不足而等待的时间占比；它是等待时间，不是内存占用或严重程度等级。"
       : "macOS 用系统内存压力等级（正常/偏高/严重），Linux 用 PSI 内存等待时间占比，两者口径不同。",
+    "负载为内核 1 / 5 / 15 分钟平均运行队列，不是 CPU 使用率；数值可超过核心数。",
     "主进程「占用内存」是 Paseo daemon 当前驻留在物理内存中的量（RSS），不是虚拟内存，也不随磁盘缓存计算。",
+    "进程 CPU 为 daemon 进程 ticks ÷ 宿主全部逻辑核心 ticks，与上方宿主 CPU 同一口径，不是单核百分比。",
     diskScope,
     isLinux
       ? "网络取自宿主 /proc/net/dev 累计字节的差值；已跳过 loopback 与 veth、docker、bridge 等虚拟接口。"
@@ -926,83 +1038,97 @@ function HostDetails({ open, intervalSeconds, colors, isLinux, memoryWait, cpuSo
   if (!open) return null;
   return (
     <View style={{ gap: 16 }}>
-          <View style={{ gap: 8 }}>
-            <Text style={{ color: colors.foreground, fontSize: 14, lineHeight: 20, fontWeight: "700" }}>近 3 分钟趋势</Text>
-            <Chart
-              runs={cpuRuns}
-              max={100}
-              colors={colors}
-              height={26}
-              tone={colors.chart1}
-              title="CPU"
-              showAxis={false}
-              stats={cpuStats}
-            />
-            <Chart
-              runs={memoryRuns}
-              max={100}
-              colors={colors}
-              height={26}
-              tone={colors.chart2}
-              title="内存"
-              showAxis={false}
-              stats={memoryStats}
-            />
-            <Chart
-              runs={diskRuns}
-              max={100}
-              colors={colors}
-              height={26}
-              tone={colors.chart3}
-              title="硬盘"
-              showAxis={false}
-              stats={diskStats}
-            />
-            <Chart
-              runs={rxRuns}
-              second={{ runs: txRuns, color: colors.chart2 }}
-              max={networkPeak}
-              colors={colors}
-              height={26}
-              tone={colors.chart4}
-              title="网络"
-              legend={[{ label: "下行", color: colors.chart4 }, { label: "上行", color: colors.chart2 }]}
-              showAxis={false}
-              stats={networkStats}
-            />
-            {/* The track is a position inside the sampled receive window; the
-                wording keeps that meaning on screen, never a utilisation. */}
-            <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
-              网络轨按近 3 分钟峰值归一化，只表示窗口内的相对位置，不代表带宽占用比例。
-            </Text>
-            {/* All four tracks share the same window, so one axis serves them. */}
-            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-              <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>−3 分钟</Text>
-              <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
-                {drawnPoints(cpuRuns) > 1 || drawnPoints(rxRuns) > 1 ? "最新" : "暂无历史"}
-              </Text>
-            </View>
-          </View>
-          <View style={{ gap: 6 }}>
-            <Text style={{ color: colors.foreground, fontSize: 14, lineHeight: 20, fontWeight: "700" }}>磁盘明细</Text>
-            {disks.length > 0 ? disks.map((entry) => (
-              <View key={`${entry.mountPoint}:${entry.source}`} style={{ gap: 1 }}>
-                <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 19 }}>
-                  {entry.mountPoint === "/" ? "系统盘 /" : entry.mountPoint} · {entry.fstype}
+      <View style={{ gap: 8 }}>
+        <SectionBar title="近 3 分钟趋势" colors={colors} />
+        <Chart
+          runs={cpuRuns}
+          max={100}
+          colors={colors}
+          height={26}
+          tone={colors.seriesCpu}
+          title="CPU"
+          showAxis={false}
+          stats={cpuStats}
+        />
+        <Chart
+          runs={memoryRuns}
+          max={100}
+          colors={colors}
+          height={26}
+          tone={colors.seriesMemory}
+          title="内存"
+          showAxis={false}
+          stats={memoryStats}
+        />
+        <Chart
+          runs={diskRuns}
+          max={100}
+          colors={colors}
+          height={26}
+          tone={colors.seriesDisk}
+          title="硬盘（汇总）"
+          showAxis={false}
+          stats={diskStats}
+        />
+        <Chart
+          runs={rxRuns}
+          second={{ runs: txRuns, color: colors.seriesTx }}
+          max={networkPeak}
+          colors={colors}
+          height={26}
+          tone={colors.seriesRx}
+          title="网络"
+          legend={[{ label: "下行", color: colors.seriesRx }, { label: "上行", color: colors.seriesTx }]}
+          showAxis={false}
+          stats={networkStats}
+        />
+        {/* The summary track uses a fixed 1 Gbps scale; the trend chart
+            keeps its own sampled-peak scale. */}
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
+          网络摘要条为固定线性刻度，满格 1 Gbps（10 亿 bit/s）；趋势图仍按近 3 分钟峰值自适应缩放。
+        </Text>
+        {/* All five tracks share the same window, so one axis serves them. */}
+        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>−3 分钟</Text>
+          <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>
+            {drawnPoints(cpuRuns) > 1 || drawnPoints(rxRuns) > 1 ? "最新" : "暂无历史"}
+          </Text>
+        </View>
+      </View>
+      <View style={{ gap: 6 }}>
+        <SectionBar title="磁盘明细" colors={colors} />
+        {/* A disk changes slowly, so each mount is a compact row rather than a
+            chart: name and filesystem, the real current share once on the
+            right, then used / total / available on one wrapping line. */}
+        {disks.length > 0 ? disks.map((entry) => {
+          const name = entry.mountPoint === "/" ? "系统盘 /" : entry.mountPoint;
+          return (
+            <View
+              key={`${entry.mountPoint}:${entry.source}`}
+              style={{ gap: 2, paddingVertical: 5, paddingHorizontal: 10, borderRadius: 9, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface1 }}
+            >
+              <View style={{ flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+                <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: colors.foreground, fontSize: 13, lineHeight: 19, fontWeight: "600" }}>
+                  {`${name} · ${entry.fstype}`}
                 </Text>
-                {/* The size pair wraps to its own line instead of colliding with the mount name. */}
-                <Text style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 19, fontVariant: ["tabular-nums"] }}>
-                  已用 {bytesText(entry.usedBytes)} / {bytesText(entry.totalBytes)} · {percentText(entry.percent)}
+                <Text style={{ flexShrink: 0, color: colors.foreground, fontSize: 13, lineHeight: 19, fontWeight: "700", fontVariant: ["tabular-nums"] }}>
+                  {entry.percent === null ? "使用率未读到" : percentText(entry.percent)}
                 </Text>
               </View>
-            )) : <Text style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>暂无磁盘明细。</Text>}
-          </View>
-          <View style={{ gap: 6 }}>
-            <Text style={{ color: colors.foreground, fontSize: 14, lineHeight: 20, fontWeight: "700" }}>采样口径</Text>
-            {lines.map((line) => (
-              <Text key={line} style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 }}>{line}</Text>
-            ))}
-          </View>
+              <Meter percent={entry.percent} tone={colors.seriesDisk} colors={colors} width={0} block />
+              <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 18, fontVariant: ["tabular-nums"] }}>
+                {`已用 ${bytesText(entry.usedBytes)} / 总量 ${bytesText(entry.totalBytes)} · 可用 ${bytesText(entry.availableBytes)}`}
+              </Text>
+            </View>
+          );
+        }) : <Text style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>暂无磁盘明细。</Text>}
+      </View>
+      <View style={{ gap: 6 }}>
+        <SectionBar title="采样口径" colors={colors} />
+        {lines.map((line) => (
+          <Text key={line} style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 20 }}>{line}</Text>
+        ))}
+      </View>
     </View>
   );
 }

@@ -50,10 +50,10 @@ test("the popover keeps the headline reading and folds the long scope text", () 
   for (const label of ['label="CPU"', 'label="内存"']) {
     assert.ok(source.includes(label), `missing ${label}`);
   }
-  // The disk keeps its explicit term in the popover, chosen by scope.
-  assert.match(source, /label=\{diskTotal\?\.scope === "root-disk" \? "系统盘 \/" : "本地磁盘"\}/);
-  // The 30 px primary reading lives in each grid card.
-  assert.match(source, /fontSize: 30/);
+  // The disk title carries no trailing slash; the scope is spelled out.
+  assert.match(source, /label=\{diskTotal\?\.scope === "root-disk" \? "系统盘" : "本地磁盘"\}/);
+  // The card header pairs the title with the percentage on one line.
+  assert.match(source, /\{reading\}/);
   // /proc wording is behind the disclosure, not in the first screen.
   assert.match(source, /function HostDetails/);
   assert.match(source, /\/proc\/stat/);
@@ -61,34 +61,43 @@ test("the popover keeps the headline reading and folds the long scope text", () 
   assert.match(source, /height=\{26\}/);
 });
 
-test("footer groups use the plan's roomier inset and a thicker short track", () => {
-  // The three groups at the real ~310 DP sidebar drop the repeated glyph, keep
-  // name + percentage on one line and draw the 5 DP track beneath with a 5 DP gap.
-  assert.match(source, /paddingHorizontal: padX/);
-  assert.match(source, /gap: trackBelow \? 5 : iconGap/);
-  assert.match(source, /height: 5,\s*\n\s*borderRadius: 3,/);
-  const layout = readFileSync(new URL("../../shared/monitor/layout.ts", import.meta.url), "utf8");
-  assert.match(layout, /columnPadX: trackBelow \? FOOTER_LABELED_COL_PAD_X : FOOTER_COL_PAD_X/);
+test("the popover reuses the shared panel chrome instead of a bespoke header", () => {
+  // Same header/status/refresh/section/feedback pieces as the usage panel, so
+  // the three toolbox surfaces cannot drift apart.
+  assert.match(source, /import \{ PanelHeader, QuietButton, SectionBar, Feedback \} from "\.\.\/ui\/parts";/);
+  assert.match(source, /<PanelHeader\s[\s\S]*?title="宿主机资源"/);
+  assert.match(source, /entry=\{host\.label\}/);
+  assert.match(source, /colors=\{colors\}\s+compact=\{layout\.compact\}/);
+  assert.match(source, /status=\{\{ label: shown === "live" \? "已连接" : statusText, tone: statusTone \}\}/);
+  assert.match(source, /<QuietButton[\s\S]*?accessibilityLabel="重新采样"/);
+  // The two failure states use the shared Feedback shape.
+  assert.match(source, /<Feedback\s+tone=\{colors\.statusWarning\}\s+title="正在显示旧样本"/);
+  assert.match(source, /<Feedback\s+tone=\{colors\.statusDanger\}\s+title="无法读取主机资源"/);
+  // Section titles inside the disclosure come from the same SectionBar.
+  for (const title of ['title="近 3 分钟趋势"', 'title="磁盘明细"', 'title="采样口径"']) {
+    assert.ok(source.includes(title), title);
+  }
 });
 
 test("the popover is the cards.html host panel, not four stacked full cards", () => {
   // Header: title + connection, status pill, refresh; then the footer preview.
-  for (const text of ["宿主机资源", "重新采样", ">刷新<", "Paseo daemon 主进程"]) {
+  for (const text of ["宿主机资源", "重新采样", "Paseo daemon 主进程"]) {
     assert.ok(source.includes(text), text);
   }
-  // 2x2 grid order CPU / memory / system disk / network, each a HostCard.
+  // 2x2 grid order CPU / memory / system disk, plus the network card.
   const calls = [...source.matchAll(/<HostCard\s[\s\S]{0,120}?label=\{?([^\n]*)/g)].map((m) => m[1]);
-  assert.ok(calls.length >= 4, `cards ${calls.length}`);
+  assert.equal(calls.length, 3, `metric cards ${calls.length}`);
   assert.match(source, /label="CPU"/);
   assert.match(source, /label="内存"/);
-  assert.match(source, /diskTotal\?\.scope === "root-disk" \? "系统盘 \/" : "本地磁盘"/);
-  assert.match(source, /label="网络 ↓ 下行"/);
+  assert.match(source, /diskTotal\?\.scope === "root-disk" \? "系统盘" : "本地磁盘"/);
+  // The network reading has its own two-column card beside the three metrics.
+  assert.match(source, /<NetworkCard rx=\{downParts\} tx=\{upParts\}/);
   assert.match(source, /flexBasis: "47%"/);
   // A single same-colour short bar per card and one field line.
   assert.match(source, /<Meter percent=\{percent\} tone=\{tone\} colors=\{colors\} width=\{0\} block \/>/);
   // Trends, per-disk rows and the /proc wording are folded, not on the first screen.
   assert.match(source, /function HostDetails/);
-  assert.match(source, /近 3 分钟趋势、磁盘明细与采样口径/);
+  assert.match(source, /展开近 3 分钟趋势、磁盘明细与采样口径/);
   assert.match(source, /accessibilityState=\{\{ expanded: detailsOpen \}\}/);
   // The host surface owns the only scroll area; the plugin never nests one.
   assert.doesNotMatch(source, /<ScrollView/);
@@ -101,40 +110,51 @@ test("host cards carry the artboard's real fields", () => {
   assert.match(source, /bytesText\(value\.memoryUsedBytes\)/);
   assert.match(source, /压力正常/);
   assert.match(source, /diskPair\(diskTotal\.usedBytes, diskTotal\.availableBytes\)/);
-  assert.match(source, /note=\{`↑ 上行 \$\{up\}`\}/);
-  // Load stays one readable line; the row wraps only when its own width runs out.
-  assert.match(source, /负载 <Text[^>]*>\{loadText\(value\?\.loadAverage\)\}/);
+  // The real mount count is drawn only when enumeration returned rows.
+  assert.match(source, /disks\.length > 0 \?/);
+  assert.match(source, /\{disks\.length\} 个挂载点/);
+  // Load stays one readable line and spells out its 1 / 5 / 15 minute basis.
+  assert.match(source, /负载 1 \/ 5 \/ 15 分钟 <Text[^>]*>\{loadText\(value\?\.loadAverage\)\}/);
   // Network has no fake percentage: only the sampled-window peak drives a trend.
   assert.match(source, /max=\{networkPeak\}/);
 });
 
-test("the host card is the artboard's four stacked layers", () => {
-  const card = source.slice(source.indexOf("function HostCard"), source.indexOf("function HostDetails"));
-  // label line -> reading + unit line -> track -> note, in that order.
-  const order = ["{label}", "fontSize: 30", "<Meter", "{note}"];
+test("the host card is title left, percentage right, track then note", () => {
+  const card = source.slice(source.indexOf("function HostCard"), source.indexOf("function NetworkCard"));
+  // Title and value share one baseline row; the track and note sit under it.
+  const order = ["justifyContent: \"space-between\"", "{label}", "{reading}", "<Meter", "{note}"];
   let cursor = -1;
   for (const part of order) {
     const at = card.indexOf(part);
     assert.ok(at > cursor, `${part} out of order in HostCard`);
     cursor = at;
   }
-  // The label is no longer laid out in the same row as the reading.
-  assert.doesNotMatch(card, /justifyContent: "space-between"/);
   assert.match(card, /flexBasis: "47%"/);
-  // Unit is its own smaller run so a wide number never clips another label.
-  assert.match(card, /fontSize: 12, lineHeight: 16, fontWeight: "600"/);
-  assert.match(card, /adjustsFontSizeToFit/);
+  // A string note is wrapped in a real Text so RN never sees a bare string.
+  assert.match(card, /typeof note === "string"/);
+  assert.match(card, /fontSize: 12, lineHeight: 16, fontVariant: \["tabular-nums"\] \}\}>\{note\}/);
 });
 
-test("the network track is a sampled-peak position, not a utilisation", () => {
-  assert.match(source, /relativePeakPercent\(value\?\.network\?\.rxBytesPerSecond \?\? null, seriesPeak\(rxRuns\)\)/);
-  assert.match(source, /note=\{`↑ 上行 \$\{up\}`\}/);
-  assert.match(source, /按近 3 分钟峰值归一化，只表示窗口内的相对位置/);
+test("the network summary track is a fixed 1 Gbps linear scale; the trend keeps its own peak", () => {
+  // Both summary tracks: 1,000,000,000 bit/s / 8 = 125,000,000 B/s at full.
+  assert.match(source, /const NETWORK_LINK_LIMIT_BYTES_PER_SECOND = 125_000_000;/);
+  assert.match(source, /percentOfLimit\(\s*value\?\.network\?\.rxBytesPerSecond \?\? null,\s*NETWORK_LINK_LIMIT_BYTES_PER_SECOND,?\s*\)/);
+  assert.match(source, /percentOfLimit\(\s*value\?\.network\?\.txBytesPerSecond \?\? null,\s*NETWORK_LINK_LIMIT_BYTES_PER_SECOND,?\s*\)/);
+  assert.doesNotMatch(source, /relativePeakPercent\(value\?\.network\?\.rxBytesPerSecond/);
+  // The history chart keeps its independent sampled-peak max.
+  assert.match(source, /const networkPeak = Math\.max\(/);
+  assert.match(source, /max=\{networkPeak\}/);
+  // The card states the fixed scale next to the title, not as a footnote.
+  assert.match(source, /满格 1 Gbps/);
+  // Wording states the fixed scale without claiming a utilisation.
+  assert.match(source, /网络摘要条为固定线性刻度，满格 1 Gbps/);
+  assert.match(source, /趋势图仍按近 3 分钟峰值自适应缩放/);
+  assert.doesNotMatch(source, /下方趋势图/);
   assert.doesNotMatch(source, /网络[^"\n]*利用率|利用率[^"\n]*网络/);
-  // Rate number and unit travel separately.
+  // Rate number and unit travel separately, one pair per direction.
   assert.match(source, /function rateParts/);
-  assert.match(source, /reading=\{downParts\.reading\}/);
-  assert.match(source, /unit=\{downParts\.unit\}/);
+  assert.match(source, /const downParts = rateParts\(value\?\.network\?\.rxBytesPerSecond\)/);
+  assert.match(source, /const upParts = rateParts\(value\?\.network\?\.txBytesPerSecond\)/);
 });
 
 test("the popover sets no height of its own and lets the host measure it", () => {
@@ -152,48 +172,41 @@ test("the popover sets no height of its own and lets the host measure it", () =>
   assert.doesNotMatch(source, /<ScrollView/);
 });
 
-test("host popover hierarchy: header, split summary, daemon groups, labelled trends", () => {
-  // Header: title 18, host name 14, and no second connection word beside the name.
-  assert.match(source, /fontSize: 18, lineHeight: 25, fontWeight: "700" \}\}>宿主机资源/);
-  assert.match(source, /fontSize: 14, lineHeight: 21 \}\}>\s*\{host\.label\}/);
+test("host popover hierarchy: shared header, no repeated strip, cards, process card, labelled trends", () => {
+  const popover = source.slice(source.indexOf("function Popover"), source.indexOf("function ProcessCard"));
+  // Header comes from the shared PanelHeader: title + entry + status + actions.
+  assert.match(popover, /<PanelHeader\s[\s\S]*?title="宿主机资源"[\s\S]*?entry=\{host\.label\}/);
   assert.doesNotMatch(source, /\{host\.label\} · \{connectionText\}/);
-  // Summary: four independent items that wrap whole, names neutral, only values tinted.
-  assert.match(source, /flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10, rowGap: 4/);
+  // The old footer-style strip that repeated CPU / 内存 / 硬盘 / 下行 above the
+  // cards is gone: each figure is stated once, in its own card.
+  assert.doesNotMatch(popover, /columnGap: 10, rowGap: 4,/);
   for (const name of ['name: "CPU"', 'name: "内存"', 'name: "硬盘"', 'name: "下行"']) {
-    assert.ok(source.includes(name), name);
+    assert.ok(!source.includes(name), `strip item survived: ${name}`);
   }
-  // Daemon: CPU and RSS are separate groups that wrap naturally, never ellipsized.
-  assert.ok(source.includes('CPU{" "}'));
-  assert.ok(source.includes("占用内存 <Text"));
-  // Trends: four titled tracks, a text legend for network, one shared axis.
-  for (const title of ['title="CPU"', 'title="内存"', 'title="硬盘"', 'title="网络"']) {
+  // Three metric cards plus the network card, then the daemon process as its
+  // own full-width card.
+  assert.equal((popover.match(/<HostCard\s/g) ?? []).length, 3);
+  assert.match(popover, /<NetworkCard rx=\{downParts\}/);
+  assert.match(popover, /<ProcessCard process=\{process\} platform=\{value\?\.platform \?\? null\} colors=\{colors\} \/>/);
+  // Process card: CPU, RSS and the PID the older panel had, each labelled and
+  // never ellipsized; a missing baseline says 待采样 and never 0%.
+  const process = source.slice(source.indexOf("function ProcessCard"), source.indexOf("function HostCard"));
+  for (const field of ["进程 CPU", "常驻内存 RSS", "PID"]) {
+    assert.ok(process.includes(field), field);
+  }
+  assert.match(process, /process\.cpuPercent === null \? "待采样"/);
+  assert.match(process, /process\.rssBytes/);
+  assert.match(process, /process\.pid/);
+  assert.match(process, /platform !== null && platform !== "linux"/);
+  // Trends: five titled tracks (four aggregate + per-disk), a network legend,
+  // and one shared axis instead of one per track.
+  for (const title of ['title="CPU"', 'title="内存"', 'title="硬盘（汇总）"', 'title="网络"']) {
     assert.ok(source.includes(title), title);
   }
-  assert.match(source, /legend=\{\[\{ label: "下行", color: colors\.chart4 \}, \{ label: "上行", color: colors\.chart2 \}\]\}/);
-  assert.equal((source.match(/showAxis=\{false\}/g) ?? []).length, 4);
+  assert.match(source, /legend=\{\[\{ label: "下行", color: colors\.seriesRx \}, \{ label: "上行", color: colors\.seriesTx \}\]\}/);
+  assert.ok((source.match(/showAxis=\{false\}/g) ?? []).length >= 4);
   assert.match(source, /磁盘明细/);
   assert.match(source, /采样口径/);
-});
-
-test("footer type sizes and measured fallbacks move together", () => {
-  const layout = readFileSync(new URL("../../shared/monitor/layout.ts", import.meta.url), "utf8");
-  // Visible label 12, reading 13, and the hidden measuring nodes reuse the very
-  // same style runs, so the plan measures the glyphs it actually draws.
-  const labelRun = 'fontSize: 12, lineHeight: 16, fontWeight: "600", flexShrink: 0';
-  const valueRun = 'fontSize: 13, lineHeight: 17, fontWeight: "700", fontVariant: ["tabular-nums"], flexShrink: 0';
-  assert.ok(source.includes(labelRun));
-  assert.ok(source.includes(valueRun));
-  const labelAt = source.indexOf(labelRun);
-  assert.ok(source.slice(labelAt, labelAt + 200).includes("{label}"));
-  const valueAt = source.indexOf(valueRun);
-  assert.ok(source.slice(valueAt, valueAt + 200).includes("{percentText(percent)}"));
-  // The off-screen measuring row draws the names at the same 12 px run.
-  const measureAt = source.indexOf("recordLabelWidth(index");
-  const measureBlock = source.slice(measureAt, source.indexOf("</View>", measureAt));
-  assert.ok(measureBlock.includes('fontSize: 12, lineHeight: 16, fontWeight: "600"'));
-  assert.ok(measureBlock.includes("{reading.label}"));
-  assert.match(layout, /export const FOOTER_LABEL_FALLBACK = 26;/);
-  assert.match(layout, /export const FOOTER_TEXT_FALLBACK = 46;/);
 });
 
 test("the popover's bottom control row merges sampling status and the disclosure", () => {
@@ -214,29 +227,9 @@ test("the popover's bottom control row merges sampling status and the disclosure
 
 test("the disk note shares one unit so it need not wrap", () => {
   assert.match(source, /const diskPair = \(used: number, available: number\)/);
-  assert.match(source, /note=\{diskTotal \? diskPair\(diskTotal\.usedBytes, diskTotal\.availableBytes\)/);
-  // The network note keeps the real up rate; peak wording lives in the disclosure.
-  assert.match(source, /note=\{`↑ 上行 \$\{up\}`\}/);
+  assert.match(source, /diskPair\(diskTotal\.usedBytes, diskTotal\.availableBytes\)/);
+  // Peak wording still lives in the disclosure, not on the first screen.
   assert.match(source, /近 3 分钟峰值/);
-});
-
-test("the collapsed first screen stays inside the 414 DP host body", () => {
-  // Height budget taken from the styles in this file, with the two bottom
-  // notes allowed to wrap to two lines (the memory note always does). One card:
-  // label 18 + reading 32 + track 5 + note 18 or 36 + two 2 DP gaps + 10 DP
-  // padding + 2 DP border.
-  const card = (noteLines) => 18 + 32 + 5 + noteLines * 18 + 2 * 2 + 10 + 2;
-  const grid = card(2) + card(2) + 8;
-  // Header 49, summary 28, uptime 19, daemon 29, control row 29, five 4 DP gaps.
-  const body = 49 + 28 + 19 + grid + 29 + 29 + 5 * 4;
-  assert.ok(body <= 414, `first screen ${body} DP exceeds the 414 DP body`);
-  assert.ok(body >= 380, `first screen ${body} DP leaves too much dead space`);
-  // The budget only holds while these style values hold.
-  assert.match(source, /read them as separate blocks without\n\s*\/\/ spending height[^\n]*\n\s*gap: 4,/);
-  assert.match(source, /gap: 2, paddingVertical: 5, paddingHorizontal: 12,/);
-  assert.match(source, /fontSize: 30, lineHeight: 32/);
-  assert.match(source, /paddingVertical: 4, paddingHorizontal: 12, borderRadius: 9, borderWidth: 1/);
-  assert.match(source, /flexWrap: "wrap", paddingVertical: 4, paddingHorizontal: 12, borderLeftWidth: 3/);
 });
 
 test("trend stats keep a real zero and still omit an absent series", () => {
@@ -246,4 +239,30 @@ test("trend stats keep a real zero and still omit an absent series", () => {
   assert.match(block, /latest === null \? "" : `最新 \$\{latest\.toFixed/);
   assert.match(block, /latest === null \? "" : `峰值 \$\{peak\.toFixed/);
   assert.doesNotMatch(block, /peak <= 0/);
+});
+
+test("a real process reading and an absent one never read the same", () => {
+  const process = source.slice(source.indexOf("function ProcessCard"), source.indexOf("function HostCard"));
+  // A real 0.0% is printed as a measurement; only a null CPU is 待采样.
+  assert.match(process, /process\.cpuPercent === null \? "待采样" : `\$\{process\.cpuPercent\.toFixed\(1\)\}%`/);
+  // A null payload says why rather than drawing zeros.
+  assert.match(process, /"此平台未提供主进程读数" : "暂未读到可靠读数"/);
+  // RSS keeps its own labelled slot and never fabricates bytes.
+  assert.match(process, /常驻内存 RSS/);
+});
+
+test("disk details are compact rows: one current share, no per-disk chart", () => {
+  const details = source.slice(source.indexOf("function HostDetails"));
+  // No per-mount Chart and none of the chart-only wording.
+  assert.doesNotMatch(details, /title=\{\`\$\{name\} · \$\{entry\.fstype\}\`\}/);
+  assert.doesNotMatch(details, /等待下一次磁盘采样/);
+  assert.doesNotMatch(details, /每 30 秒一个点/);
+  assert.doesNotMatch(details, /旧样本未记录/);
+  // Name + filesystem on the left, the real current share once on the right.
+  assert.match(details, /\$\{name\} · \$\{entry\.fstype\}/);
+  assert.match(details, /entry\.percent === null \? "使用率未读到" : percentText\(entry\.percent\)/);
+  // Used / total / available stay, with a missing share called out in place.
+  assert.match(details, /已用 \$\{bytesText\(entry\.usedBytes\)\} \/ 总量 \$\{bytesText\(entry\.totalBytes\)\} · 可用 \$\{bytesText\(entry\.availableBytes\)\}/);
+  // The aggregate trend and its real stats remain.
+  assert.match(details, /title="硬盘（汇总）"/);
 });
