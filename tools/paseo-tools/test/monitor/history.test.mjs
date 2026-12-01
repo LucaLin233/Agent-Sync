@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildSeries, CHART_WINDOW_MS, drawnPoints, relativePeakPercent, seriesPeak } from "../../shared/monitor/history.ts";
+import {
+  buildSeries,
+  CHART_WINDOW_MS,
+  drawnPoints,
+  percentOfLimit,
+  seriesPeak,
+} from "../../shared/monitor/history.ts";
 
 const at = (ms) => new Date(ms).toISOString();
 const END = Date.parse("2030-09-18T14:32:00.000Z");
@@ -54,17 +60,27 @@ test("an empty history yields no runs", () => {
   assert.equal(drawnPoints([]), 0);
 });
 
-test("the sampled peak normalises the network track and never invents one", () => {
+test("the sampled peak still normalises the history chart and never invents one", () => {
   const runs = buildSeries(
     [sample(-6000, 1024), sample(-4000, 4096), sample(-2000, 2048), sample(0, null)],
     (point) => point.v,
     END,
   );
   assert.equal(seriesPeak(runs), 4096);
-  assert.equal(relativePeakPercent(2048, seriesPeak(runs)), 50);
-  assert.equal(relativePeakPercent(8192, 4096), 100);
-  // No usable sample: empty track, no fake percentage.
+  // No usable sample: the chart gets no peak to draw against.
   assert.equal(seriesPeak([]), 0);
-  assert.equal(relativePeakPercent(2048, 0), null);
-  assert.equal(relativePeakPercent(null, 4096), null);
+});
+
+test("a fixed limit maps the download track linearly: empty, half, full, over", () => {
+  const limit = 1_000_000_000 / 8;
+  assert.equal(limit, 125_000_000);
+  assert.equal(percentOfLimit(0, limit), 0);
+  assert.equal(percentOfLimit(limit / 2, limit), 50);
+  assert.equal(percentOfLimit(limit, limit), 100);
+  assert.equal(percentOfLimit(limit * 2, limit), 100);
+  // Unknown and unusable inputs leave the track empty, never a fake 0%.
+  assert.equal(percentOfLimit(null, limit), null);
+  assert.equal(percentOfLimit(undefined, limit), null);
+  assert.equal(percentOfLimit(Number.NaN, limit), null);
+  assert.equal(percentOfLimit(1024, 0), null);
 });

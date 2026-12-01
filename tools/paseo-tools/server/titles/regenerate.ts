@@ -195,8 +195,11 @@ function statusFor(wantsWorkspace: boolean, wantsSession: boolean, workspaceUpda
 export async function regenerateWorkspaceTitle(options: RegenerateOptions): Promise<RegenerateResult> {
   const coverageOut: { value?: RegenerateResult["coverage"] } = {};
   const result = await runRegeneration(options, coverageOut);
-  const wrote = result.status === "done" || result.status === "partial";
-  return coverageOut.value && wrote ? { ...result, coverage: coverageOut.value } : result;
+  // A preview read the same bounded conversation as a write, so its partial
+  // coverage must travel with the proposal too: the user decides before any
+  // title is written and needs the same caveat on screen.
+  const reported = result.status === "done" || result.status === "partial" || result.status === "preview";
+  return coverageOut.value && reported ? { ...result, coverage: coverageOut.value } : result;
 }
 
 async function runRegeneration(

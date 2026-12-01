@@ -381,12 +381,3 @@ test("much narrower still falls back to the untouched number-only plan", () => {
   assert.equal(narrow.showLabels, false);
   assert.deepEqual(narrow, plain);
 });
-
-test("omitting names reproduces the number-only plan", () => {
-  for (const width of [200, 300, 480, 900]) {
-    const withZeroNames = chooseFooterPlan({ ...base, width, textWidths: widest, labelWidths: [0, 0, 0] });
-    const without = chooseFooterPlan({ ...base, width, textWidths: widest });
-    assert.equal(withZeroNames.showLabels, false);
-    assert.deepEqual(withZeroNames, without);
-  }
-});

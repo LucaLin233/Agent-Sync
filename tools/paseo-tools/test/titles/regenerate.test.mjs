@@ -1200,6 +1200,45 @@ test("successful, skipped and disposed jobs log nothing", async (t) => {
   assert.equal(warn.mock.callCount(), 0);
 });
 
+test("a preview carries the same partial-coverage caveat as a write", async () => {
+  const state = makeState();
+  const result = await regenerateWorkspaceTitle(optionsFor(makePaseo(state), state, {
+    scope: "session",
+    previewOnly: true,
+    readConversation: async () => ({
+      text: "用户：开场\n\n助手：部分结论",
+      turns: 9,
+      segments: ["用户：开场\n\n助手：部分结论"],
+      coveredTurns: 3,
+      coverage: { kind: "partial", reason: "page_cap" },
+    }),
+    generateConversation: async () => ({ title: "概括已读到的会话部分" }),
+  }));
+  assert.equal(result.status, "preview");
+  assert.deepEqual(result.coverage, { kind: "partial", reason: "page_cap", turns: 3 });
+  // The caveat travels with a proposal; nothing was written.
+  assert.equal(state.writes.length, 0);
+  assert.equal(state.sessionWrites.length, 0);
+});
+
+test("a full preview read still carries no coverage caveat", async () => {
+  const state = makeState();
+  const result = await regenerateWorkspaceTitle(optionsFor(makePaseo(state), state, {
+    scope: "session",
+    previewOnly: true,
+    readConversation: async () => ({
+      text: "用户：完整会话",
+      turns: 1,
+      segments: ["用户：完整会话"],
+      coveredTurns: 1,
+      coverage: { kind: "full" },
+    }),
+    generateConversation: async () => ({ title: "完整会话标题" }),
+  }));
+  assert.equal(result.status, "preview");
+  assert.equal(result.coverage, undefined);
+});
+
 test("a preview proposes both titles and writes nothing", async () => {
   const state = makeState();
   const options = optionsFor(makePaseo(state), state, { scope: "both", previewOnly: true });

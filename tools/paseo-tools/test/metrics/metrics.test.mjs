@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatTokenPair, latestCacheSample, metricFirstTokenMs, observeTurn, parseMetricDuration, sessionKindOf, summarizeLatestSamples } from "../../shared/metrics/metrics.ts";
+import {
+  cacheReadingFor,
+  carryUsageRead,
+  formatCacheRate,
+  formatTokenPair,
+  missingCacheReason,
+  latestCacheSample,
+  metricFirstTokenMs,
+  observeTurn,
+  parseMetricDuration,
+  sessionKindOf,
+  summarizeFreshSamples,
+  summarizeLatestSamples,
+} from "../../shared/metrics/metrics.ts";
 
 test("recent samples sum token counts, including cache reads in total input", () => {
   const smaller = latestCacheSample("codex", { inputTokens: 100, cachedInputTokens: 80 });
@@ -160,4 +173,89 @@ test("cache read / total input share one decimal unit chosen by the larger count
 
   // Rounding at the boundary keeps one decimal and a shared unit.
   assert.equal(formatTokenPair(999_950, 999_960).right.text, "1000.0");
+});
+
+test("a gone session never borrows a cached Claude sample", () => {
+  const claude = { input: 1000, cached: 900 };
+  // Regression: a left/archived session must not reappear through the still
+  // loaded cumulative Claude transcript map.
+  assert.deepEqual(cacheReadingFor({ cacheSample: null, state: "gone" }, claude), { sample: null, stale: false, source: null });
+  // A transient failure keeps only its own carried snapshot, marked stale.
+  const own = { input: 400, cached: 100 };
+  assert.deepEqual(cacheReadingFor({ cacheSample: own, state: "stale" }, claude, true), { sample: own, stale: true, source: "live" });
+  // A sample read on this pass outranks a live value carried from an earlier
+  // pass, even when that old live value still exists.
+  assert.deepEqual(cacheReadingFor({ cacheSample: own, state: "stale" }, claude), { sample: claude, stale: false, source: "rollout" });
+  // A fresh live sample wins; the roll-out sample fills in only without one.
+  assert.deepEqual(cacheReadingFor({ cacheSample: own, state: "fresh" }, claude), { sample: own, stale: false, source: "live" });
+  assert.deepEqual(cacheReadingFor({ cacheSample: null, state: "fresh" }, claude), { sample: claude, stale: false, source: "rollout" });
+});
+
+test("coverage counts only this pass's fresh samples", () => {
+  const fresh = { input: 100, cached: 80 };
+  const old = { input: 900, cached: 100 };
+  const readings = [
+    { sample: fresh, stale: false },
+    { sample: old, stale: true },
+    { sample: null, stale: false },
+  ];
+  // The stale row stays visible but cannot enlarge coverage or totals.
+  assert.deepEqual(summarizeFreshSamples(readings), { covered: 1, input: 100, cached: 80, rate: 0.8 });
+  assert.deepEqual(carryUsageRead(undefined), { value: null, state: "failed" });
+  assert.deepEqual(carryUsageRead({ usage: null }), { value: { usage: null }, state: "stale" });
+});
+
+test("a Claude sample kept across a refresh is old, not fresh coverage", () => {
+  const claude = { input: 1000, cached: 600 };
+  // Pending or a transient cumulative failure: the remembered sample is shown
+  // for this exact scope, but it is marked old.
+  assert.deepEqual(cacheReadingFor(undefined, claude, true), { sample: claude, stale: true, source: "rollout" });
+  // A fresh cumulative pass is not old.
+  assert.deepEqual(cacheReadingFor(undefined, claude, false), { sample: claude, stale: false, source: "rollout" });
+  // Gone beats every source, even a remembered Claude sample.
+  assert.deepEqual(cacheReadingFor({ cacheSample: null, state: "gone" }, claude, true), { sample: null, stale: false, source: null });
+});
+
+test("the latest live snapshot wins over a roll-out fallback, and 0% cache is real", () => {
+  const fresh = { input: 1_000, cached: 800 };
+  const rollout = { input: 120, cached: 0 };
+  // Live first: a mismatch between the two is expected, and live is authoritative.
+  assert.deepEqual(cacheReadingFor({ cacheSample: fresh, state: "fresh" }, rollout), {
+    sample: fresh, stale: false, source: "live",
+  });
+  // The roll-out figure is only a fallback for a session with no live snapshot.
+  assert.deepEqual(cacheReadingFor({ cacheSample: null, state: "fresh" }, rollout), {
+    sample: rollout, stale: false, source: "rollout",
+  });
+  // A fresh historical sample beats a live snapshot marked stale by a failed
+  // refresh; the stale live value is newer only within its own source.
+  assert.deepEqual(cacheReadingFor({ cacheSample: fresh, state: "stale" }, rollout), {
+    sample: rollout, stale: false, source: "rollout",
+  });
+  // Both stale: keep the live value, then the historical one only if no live.
+  assert.deepEqual(cacheReadingFor({ cacheSample: fresh, state: "stale" }, rollout, true), {
+    sample: fresh, stale: true, source: "live",
+  });
+  assert.deepEqual(cacheReadingFor({ cacheSample: null, state: "fresh" }, rollout, true), {
+    sample: rollout, stale: true, source: "rollout",
+  });
+  // A real zero cache reads as 0.0%, never as a missing sample.
+  assert.equal(formatCacheRate(rollout.cached / rollout.input), "0.0%");
+  assert.equal(summarizeLatestSamples([rollout]).covered, 1);
+  // With neither source there is no sample and no invented rate.
+  assert.deepEqual(cacheReadingFor({ cacheSample: null, state: "fresh" }, null), {
+    sample: null, stale: false, source: null,
+  });
+});
+
+test("an active and a closed session explain a missing sample differently", () => {
+  assert.equal(missingCacheReason("closed"), "会话已关闭，本轮未读到最近一次用量");
+  assert.match(missingCacheReason("running"), /本轮尚未读到可用的用量快照/);
+  // The generic answer never turns a missing sample into a percentage.
+  assert.match(missingCacheReason("idle"), /不计为 0%/);
+  // Missing-sample copy describes this pass only: no storage terms, no claim
+  // that history is absent, and no promise about a later reading.
+  for (const status of ["closed", "running", "error", "idle", undefined]) {
+    assert.doesNotMatch(missingCacheReason(status), /rolled|last_token_usage|下一轮|下一次|结束后会有|历史/);
+  }
 });

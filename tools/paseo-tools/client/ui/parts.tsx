@@ -11,7 +11,7 @@ import { TYPE, type ToolboxColors, withAlpha } from "./toolbox";
 export function PanelHeader({ title, entry, status, actions, colors, compact }: {
   title: string;
   entry: string;
-  status?: { label: string; tone: string };
+  status?: { label: string; tone: string; plate?: string; text?: string };
   /** Quiet controls that belong beside the status, e.g. refresh. */
   actions?: ReactNode;
   /** Accepted for callers that still pass a decorative glyph; not drawn. */
@@ -31,14 +31,29 @@ export function PanelHeader({ title, entry, status, actions, colors, compact }: 
         <Text style={{ color: colors.foregroundMuted, fontSize: TYPE.xs, lineHeight: 18 }}>{entry}</Text>
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-        {status ? <StatusPill label={status.label} tone={status.tone} colors={colors} /> : null}
+        {status ? (
+          <StatusPill
+            label={status.label}
+            tone={status.tone}
+            plate={status.plate}
+            text={status.text}
+            colors={colors}
+          />
+        ) : null}
         {actions}
       </View>
     </View>
   );
 }
 
-export function StatusPill({ label, tone, colors }: { label: string; tone: string; colors: ToolboxColors }) {
+export function StatusPill({ label, tone, colors, plate, text }: {
+  label: string;
+  tone: string;
+  colors: ToolboxColors;
+  /** Optional tinted plate and its readable text, for a graded state. */
+  plate?: string;
+  text?: string;
+}) {
   return (
     <View
       style={{
@@ -49,12 +64,12 @@ export function StatusPill({ label, tone, colors }: { label: string; tone: strin
         paddingVertical: 2,
         borderRadius: 999,
         borderWidth: 1,
-        borderColor: colors.border,
-        backgroundColor: colors.surface2,
+        borderColor: plate ? withAlpha(tone, 0.55) : colors.border,
+        backgroundColor: plate ?? colors.surface2,
       }}
     >
       <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: tone }} />
-      <Text style={{ color: colors.foreground, fontSize: TYPE.xs, lineHeight: 18 }}>{label}</Text>
+      <Text style={{ color: text ?? colors.foreground, fontSize: TYPE.xs, lineHeight: 18 }}>{label}</Text>
     </View>
   );
 }
@@ -125,31 +140,46 @@ export function SectionBar({ title, right, colors }: { title: string; right?: Re
   );
 }
 
-/** One readable secondary control, used for refresh and other quiet actions. */
-export function QuietButton({ label, onPress, disabled, colors, tone }: {
+/**
+ * One compact, neutral toolbar control beside the status pill: same 28 DP
+ * height, pill radius and surface as the pill, with a border so it still reads
+ * as a button. It is deliberately not tinted with a series colour — a blue
+ * "refresh" competed with the data tones and made the header look like a
+ * primary action. The visible label never changes while busy, so a narrow
+ * popover header cannot reflow; hitSlop keeps the 44 DP touch target while the
+ * drawn pill stays small. Busy and disabled states stay spoken.
+ */
+export function QuietButton({ label, accessibilityLabel, onPress, disabled, busy, colors }: {
   label: string;
+  /** Spoken name when the visible label is too short. */
+  accessibilityLabel?: string;
   onPress: () => void;
   disabled?: boolean;
+  /** A read is in flight; the drawn label stays as it is. */
+  busy?: boolean;
   colors: ToolboxColors;
-} & { tone?: string }) {
+}) {
   const style = useMemo(() => ({
-    minHeight: 36,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    minHeight: 28,
+    justifyContent: "center" as const,
+    paddingVertical: 3,
+    paddingHorizontal: 10,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 8,
-    backgroundColor: colors.surface1,
+    borderRadius: 999,
+    backgroundColor: colors.surface2,
   }), [colors]);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled: Boolean(disabled) }}
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled: Boolean(disabled), busy: Boolean(busy) }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [style, pressed ? { backgroundColor: colors.surface2 } : null, disabled ? { opacity: 0.6 } : null]}
+      hitSlop={8}
+      style={({ pressed }) => [style, pressed ? { backgroundColor: colors.surface1 } : null, disabled ? { opacity: 0.6 } : null]}
     >
-      <Text style={{ color: disabled ? colors.foregroundMuted : tone ?? colors.foreground, fontSize: TYPE.sm, lineHeight: 20, fontWeight: "600" }}>
+      <Text style={{ color: disabled ? colors.foregroundMuted : colors.foreground, fontSize: TYPE.xs, lineHeight: 18, fontWeight: "600" }}>
         {label}
       </Text>
     </Pressable>

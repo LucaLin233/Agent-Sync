@@ -76,14 +76,16 @@ export function seriesPeak(runs: readonly SeriesRun[]): number {
 }
 
 /**
- * Position of `current` inside a sampled window, as a 0..100 relative track.
- * This is not a utilisation: it only says where the current reading sits
- * against the peak actually seen in the three-minute samples.
+ * Position of `current` on a fixed 0..100 linear scale whose full mark is
+ * `limit` (the same units as `current`). Used by the download summary track,
+ * where full means 1 Gbps. Unknown or invalid values stay null so the track
+ * can render empty; a negative reading clamps to 0 and anything at or above
+ * the limit is full.
  */
-export function relativePeakPercent(current: number | null | undefined, peak: number): number | null {
+export function percentOfLimit(current: number | null | undefined, limit: number): number | null {
   if (current === null || current === undefined || !Number.isFinite(current)) return null;
-  if (!Number.isFinite(peak) || peak <= 0) return null;
-  return Math.min(100, Math.max(0, (current / peak) * 100));
+  if (!Number.isFinite(limit) || limit <= 0) return null;
+  return Math.min(100, Math.max(0, (current / limit) * 100));
 }
 
 /** Last real value in the window, or null when nothing was sampled. */

@@ -27,7 +27,7 @@ type Phase =
   | { kind: "idle" }
   | { kind: "running" }
   | { kind: "applying" }
-  | { kind: "preview"; preview: TitlePreviewPayload; draft: string; error?: string }
+  | { kind: "preview"; preview: TitlePreviewPayload; draft: string; error?: string; coverage?: string }
   | { kind: "done"; title: string; workspace: boolean; session: boolean; coverage?: string }
   | { kind: "partial"; title: string; workspace: boolean; session: boolean; message: string }
   | { kind: "busy" }
@@ -114,6 +114,26 @@ function activityText(value: string | null): string | null {
   if (!value) return null;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? formatActivity(parsed) : value.slice(0, 16).replace("T", " ");
+}
+
+/**
+ * One original → proposed pair, as the artboard draws it. The arrow is not a
+ * write: the pair only mirrors the editable draft until 应用标题 is pressed.
+ */
+function MappingRow({ label, from, to, colors }: {
+  label: string;
+  from: string;
+  to: string;
+  colors: ReturnType<typeof toolboxColors>;
+}) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "baseline", flexWrap: "wrap", columnGap: 6, rowGap: 1 }}>
+      <Text style={{ flexShrink: 0, color: colors.foregroundMuted, fontSize: 12, lineHeight: 18 }}>{label}</Text>
+      <Text numberOfLines={2} style={{ flexShrink: 1, minWidth: 0, color: colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>{from}</Text>
+      <Text style={{ flexShrink: 0, color: colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>→</Text>
+      <Text numberOfLines={2} style={{ flexShrink: 1, minWidth: 0, color: colors.foreground, fontSize: 13, lineHeight: 19, fontWeight: "600" }}>{to}</Text>
+    </View>
+  );
 }
 
 function writtenTargets(workspace: boolean, session: boolean): string {
@@ -244,7 +264,15 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
       // A generation only proposes here. Nothing is written until the user
       // presses 应用标题, which is a separate RPC with no model call.
       if (result.preview) {
-        setPhase({ kind: "preview", preview: result.preview, draft: result.preview.proposed });
+        // Keep the partial-coverage caveat with the proposal: it is about the
+        // conversation this draft was built from, and survives later edits and
+        // an invalid-title retry because those do not re-read the session.
+        setPhase({
+          kind: "preview",
+          preview: result.preview,
+          draft: result.preview.proposed,
+          ...(result.coverage ? { coverage: coverageNote(result.coverage) } : {}),
+        });
       } else {
         setPhase({ kind: "error", message: "预览结果不完整，未修改标题；可以重试。" });
       }
@@ -345,7 +373,8 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
         if (result.status === "error" && result.reason === "invalid_title") {
           // Keep the user's own draft on screen with an inline error, so it can
           // be fixed in place; nothing was written.
-          setPhase({ kind: "preview", preview, draft, error: MESSAGES.invalid_title });
+          // Spread the live phase so draft, error and coverage all survive.
+          setPhase({ ...phase, draft, error: MESSAGES.invalid_title });
           return;
         }
         applyResult(result);
@@ -440,13 +469,15 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
           colors={colors}
           compact={compact}
           status={
-            phase.kind === "running" || phase.kind === "busy"
+            phase.kind === "running" || phase.kind === "busy" || phase.kind === "applying"
               ? { label: "运行中", tone: accent.mark }
-              : phase.kind === "error" || phase.kind === "partial"
-                ? { label: "未完成", tone: colors.statusWarning }
-                : phase.kind === "done"
-                  ? { label: "已更新", tone: colors.statusSuccess }
-                  : { label: "空闲", tone: colors.foregroundMuted }
+              : phase.kind === "preview"
+                ? { label: "预览待应用", tone: colors.statusWarning }
+                : phase.kind === "error" || phase.kind === "partial"
+                  ? { label: "未完成", tone: colors.statusWarning }
+                  : phase.kind === "done"
+                    ? { label: "已更新", tone: colors.statusSuccess }
+                    : { label: "空闲", tone: colors.foregroundMuted }
           }
         />
 
@@ -540,24 +571,12 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
         <View style={styles.footer}>
           {phase.kind === "preview" ? (
             <View style={{ gap: 10, padding: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 9, backgroundColor: colors.surface1 }}>
-              <Text style={styles.sectionTitle}>预览 · 尚未写入</Text>
-              {phase.preview.scope !== "session" ? (
-                <View style={{ gap: 2 }}>
-                  <Text style={styles.miniLabel}>工作区原标题</Text>
-                  <Text style={styles.previewOriginal}>{phase.preview.workspaceOriginal ?? "（未命名）"}</Text>
-                </View>
-              ) : null}
-              {phase.preview.scope !== "workspace" ? (
-                <View style={{ gap: 2 }}>
-                  <Text style={styles.miniLabel}>所选会话原标题</Text>
-                  <Text style={styles.previewOriginal}>{phase.preview.sessionOriginal ?? "（未命名）"}</Text>
-                </View>
-              ) : null}
+              <Text style={styles.sectionTitle}>预览并编辑 · 尚未写入</Text>
               <View style={{ gap: 4 }}>
                 <Text style={styles.miniLabel}>拟用新标题（可编辑）</Text>
                 <TextInput
                   value={phase.draft}
-                  onChangeText={(draft) => setPhase({ kind: "preview", preview: phase.preview, draft, ...(phase.error ? { error: phase.error } : {}) })}
+                  onChangeText={(draft) => setPhase({ ...phase, draft })}
                   accessibilityLabel="拟用新标题"
                   multiline={false}
                   maxLength={phase.preview.maxChars}
@@ -570,6 +589,30 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
                 <Text style={styles.helper}>最多 {phase.preview.maxChars} 字；须含中文。应用时会用同一规则再校验。</Text>
                 {phase.error ? <Text style={styles.error}>{phase.error}</Text> : null}
               </View>
+              {/* The mapping mirrors the editable draft below it: original on the
+                  left, the value that would be written on the right. */}
+              <View style={{ gap: 6 }}>
+                {phase.preview.scope !== "session" ? (
+                  <MappingRow
+                    label="工作区"
+                    from={phase.preview.workspaceOriginal ?? "（未命名）"}
+                    to={phase.draft.trim() || "（空）"}
+                    colors={colors}
+                  />
+                ) : null}
+                {phase.preview.scope !== "workspace" ? (
+                  <MappingRow
+                    label="会话"
+                    from={phase.preview.sessionOriginal ?? "（未命名）"}
+                    to={phase.draft.trim() || "（空）"}
+                    colors={colors}
+                  />
+                ) : null}
+              </View>
+              {phase.coverage ? (
+                // The caveat sits next to the apply action it qualifies.
+                <Text style={[styles.helper, { color: colors.statusWarning }]}>{phase.coverage}</Text>
+              ) : null}
               <View style={{ flexDirection: compact ? "column" : "row", justifyContent: "flex-end", gap: 8 }}>
                 <Pressable
                   accessibilityRole="button"
@@ -596,6 +639,7 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
               </View>
             </View>
           ) : null}
+          {notice ? <Feedback tone={notice.tone} title={notice.title} body={notice.body} colors={colors} /> : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={phase.kind === "preview" ? "重新生成预览" : `生成中文标题预览（${selectedScope.label}）`}
@@ -608,7 +652,6 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
               {phase.kind === "applying" ? "正在应用…" : running ? "正在生成…" : phase.kind === "preview" ? "重新生成预览" : `生成标题预览（${selectedScope.label}）`}
             </Text>
           </Pressable>
-          {notice ? <Feedback tone={notice.tone} title={notice.title} body={notice.body} colors={colors} /> : null}
           <Text style={styles.disclosure}>所选会话的可见文本会发送到插件设置中的标题模型。</Text>
         </View>
       </View>
