@@ -387,6 +387,16 @@ function ReadySettings({
 
   return (
     <View style={{ gap: 16 }}>
+      <SettingsSection title="子任务同步等待">
+        <SettingsCard>
+          <SettingsRow
+            label="paseo_wait_child"
+            hint={"受管前台父会话可用的只读能力：在父轮内等待一个直接子任务完成，默认 120 秒，可缩短等待时间。"
+              + "要使用它，就在创建该父会话自身的 create_agent 请求的 labels 里设 \"paseo.child-wait\": \"true\"。"}
+          />
+        </SettingsCard>
+      </SettingsSection>
+
       <SettingsSection title="共享提示词与技能索引">
         <SettingsCard>
           <SettingsSwitch
