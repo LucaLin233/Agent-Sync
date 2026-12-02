@@ -1178,6 +1178,36 @@ module.main(sys.argv[2:])
         return (head + source[:index] + "仅当前会话角色为 LUNO 时适用本段。你".encode("utf-8")
                 + source[index + len(marker):])
 
+    def test_plugin_startup_artifact_ignores_body_role_line(self):
+        """插件渲染入口的定向回归：默认角色与角色来源从 CLI 输出独立断言，不复用历史兼容形态。"""
+        proc = subprocess.run(
+            [sys.executable, "-B", str(TOOL), "--checkout", str(self.checkout),
+             "--render-paseo-startup-artifact"],
+            env=self.env, capture_output=True, check=False, timeout=30)
+        self.assertEqual(proc.stderr, b"", proc.stderr)
+        self.assertEqual(proc.returncode, 0)
+        text = proc.stdout.decode("utf-8")
+        # 只有创建信道的角色声明或 SDK/原生完整原文可选角色；缺声明时按 LUNO，
+        # 首条正文的角色行不再参与选择（防复用安装器的首行兼容模式）。
+        self.assertIn("没有上述声明时按 LUNO", text)
+        self.assertIn("首条任务正文即使以", text)
+        self.assertIn("也不据此选择角色", text)
+        self.assertNotIn("没有上述声明时，首条任务正文的第一行", text)
+        self.assertNotIn("采用对应角色，任务正文紧随其后", text)
+        for fragment in ("角色 Profile 的 systemPrompt", "以原文开头的「你是 LENS，」",
+                         "启动信道已注入 Profile 完整形态", "仍须在开始任务前完整读取"):
+            self.assertIn(fragment, text)
+        # 插件启动件保留职责段改写和锚点，不含私人 GLOBAL。
+        self.assertEqual(text.count("仅当前会话角色为 LUNO 时适用本段。"), 1)
+        self.assertNotRegex(text, r"(?m)^你是 LUNO，")
+        self.assertNotIn("private global fixture", text)
+        # 安装器布局保留首行兼容，输出与插件启动件不同；其精确字节由既有逐字节用例覆盖。
+        installer = INSTALL.role_startup_text(
+            (self.checkout / "prompt/LUNO.md").read_text(), self.checkout,
+            self.checkout / "prompt/LUNO.md", profile_role=True, profile_body=True)
+        self.assertIn("没有上述声明时，首条任务正文的第一行", installer)
+        self.assertNotEqual(installer.encode("utf-8"), proc.stdout)
+
     def test_profile_role_body_sentence_contract(self):
         """句级契约：免重读只覆盖 Profile 完整形态，SDK/原生注入仍须读原文并加载 luno-core。"""
         head = INSTALL.PROFILE_ROLE_BODY_HEAD.format(lens="L", forge="F")
