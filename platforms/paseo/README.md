@@ -78,7 +78,7 @@ agent 相关状态集中在一个 agent 根目录下，示例为 `/home/example/
 
 - **Profile 分工**：两条 LUNO Profile 的 `systemPrompt` 是精确单句声明 `受管会话角色：LUNO。`；四条 LENS/FORGE Profile 使用〈配置内容〉渲染输出的完整形态。LUNO 正文由插件共享启动件提供：启动件从 `prompt/LUNO.md` 渲染，含角色限定后的 LUNO 全文，不含私人追加提示词；后者仍只在 `daemon.appendSystemPrompt`。
 - **开关独立**：共享启动提示词和技能索引是两个独立开关；两者都开时启动正文在前、索引在后。空白保存或「恢复默认」回到受信配置的 `startupArtifact`；自定义只替换插件追加的共享段，不改 Profile、`daemon.appendSystemPrompt` 或其它 prompt。
-- **更新启动件**：`prompt/`、`subagents/` 或渲染代码（包括 `tools/link-install.py` 的角色启动段）变化后，用与 Profile 同版本的受管检出重新渲染并替换 `startupArtifact`；若启用 `startupSha256`，同一次写入要同步更新摘要，`reload` 后回读插件实际读取结果。插件从 Git 更新、受管检出只快进或只跑检查，都不等于重新渲染；按校验后的渲染字节判断是否变化，渲染结果未变时可以只验收制品字节，渲染结果已变而未重渲染时新会话仍拿到旧启动件，自定义正文也不会自动跟随；只换文件不同步摘要会按摘要不符拒绝。
+- **更新启动件**：`prompt/`、`subagents/` 或渲染代码（包括 `tools/link-install.py` 的角色启动段）变化后，用与 Profile 同版本的受管检出重新渲染并替换 `startupArtifact`；若启用 `startupSha256`，同一次写入要同步更新摘要，再重载同一 daemon 的 `paseo-agent-setup` 插件（`paseo plugin reload paseo-agent-setup`）并回读插件实际读取结果；`paseo reload` 只重读 daemon 的 `config.json`，不重读插件初始化时加载的 `agent-setup.json`。插件从 Git 更新、受管检出只快进或只跑检查，都不等于重新渲染；按校验后的渲染字节判断是否变化，渲染结果未变时可以只验收制品字节，渲染结果已变而未重渲染时新会话仍拿到旧启动件，自定义正文也不会自动跟随；只换文件不同步摘要会按摘要不符拒绝。
 - **派发入口**：Paseo 内的角色派发只经 Paseo MCP 的 `create_agent`，或已获准、受约束、用于正式取证的等价 Paseo SDK；Profile、MCP 工具或转发字段缺失时报告缺口，不改走 Codex、Claude 等 provider 自带子代理。独立原生 CLI 的派发规则不受此限，仍按各自入口。
 - **保持现值**：切换插件布局不改变已使用的 MCP 服务、凭据来源、模型和权限模式；只替换会话装配入口与角色 Profile 的 `systemPrompt`。
 
@@ -121,10 +121,10 @@ enabled = false
 插件模式下，受管内容分三处生效，更新时分别处理：
 
 1. **技能**：受管检出快进后回读登记路径；插件技能索引读取同一检出，不需要单独复制。索引开关只影响是否追加清单，不改变技能文件。
-2. **共享启动件**：`prompt/`、`subagents/` 或渲染代码（包括 `tools/link-install.py` 的角色启动段）变化后用同一受管检出重新渲染并替换 `startupArtifact`；若配置启用了 `startupSha256`，在同一写入中把摘要更新为新制品哈希，再执行 `paseo reload` 并新建会话回读插件实际注入正文。只用 `git pull`、插件更新、`--check` 或只替换 Profile 都不能代替这一步；若校验后的渲染字节与现场制品相同，可以只做验收。制品已换而未同步摘要时插件会拒绝该启动件，新会话不会带上新正文。
-3. **Profile**：只有角色正文变化时才按〈配置内容〉重新渲染对应角色值。LUNO 保持精确单句声明，LENS/FORGE 用完整形态；改前记下六条保存值，逐条只替换 `systemPrompt`，保留 `provider`、`model`、`modeId`、`thinkingOptionId`、`options`，`paseo reload` 后按 `list_profiles` 回读。
+2. **共享启动件**：`prompt/`、`subagents/` 或渲染代码（包括 `tools/link-install.py` 的角色启动段）变化后用同一受管检出重新渲染并替换 `startupArtifact`；若配置启用了 `startupSha256`，在同一写入中把摘要更新为新制品哈希，再重载同一 daemon 的 `paseo-agent-setup` 插件（`paseo plugin reload paseo-agent-setup`）并新建会话回读插件实际注入正文；启动件和摘要在插件初始化时读取，`paseo reload` 只重读 daemon 的 `config.json`，不能代替插件重载。只用 `git pull`、插件更新、`--check` 或只替换 Profile 都不能代替这一步；若校验后的渲染字节与现场制品相同，可以只做验收。制品已换而未同步摘要时插件会拒绝该启动件，新会话不会带上新正文。
+3. **Profile**：只有角色正文变化时才按〈配置内容〉重新渲染对应角色值。LUNO 保持精确单句声明，LENS/FORGE 用完整形态；改前记下六条保存值，逐条只替换 `systemPrompt`，保留 `provider`、`model`、`modeId`、`thinkingOptionId`、`options`，再执行 `paseo reload`（Profile 属 daemon 配置）并按 `list_profiles` 回读。
 
-**回滚**按同一顺序反向进行：先回滚 Profile 保存值并 `reload` 回读；再用上一版受管检出渲染的启动件覆盖 `startupArtifact`，同步把 `startupSha256` 恢复为该旧制品哈希，`reload` 后回读插件实际读取结果；最后把受管检出恢复至已核旧提交并复查技能链接。插件安装来源的回退按 [统一会话装配](../../tools/paseo-agent-setup/README.md) 的安装与切换步骤。回滚不清除旧会话已加载的指令和历史。
+**回滚**按同一顺序反向进行：先回滚 Profile 保存值并 `paseo reload` 回读；再用上一版受管检出渲染的启动件覆盖 `startupArtifact`，同步把 `startupSha256` 恢复为该旧制品哈希，重载 `paseo-agent-setup` 插件后回读插件实际读取结果；最后把受管检出恢复至已核旧提交并复查技能链接。插件安装来源的回退按 [统一会话装配](../../tools/paseo-agent-setup/README.md) 的安装与切换步骤。回滚不清除旧会话已加载的指令和历史。
 
 ### 单次发布的切换与回退
 
