@@ -98,24 +98,22 @@ MCP 名会把 `-` 归一为 `_`，所以 `foo-bar` 与 `foo_bar` 是同一个名
 3. 在启用了可信插件的测试 daemon 上运行 `paseo --home <测试目录> plugin install <本目录绝对路径>`，再用 `paseo --home <测试目录> plugin ls` 确认状态。改配置后对同一 daemon 执行 `plugin reload paseo-agent-setup`。
 4. 给 Codex 与 Claude 使用干净的 provider 家目录，各新建会话核对角色正文、共享指令、技能索引与 MCP 调用。处理完当前 MCP 调用再 reload 或禁用，旧 socket 会随插件关闭。插件禁用后的新会话会停止接收本插件内容。已有会话历史保留原指令。
 
-从与 Profile 同版本的受管检出生成一份公开共享指令，将 stdout 保存到 `startupArtifact`。共享指令更新后重新渲染：插件 Git 更新、受管检出快进或只跑 `--check` 都不代替这一步。若所选版本不改渲染相关输入且现场制品哈希恰等于该版本渲染结果，可以只做验收；否则新会话会继续读取旧启动件。配置启用 `startupSha256` 时，替换制品必须在同一次写入中更新摘要，再 reload 并回读；只换文件不同步摘要会按 `startup_sha_mismatch` 拒绝，回退时也须把制品和摘要成对恢复为旧值。已有的 `daemon.appendSystemPrompt` 可继续承载宿主私有指令。
+从与 Profile 同版本的受管检出生成一份公开共享指令，将 stdout 保存到 `startupArtifact`。共享指令或渲染代码（包括 `tools/link-install.py` 的角色启动段）更新后重新渲染：插件 Git 更新、受管检出快进或只跑 `--check` 都不代替这一步。若校验后的渲染字节与现场制品相同，可以只做验收；否则新会话会继续读取旧启动件。配置启用 `startupSha256` 时，替换制品必须在同一次写入中更新摘要，再 reload 并回读；只换文件不同步摘要会按 `startup_sha_mismatch` 拒绝，回退时也须把制品和摘要成对恢复为旧值。已有的 `daemon.appendSystemPrompt` 可继续承载宿主私有指令。
 
-```bash
-python3 -B - /absolute/path/to/agent-sync <<'PY'
-import runpy
-import sys
-from pathlib import Path
-
-checkout = Path(sys.argv[1]).resolve()
-source = checkout / "prompt/LUNO.md"
-renderer = runpy.run_path(checkout / "tools/link-install.py")
-text = renderer["role_startup_text"](
-    source.read_bytes().decode("utf-8"), checkout, source,
-    profile_role=True, profile_body=True,
-)
-sys.stdout.buffer.write(text.encode("utf-8"))
-PY
+```sh
+tmp="$(mktemp -d)" || exit 1
+trap 'rm -rf -- "$tmp"' EXIT
+python3 -B "$CHECKOUT/tools/link-install.py" --checkout "$CHECKOUT" \
+  --render-paseo-startup-artifact > "$tmp/startup.md" || exit 1
+test -s "$tmp/startup.md" || exit 1
+grep -q '创建会话时可能经启动信道注入角色来源' "$tmp/startup.md" || exit 1
+grep -q '仅当前会话角色为 LUNO 时适用本段。你' "$tmp/startup.md" || exit 1
+# 校验通过后，再按〈更新与回滚〉成对切换制品与摘要。
 ```
+
+`CHECKOUT` 是本次核实的非秘密受管检出路径。
+
+该入口只向 stdout 输出，不直接改写现役 `startupArtifact`；`>` 直写会在渲染失败时先截断旧制品并造成摘要失配。先在独占临时目标校验渲染字节，确认后再按〈更新与回滚〉替换制品，启用 `startupSha256` 时在同一次写入更新摘要并回读。该入口复用安装器同一渲染逻辑，但采用插件布局：没有创建信道的角色声明时按 LUNO，不按首条正文的角色行选择；角色 Profile 的完整形态仍由 `--render-paseo-profile-prompts` 输出。
 
 插件默认跳过后台会话和历史读取。后台共享上下文可通过 `shared.includeBackground` 启用。共享指令或受管核心技能不可用时，会话启动返回错误。
 

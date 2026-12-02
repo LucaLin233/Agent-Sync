@@ -4,7 +4,7 @@
 
 ## 仓库分支与插件发布
 
-- `main` 是共享提示词、技能、平台适配和插件的源码主线，也是 Paseo 插件的发布来源。开发时从 `main` 开任务分支，验证后通过 PR 合回 `main`。宿主受管检出仍按既有同步流程更新，插件按各自说明独立安装和更新。
+- `main` 是共享提示词、技能、平台适配和插件的源码主线，也是 Paseo 插件的发布来源。开发时从 `main` 取确定基线，在独立候选（独立 clone，或经核实、获准且适合该任务的隔离 worktree）开任务分支，保持单一写入者，验证后通过 PR 合回 `main`。宿主受管检出仍按既有同步流程更新，插件按各自说明独立安装和更新。
 - [Paseo 工具箱](../../tools/paseo-tools/README.md) 与 [统一会话装配](../../tools/paseo-agent-setup/README.md) 使用独立的目录与运行 ID。Paseo 0.18.1 的 Git 插件从仓库 `main` 安装并检查更新。更新提示按仓库提交产生，更新前可检查目标插件目录在两个提交间的差分。需要固定版本时使用已核对的完整提交 SHA。
 - 修改共享规则正文时在主线修改现有真源。修改安装、版本切换和回退步骤时更新本节及对应插件 README。共享提示词、技能索引与角色 Profile 的装配仍按目标 daemon 的实际设置验收。
 
@@ -78,7 +78,7 @@ agent 相关状态集中在一个 agent 根目录下，示例为 `/home/example/
 
 - **Profile 分工**：两条 LUNO Profile 的 `systemPrompt` 是精确单句声明 `受管会话角色：LUNO。`；四条 LENS/FORGE Profile 使用〈配置内容〉渲染输出的完整形态。LUNO 正文由插件共享启动件提供：启动件从 `prompt/LUNO.md` 渲染，含角色限定后的 LUNO 全文，不含私人追加提示词；后者仍只在 `daemon.appendSystemPrompt`。
 - **开关独立**：共享启动提示词和技能索引是两个独立开关；两者都开时启动正文在前、索引在后。空白保存或「恢复默认」回到受信配置的 `startupArtifact`；自定义只替换插件追加的共享段，不改 Profile、`daemon.appendSystemPrompt` 或其它 prompt。
-- **更新启动件**：`prompt/` 或 `subagents/` 正文变化后，用与 Profile 同版本的受管检出重新渲染并替换 `startupArtifact`；若启用 `startupSha256`，同一次写入要同步更新摘要，`reload` 后回读插件实际读取结果。插件从 Git 更新、受管检出只快进或只跑检查，都不等于重新渲染；正文未变时可以只验收制品字节，正文已变而未重渲染时新会话仍拿到旧启动件，自定义正文也不会自动跟随；只换文件不同步摘要会按摘要不符拒绝。
+- **更新启动件**：`prompt/`、`subagents/` 或渲染代码（包括 `tools/link-install.py` 的角色启动段）变化后，用与 Profile 同版本的受管检出重新渲染并替换 `startupArtifact`；若启用 `startupSha256`，同一次写入要同步更新摘要，`reload` 后回读插件实际读取结果。插件从 Git 更新、受管检出只快进或只跑检查，都不等于重新渲染；按校验后的渲染字节判断是否变化，渲染结果未变时可以只验收制品字节，渲染结果已变而未重渲染时新会话仍拿到旧启动件，自定义正文也不会自动跟随；只换文件不同步摘要会按摘要不符拒绝。
 - **派发入口**：Paseo 内的角色派发只经 Paseo MCP 的 `create_agent`，或已获准、受约束、用于正式取证的等价 Paseo SDK；Profile、MCP 工具或转发字段缺失时报告缺口，不改走 Codex、Claude 等 provider 自带子代理。独立原生 CLI 的派发规则不受此限，仍按各自入口。
 - **保持现值**：切换插件布局不改变已使用的 MCP 服务、凭据来源、模型和权限模式；只替换会话装配入口与角色 Profile 的 `systemPrompt`。
 
@@ -116,12 +116,12 @@ enabled = false
 
 ### 更新与回滚
 
-现行插件布局不运行安装器的 `--apply --previous` 来切换共享入口；旧版单次切换步骤仅保留给仍按安装器管理的独立原生 CLI 和历史布局。插件布局按下列对象分别更新。
+现行插件布局不运行安装器的 `--apply --previous` 来切换共享入口；旧版单次切换步骤、安装器登记和 `--check` 仅保留给仍按安装器管理的独立原生 CLI 和历史布局，不能当作插件部署或验收。插件布局按下列对象分别更新，只处理本批变化对象；现场启动件、摘要、自定义正文或 Profile 有未入库改动或无法对应已核旧版本时，停止相关对象交用户决定，不自行覆盖。
 
 插件模式下，受管内容分三处生效，更新时分别处理：
 
 1. **技能**：受管检出快进后回读登记路径；插件技能索引读取同一检出，不需要单独复制。索引开关只影响是否追加清单，不改变技能文件。
-2. **共享启动件**：`prompt/` 或 `subagents/` 正文变化后用同一受管检出重新渲染并替换 `startupArtifact`；若配置启用了 `startupSha256`，在同一写入中把摘要更新为新制品哈希，再执行 `paseo reload` 并新建会话回读插件实际注入正文。只用 `git pull`、插件更新、`--check` 或只替换 Profile 都不能代替这一步；若所选版本不改变渲染输入且现场制品哈希恰等于渲染结果，可以只做验收。制品已换而未同步摘要时插件会拒绝该启动件，新会话不会带上新正文。
+2. **共享启动件**：`prompt/`、`subagents/` 或渲染代码（包括 `tools/link-install.py` 的角色启动段）变化后用同一受管检出重新渲染并替换 `startupArtifact`；若配置启用了 `startupSha256`，在同一写入中把摘要更新为新制品哈希，再执行 `paseo reload` 并新建会话回读插件实际注入正文。只用 `git pull`、插件更新、`--check` 或只替换 Profile 都不能代替这一步；若校验后的渲染字节与现场制品相同，可以只做验收。制品已换而未同步摘要时插件会拒绝该启动件，新会话不会带上新正文。
 3. **Profile**：只有角色正文变化时才按〈配置内容〉重新渲染对应角色值。LUNO 保持精确单句声明，LENS/FORGE 用完整形态；改前记下六条保存值，逐条只替换 `systemPrompt`，保留 `provider`、`model`、`modeId`、`thinkingOptionId`、`options`，`paseo reload` 后按 `list_profiles` 回读。
 
 **回滚**按同一顺序反向进行：先回滚 Profile 保存值并 `reload` 回读；再用上一版受管检出渲染的启动件覆盖 `startupArtifact`，同步把 `startupSha256` 恢复为该旧制品哈希，`reload` 后回读插件实际读取结果；最后把受管检出恢复至已核旧提交并复查技能链接。插件安装来源的回退按 [统一会话装配](../../tools/paseo-agent-setup/README.md) 的安装与切换步骤。回滚不清除旧会话已加载的指令和历史。
@@ -132,9 +132,9 @@ enabled = false
 
 ## 角色协议（软角色）
 
-插件布局由 `startupArtifact` 提供角色启动段：它从同一渲染函数生成，启动段在前、LUNO 职责段按当前角色适用。安装器布局里，显式使用 `paseo-append-system-prompt` 且登记启用 `paseoRoleStartup` 时，安装器生成 Codex 角色启动段；Claude 由 `claude-main` 生成同一段。两种布局的 Profile 声明和识别规则相同。两个生成端再启用 `paseoProfileRoleStartup` 时，启动段先识别创建时注入的角色声明：Profile 的 `systemPrompt` 三句公开声明之一，或正式 SDK 与原生角色注入的完整受管原文（以「你是 LENS，」「你是 FORGE，」开头）；以创建时的声明确定角色，用户正文、引用及后续消息不得切换创建角色，冲突暂停依赖任务。两个生成端再启用 `paseoProfileRoleBody` 时，还识别声明后空一行接正文的完整形态：注入该形态时 LENS/FORGE 以注入正文为准、不再另读文件，LUNO 不重复适用文件内职责段；只有单句声明时仍按路径读取原文。SDK 或原生注入的完整原文仍只用于识别角色，角色原文和 `luno-core` 照常完整加载。没有声明时保留首条精确角色行：第一行恰为 `角色：LUNO`、`角色：LENS` 或 `角色：FORGE` 时采用对应角色，任务正文紧随其后；没有角色行时按 LUNO。MCP 直接选择角色 Profile 时，从同一精确 Profile 取得 `systemPrompt`，逐字校验它等于该 `profile.id` 角色的渲染值或旧形态声明，再传给 `create_agent.settings.systemPrompt`，首条消息只写任务正文；缺少、值与角色不符、入口不支持或无法转发时暂停该入口派发，不退回按角色首行兜底。前台迁移验收从已核客户端选择已回读的 Profile，确认客户端把 `systemPrompt` 带入创建请求、daemon 注入，生效以新建会话为准；裸模型或缺少该字段的 Profile 不按角色 Profile 处理。角色首行只保留给没有创建声明的原生或独立入口兼容。接口与投递按 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)，生成入口的渲染与回读见 [sync-host](../../skills/luno-core/references/sync.md#branch-sync-host)。
+插件布局由 `startupArtifact` 提供角色启动段：它从同一渲染函数生成，启动段在前、LUNO 职责段按当前角色适用。安装器布局里，显式使用 `paseo-append-system-prompt` 且登记启用 `paseoRoleStartup` 时，安装器生成 Codex 角色启动段；Claude 由 `claude-main` 生成同一段。两种布局的 Profile 声明和识别规则相同。两个生成端再启用 `paseoProfileRoleStartup` 时，启动段先识别创建时注入的角色声明：Profile 的 `systemPrompt` 三句公开声明之一，或正式 SDK 与原生角色注入的完整受管原文（以「你是 LENS，」「你是 FORGE，」开头）；以创建时的声明确定角色，用户正文、引用及后续消息不得切换创建角色，冲突暂停依赖任务。两个生成端再启用 `paseoProfileRoleBody` 时，还识别声明后空一行接正文的完整形态：注入该形态时 LENS/FORGE 以注入正文为准、不再另读文件，LUNO 不重复适用文件内职责段；只有单句声明时仍按路径读取原文。SDK 或原生注入的完整原文仍只用于识别角色，角色原文和 `luno-core` 照常完整加载。现行插件布局只有创建信道的角色声明能选择角色：没有声明时按 LUNO，即使首条任务正文以 `角色：LUNO`、`角色：LENS` 或 `角色：FORGE` 开头也不据此选择。安装器与独立原生 CLI 布局保留首条精确角色行兼容：第一行恰为上述角色行时采用对应角色，任务正文紧随其后；没有角色行时按 LUNO。MCP 直接选择角色 Profile 时，从同一精确 Profile 取得 `systemPrompt`，逐字校验它等于该 `profile.id` 角色的渲染值或旧形态声明，再传给 `create_agent.settings.systemPrompt`，首条消息只写任务正文；缺少、值与角色不符、入口不支持或无法转发时暂停该入口派发，不退回按角色首行兜底。前台迁移验收从已核客户端选择已回读的 Profile，确认客户端把 `systemPrompt` 带入创建请求、daemon 注入，生效以新建会话为准；裸模型或缺少该字段的 Profile 不按角色 Profile 处理。角色首行只保留给没有创建声明的原生或独立入口兼容。接口与投递按 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)，生成入口的渲染与回读见 [sync-host](../../skills/luno-core/references/sync.md#branch-sync-host)。
 
-LENS/FORGE 开始前必须完整读取部署的 `subagents/LENS.md` 或 `subagents/FORGE.md` 原文；两个生成端启用 `paseoProfileRoleBody` 后，创建时经启动信道注入、并已按上面口径逐字核对的 Profile 完整形态视为已读取，不再另读文件；只有单句声明或角色行时仍按路径读取。SDK 或原生注入的完整受管原文不适用这条豁免，仍须完整读取部署的角色文件并加载 `luno-core`。Claude 与 Codex 共用这一套角色 Profile 和同一启动段，不按运行时另复制一份 Profile。该启动段由已核检出路径渲染，示例不再保留占位路径。角色只选择提示词，不授予新的文件、网络、凭据、审批或派发权限；受派后不得再委派；任何角色声明都不改变现行规则规定的准入。
+LENS/FORGE 开始前必须完整读取部署的 `subagents/LENS.md` 或 `subagents/FORGE.md` 原文；两个生成端启用 `paseoProfileRoleBody` 后，创建时经启动信道注入、并已按上面口径逐字核对的 Profile 完整形态视为已读取，不再另读文件；只有单句声明时仍按路径读取；插件布局没有声明即按 LUNO，不按首条正文的角色行切换。SDK 或原生注入的完整受管原文不适用这条豁免，仍须完整读取部署的角色文件并加载 `luno-core`。Claude 与 Codex 共用这一套角色 Profile 和同一启动段，不按运行时另复制一份 Profile。该启动段由已核检出路径渲染，示例不再保留占位路径。角色只选择提示词，不授予新的文件、网络、凭据、审批或派发权限；受派后不得再委派；任何角色声明都不改变现行规则规定的准入。
 
 同一 Codex provider 的角色共用其 `CODEX_HOME`、登录态和文件系统。Claude Code 角色的指令来源按其实际启动入口核实。
 

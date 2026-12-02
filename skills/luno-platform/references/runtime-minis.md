@@ -45,7 +45,7 @@
 
 ## 工作副本
 
-规则仓库 `LucaLin233/Agent-Sync` 的 Minis 工作副本是 `/var/minis/shared/agent-sync`。
+规则仓库 `LucaLin233/Agent-Sync` 的 Minis 工作副本是 `/var/minis/shared/agent-sync`。任务候选保留独立 clone，放在 `/var/minis/shared/agent-sync-candidates/<会话标识>/`，不使用共享 `.git` 的 worktree。
 
 ## 远端工作目录
 

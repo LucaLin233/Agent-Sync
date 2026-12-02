@@ -266,7 +266,7 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 `a-paseo-tools` 在每个 daemon 上作为一个插件安装和更新。中文标题、工作区用量和宿主机资源各有自己的启用开关，在插件设置中统一管理。
 
-`paseo-agent-setup` 是现行 Paseo 中央部署的会话装配入口：为新会话追加共享启动件、可选技能索引，并按受信配置注入 MCP。共享提示词和技能索引是两个独立开关；默认正文读取 `startupArtifact`，空白保存或「恢复默认」回到该受管件，自定义只替换插件追加的共享段。`prompt/` 或 `subagents/` 正文变化后必须用同一受管检出重新渲染 `startupArtifact`，启用摘要时同步更新；插件 Git 更新、受管检出快进或只跑 `--check` 都不代替重渲染。该布局不重建 Codex/Claude 的共享入口，不重复登记同一 MCP。两个插件均通过普通 PR 合入 `main`，从 `main` 安装和更新；需要固定版本时可用已核对的完整提交 SHA。安装、设置迁移、更新与回退见 [Paseo 工具箱](tools/paseo-tools/README.md)和[统一会话装配](tools/paseo-agent-setup/README.md)。
+`paseo-agent-setup` 是现行 Paseo 中央部署的会话装配入口：为新会话追加共享启动件、可选技能索引，并按受信配置注入 MCP。共享提示词和技能索引是两个独立开关；默认正文读取 `startupArtifact`，空白保存或「恢复默认」回到该受管件，自定义只替换插件追加的共享段。`prompt/`、`subagents/` 或渲染代码（包括 `tools/link-install.py` 的角色启动段）变化后必须用同一受管检出重新渲染 `startupArtifact`，启用摘要时同步更新；插件 Git 更新、受管检出快进或只跑 `--check` 都不代替重渲染。该布局不重建 Codex/Claude 的共享入口，不重复登记同一 MCP。两个插件均通过普通 PR 合入 `main`，从 `main` 安装和更新；需要固定版本时可用已核对的完整提交 SHA。安装、设置迁移、更新与回退见 [Paseo 工具箱](tools/paseo-tools/README.md)和[统一会话装配](tools/paseo-agent-setup/README.md)。
 
 ## 测试与历史
 
