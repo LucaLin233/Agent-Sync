@@ -121,7 +121,7 @@ enabled = false
 插件模式下，受管内容分三处生效，更新时分别处理：
 
 1. **技能**：受管检出快进后回读登记路径；插件技能索引读取同一检出，不需要单独复制。索引开关只影响是否追加清单，不改变技能文件。
-2. **共享启动件**：`prompt/`、`subagents/` 或渲染代码（包括 `tools/link-install.py` 的角色启动段）变化后用同一受管检出重新渲染并替换 `startupArtifact`；若配置启用了 `startupSha256`，在同一写入中把摘要更新为新制品哈希，再重载同一 daemon 的 `paseo-agent-setup` 插件（`paseo plugin reload paseo-agent-setup`）并新建会话回读插件实际注入正文；启动件和摘要在插件初始化时读取，`paseo reload` 只重读 daemon 的 `config.json`，不能代替插件重载。只用 `git pull`、插件更新、`--check` 或只替换 Profile 都不能代替这一步；若校验后的渲染字节与现场制品相同，可以只做验收。制品已换而未同步摘要时插件会拒绝该启动件，新会话不会带上新正文。
+2. **共享启动件**：`prompt/`、`subagents/` 或渲染代码（包括 `tools/link-install.py` 的角色启动段）变化后用同一受管检出重新渲染并替换 `startupArtifact`；若配置启用了 `startupSha256`，在同一写入中把摘要更新为新制品哈希，再重载同一 daemon 的 `paseo-agent-setup` 插件（`paseo plugin reload paseo-agent-setup`）并新建会话回读插件实际注入正文；插件只在初始化时读取 `agent-setup.json` 里的启动件路径和期望摘要，制品与摘要按该路径在每次会话启动时校验读取；`paseo reload` 只重读 daemon 的 `config.json`，不能代替插件重载。只用 `git pull`、插件更新、`--check` 或只替换 Profile 都不能代替这一步；若校验后的渲染字节与现场制品相同，可以只做验收。制品已换而未同步摘要时插件会拒绝该启动件，新会话不会带上新正文。
 3. **Profile**：只有角色正文变化时才按〈配置内容〉重新渲染对应角色值。LUNO 保持精确单句声明，LENS/FORGE 用完整形态；改前记下六条保存值，逐条只替换 `systemPrompt`，保留 `provider`、`model`、`modeId`、`thinkingOptionId`、`options`，再执行 `paseo reload`（Profile 属 daemon 配置）并按 `list_profiles` 回读。
 
 **回滚**按同一顺序反向进行：先回滚 Profile 保存值并 `paseo reload` 回读；再用上一版受管检出渲染的启动件覆盖 `startupArtifact`，同步把 `startupSha256` 恢复为该旧制品哈希，重载 `paseo-agent-setup` 插件后回读插件实际读取结果；最后把受管检出恢复至已核旧提交并复查技能链接。插件安装来源的回退按 [统一会话装配](../../tools/paseo-agent-setup/README.md) 的安装与切换步骤。回滚不清除旧会话已加载的指令和历史。

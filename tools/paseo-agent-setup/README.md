@@ -98,7 +98,7 @@ MCP 名会把 `-` 归一为 `_`，所以 `foo-bar` 与 `foo_bar` 是同一个名
 3. 在启用了可信插件的测试 daemon 上运行 `paseo --home <测试目录> plugin install <本目录绝对路径>`，再用 `paseo --home <测试目录> plugin ls` 确认状态。改配置后对同一 daemon 执行 `plugin reload paseo-agent-setup`。
 4. 给 Codex 与 Claude 使用干净的 provider 家目录，各新建会话核对角色正文、共享指令、技能索引与 MCP 调用。处理完当前 MCP 调用再 reload 或禁用，旧 socket 会随插件关闭。插件禁用后的新会话会停止接收本插件内容。已有会话历史保留原指令。
 
-从与 Profile 同版本的受管检出生成一份公开共享指令，将 stdout 保存到 `startupArtifact`。共享指令或渲染代码（包括 `tools/link-install.py` 的角色启动段）更新后重新渲染：插件 Git 更新、受管检出快进或只跑 `--check` 都不代替这一步。若校验后的渲染字节与现场制品相同，可以只做验收；否则新会话会继续读取旧启动件。配置启用 `startupSha256` 时，替换制品必须在同一次写入中更新摘要，再重载同一 daemon 的本插件（`paseo plugin reload paseo-agent-setup`）并回读；启动件和摘要由插件初始化读取，`paseo reload` 只重读 daemon 的 `config.json`，不能代替插件重载。只换文件不同步摘要会按 `startup_sha_mismatch` 拒绝，回退时也须把制品和摘要成对恢复为旧值。完整更新、回读与回滚步骤见 [Paseo 现行部署](../../platforms/paseo/README.md#更新与回滚)。已有的 `daemon.appendSystemPrompt` 可继续承载宿主私有指令。
+从与 Profile 同版本的受管检出生成一份公开共享指令，将 stdout 保存到 `startupArtifact`。共享指令或渲染代码（包括 `tools/link-install.py` 的角色启动段）更新后重新渲染：插件 Git 更新、受管检出快进或只跑 `--check` 都不代替这一步。若校验后的渲染字节与现场制品相同，可以只做验收；否则新会话会继续读取旧启动件。配置启用 `startupSha256` 时，替换制品必须在同一次写入中更新摘要，再重载同一 daemon 的本插件（`paseo plugin reload paseo-agent-setup`）并回读；插件只在初始化时读取 `agent-setup.json` 里的启动件路径和期望摘要，制品与摘要按该路径在每次会话启动时校验读取；`paseo reload` 只重读 daemon 的 `config.json`，不能代替插件重载。只换文件不同步摘要会按 `startup_sha_mismatch` 拒绝，回退时也须把制品和摘要成对恢复为旧值。完整更新、回读与回滚步骤见 [Paseo 现行部署](../../platforms/paseo/README.md#更新与回滚)。已有的 `daemon.appendSystemPrompt` 可继续承载宿主私有指令。
 
 ```sh
 tmp="$(mktemp -d)" || exit 1
