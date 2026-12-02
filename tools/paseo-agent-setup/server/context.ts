@@ -1,4 +1,4 @@
-import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import type { AgentToolDefinition, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import type { SetupConfig } from "./config";
 import { buildMcpServers } from "./mcp";
 import { listSkills, readStartup, renderIndex } from "./shared";
@@ -6,13 +6,15 @@ import { listImported } from "./skills";
 import type { OpenBridge } from "./socket";
 
 type OpenRequest = Pick<
-  PluginSessionOpenRequest, "provider" | "background" | "purpose" | "appendSystemPrompt" | "mcpServers"
+  PluginSessionOpenRequest,
+  "provider" | "background" | "purpose" | "appendSystemPrompt" | "mcpServers" | "tools"
 >;
 
 export async function applySetup<Request extends OpenRequest>(
   config: SetupConfig,
   request: Request,
   openBridge: OpenBridge,
+  tools: AgentToolDefinition[] = [],
 ): Promise<Request | undefined> {
   // 历史会话一律不装配。共享与 MCP 的 provider 范围各自判定：
   // 共享只认共享名单，MCP 由 buildMcpServers 按服务自身允许项决定。
@@ -41,10 +43,12 @@ export async function applySetup<Request extends OpenRequest>(
   }
   const servers = request.background ? {} : await buildMcpServers(config, request.provider, openBridge);
   const hasServers = Object.keys(servers).length > 0;
-  if (parts.length === 0 && !hasServers) return;
+  const hasTools = tools.length > 0;
+  if (parts.length === 0 && !hasServers && !hasTools) return;
   return {
     ...request,
     ...(parts.length > 0 && { appendSystemPrompt: [...(request.appendSystemPrompt ?? []), ...parts] }),
     ...(hasServers && { mcpServers: { ...request.mcpServers, ...servers } }),
+    ...(hasTools && { tools: [...(request.tools ?? []), ...tools] }),
   };
 }
