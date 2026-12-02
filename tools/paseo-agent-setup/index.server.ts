@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_PATH_ENV, loadConfig, type SetupConfig } from "./server/config";
 import { applySetup } from "./server/context";
+import { childWaitTool, recordAgentCreation, recordTurnOutcome, shouldOfferChildWait } from "./server/child-wait";
 import { createBridgeSockets } from "./server/socket";
 import { resolveSettings, setupMetadata } from "./server/overlay";
 import { importSkill, removeSkill } from "./server/skills";
@@ -64,11 +65,28 @@ export default function contribute(server: PluginServerContext) {
   const unsubscribe = settings.subscribe(adoptState);
 
   const remove = server.addHook("agent.open.before", async ({ request }) => (
-    applySetup(config, request, bridges.open)
+    applySetup(
+      config,
+      request,
+      bridges.open,
+      shouldOfferChildWait(config, request) ? [childWaitTool] : [],
+    )
   ));
+  // 只记录官方创建时认定的父关系；标签可在运行中改写，所以等待工具要同时核对创建事实。
+  // 不持久化；插件重载前未记录的子会话一律返回证据不足。
+  const removeCreate = server.addHook("agent.create.after", async ({ agent }) => {
+    recordAgentCreation(agent.id, agent.parentAgentId);
+  });
+  // 只记录官方轮次终态，供工具区分 completed/failed/canceled；不持久化，也不回写会话。
+  const removeTurn = server.addHook("agent.turn.after", async ({ agent, turnId, outcome }) => {
+    if (!turnId) return;
+    recordTurnOutcome(agent.id, turnId, outcome.kind);
+  });
   return () => {
     unsubscribe();
     remove();
+    removeCreate();
+    removeTurn();
     bridges.close();
   };
 }
