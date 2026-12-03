@@ -2,9 +2,24 @@ import { Platform } from "react-native";
 
 export const METRICS_PILL_ICON_TEST_ID = "a-paseo-tools-metrics-pill-icon";
 
+type CssStyleDeclarationLike = {
+  getPropertyValue(name: string): string;
+};
+
+type CssRuleLike = {
+  selectorText?: string;
+  style?: CssStyleDeclarationLike;
+  cssRules?: ArrayLike<CssRuleLike>;
+};
+
+type StyleSheetLike = {
+  cssRules: ArrayLike<CssRuleLike>;
+};
+
 type HeadChild = {
   localName: string;
   textContent: string | null;
+  sheet?: StyleSheetLike | null;
   remove(): void;
 };
 
@@ -33,9 +48,48 @@ const METRICS_PILL_STYLE = `
 }
 `;
 
-// Chat Polish inserts and removes this stylesheet with its restyle switch.
-// Its DOM markers can remain on mounted controls after the stylesheet is removed.
-const CHAT_POLISH_PILL_RULE = '[data-testid="composer-parent-agent-pill"]) { height: 24px';
+// Chat Polish inserts and removes one stylesheet with its restyle switch. Its
+// DOM markers and --cp-rule variable can remain after the stylesheet is removed,
+// so the switch is read from the browser's parsed rules instead: a rule that
+// targets Paseo's parent-agent pill and declares Chat Polish's capsule size.
+// Text formatting, rule order and minification do not affect this.
+const CHAT_POLISH_PILL_SELECTOR =
+  /\[\s*data-testid\s*=\s*(?:"composer-parent-agent-pill"|'composer-parent-agent-pill'|composer-parent-agent-pill)\s*\]/i;
+
+function declaresChatPolishPillSize(style: CssStyleDeclarationLike): boolean {
+  return style.getPropertyValue("height") === "24px"
+    && style.getPropertyValue("min-height") === "24px"
+    && style.getPropertyValue("border-radius") === "999px";
+}
+
+function ruleIsChatPolishPill(rule: CssRuleLike): boolean {
+  if (rule.selectorText && rule.style
+    && CHAT_POLISH_PILL_SELECTOR.test(rule.selectorText)
+    && declaresChatPolishPillSize(rule.style)) return true;
+  if (!rule.cssRules) return false;
+  for (const nested of Array.from(rule.cssRules)) {
+    if (ruleIsChatPolishPill(nested)) return true;
+  }
+  return false;
+}
+
+function sheetHasChatPolishPill(sheet: StyleSheetLike): boolean {
+  try {
+    for (const rule of Array.from(sheet.cssRules)) {
+      if (ruleIsChatPolishPill(rule)) return true;
+    }
+  } catch {
+    // A stylesheet whose rules cannot be read cannot prove the switch is on.
+  }
+  return false;
+}
+
+function chatPolishPillActive(head: Head): boolean {
+  for (const child of Array.from(head.children)) {
+    if (child.localName === "style" && child.sheet && sheetHasChatPolishPill(child.sheet)) return true;
+  }
+  return false;
+}
 
 export function matchChatPolishMetricsPill(): () => void {
   if (Platform.OS !== "web" || typeof document === "undefined") return () => {};
@@ -46,9 +100,7 @@ export function matchChatPolishMetricsPill(): () => void {
   let applied = false;
 
   const sync = () => {
-    const active = Array.from(head.children).some(
-      (child) => child.localName === "style" && child.textContent?.includes(CHAT_POLISH_PILL_RULE),
-    );
+    const active = chatPolishPillActive(head);
     if (active === applied) return;
     applied = active;
     if (active) head.appendChild(style);
