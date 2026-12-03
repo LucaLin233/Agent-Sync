@@ -122,8 +122,8 @@ grep -q '仅当前会话角色为 LUNO 时适用本段。你' "$tmp/startup.md" 
 ## 子任务接续
 
 插件不提供同轮等待工具。常规接续使用 Paseo 的原生完成通知，由下一轮处理结果；
-父轮确需在同一轮拿到结果时，按部署规则使用官方 SDK/CLI 同步等待入口，并沿用原有的
-授权、父子关系、审批、恢复和通知队列规则。
+父轮确需在同一轮拿到结果时，按 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch) 的
+同步等待入口使用官方 SDK/CLI，并沿用原有的授权、父子关系、审批、恢复和通知队列规则。
 
 ## MCP 认证
 
