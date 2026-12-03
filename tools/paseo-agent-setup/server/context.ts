@@ -34,10 +34,13 @@ export async function applySetup<Request extends OpenRequest>(
       const skills = listSkills(shared.skillsRoot, { strict: true });
       if (!skills.some((skill) => skill.name === "luno-core")) throw new Error("luno_core_missing");
       const disabled = new Set(shared.disabledSkills);
+      // 受管与导入技能共用停用名单；luno-core 是索引与加载顺序的锚点，
+      // 服务端会把它从停用名单里剔除，所以这里只按名单过滤。
+      const enabled = skills.filter((skill) => !disabled.has(skill.name));
       const imported = shared.importedSkillsRoot
         ? (await listImported(shared.importedSkillsRoot)).filter((skill) => !disabled.has(skill.name))
         : [];
-      parts.push(renderIndex(shared, skills, imported));
+      parts.push(renderIndex(shared, enabled, imported));
     }
   }
   const servers = request.background ? {} : await buildMcpServers(config, request.provider, openBridge);

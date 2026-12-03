@@ -301,6 +301,39 @@ test("停用已导入技能后索引不再列出该项", async () => {
   }
 });
 
+test("停用受管技能后索引不再列出该项，文件保留且可恢复", async () => {
+  const { root, base } = await fixture();
+  try {
+    // 只用候选仓库已有的受管技能做夹具，不写受管检出。
+    const managed = ["luno-core", "luno-authoring", "luno-ops"];
+    const enabled = resolveSettings(base, { sharedEnabled: false, skillsEnabled: true }).config;
+    const before = await applySetup(enabled, request(), noBridge);
+    for (const name of managed) assert.match(before.appendSystemPrompt[0], new RegExp(name));
+
+    const disabled = resolveSettings(base, {
+      sharedEnabled: false, skillsEnabled: true, disabledSkills: ["luno-ops"],
+    }).config;
+    const after = await applySetup(disabled, request(), noBridge);
+    assert.doesNotMatch(after.appendSystemPrompt[0], /luno-ops/);
+    assert.match(after.appendSystemPrompt[0], /luno-core/);
+    // 文件仍在，重新启用即恢复。
+    for (const name of managed) assert.ok(readFileSync(join(SKILLS, name, "SKILL.md"), "utf8"));
+    const restored = resolveSettings(base, { sharedEnabled: false, skillsEnabled: true }).config;
+    assert.match((await applySetup(restored, request(), noBridge)).appendSystemPrompt[0], /luno-ops/);
+
+    // 核心技能不能被停用：旧数据里的同名项也会被剔除。
+    const coreOff = resolveSettings(base, {
+      sharedEnabled: false, skillsEnabled: true, disabledSkills: ["luno-core", "luno-ops"],
+    });
+    assert.deepEqual(coreOff.effective.disabledSkills, ["luno-ops"]);
+    const meta = setupMetadata(base, { disabledSkills: ["luno-ops"] });
+    const byName = new Map(meta.shared.managed.map((entry) => [entry.name, entry.enabled]));
+    for (const name of managed) assert.equal(byName.get(name), name !== "luno-ops", name);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("skills.sh 用技能声明定位异名目录，并保留目录内容", async () => {
   const { root, importedRoot } = await fixture();
   const originalFetch = globalThis.fetch;

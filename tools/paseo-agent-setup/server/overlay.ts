@@ -128,7 +128,8 @@ export function resolveSettings(base: SetupConfig, values: AgentSetupSettings): 
       customStartup: custom === undefined
         ? base.shared.customStartup
         : (custom.trim() === "" ? null : custom),
-      disabledSkills: dedupe(values.disabledSkills ?? []),
+      // 核心技能是索引与加载顺序的锚点，不允许停用；旧数据里的同名项也一并忽略。
+      disabledSkills: dedupe(values.disabledSkills ?? []).filter((name) => name !== "luno-core"),
     },
     // 任一服务启用即允许注入；旧总开关 false 下没有显式打开的项时保持全关。
     mcp: { ...base.mcp, enabled: servers.some((spec) => spec.enabled), servers },
@@ -206,7 +207,9 @@ export function setupMetadata(base: SetupConfig, values: AgentSetupSettings = {}
   let managedError: string | null = null;
   if (base.shared.skillsRoot) {
     try {
-      managed = listSkills(base.shared.skillsRoot, { strict: true }).map(({ name, description }) => ({ name, description }));
+      managed = listSkills(base.shared.skillsRoot, { strict: true }).map(({ name, description }) => ({
+        name, description, enabled: !resolved.config.shared.disabledSkills.includes(name),
+      }));
     } catch {
       managedError = "skills_root_unreadable";
     }
