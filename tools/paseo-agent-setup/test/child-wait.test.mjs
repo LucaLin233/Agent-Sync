@@ -172,10 +172,42 @@ test("待审批：运行前与观察中都返回 approval_required，不代答",
   const during = fakePaseo({ parentRows, rowsSeq: [[row("child-turn-1", "user_message", "work", 1000)]] });
   const waiting = run(during.paseo);
   await new Promise((resolve) => setImmediate(resolve));
-  during.emit({ type: "permission_requested" });
+  during.emit({ type: "permission_requested", request: { id: "p-event", provider: "codex-cchp", name: "bash", kind: "tool" } });
   const out = await waiting;
   assert.equal(out.structuredContent.status, "approval_required");
+  assert.equal(out.structuredContent.permissionId, "p-event");
   assert.equal(during.calls.releases, 1);
+});
+
+test("订阅建立后才出现待审批：ready 快照返回真实请求 ID", async () => {
+  const { paseo, calls } = fakePaseo({
+    parentRows,
+    rowsSeq: [[row("child-turn-1", "user_message", "work", 1000)]],
+    states: [snapshot(), snapshot({ pendingPermissions: [{ id: "p-snapshot", name: "bash", kind: "tool" }] })],
+  });
+  const out = await run(paseo);
+  assert.equal(out.structuredContent.status, "approval_required");
+  assert.equal(out.structuredContent.permissionId, "p-snapshot");
+  assert.equal(calls.releases, 1);
+});
+
+test("ready 刷新同时含新 activeTurn 与待审批：先判换轮，不把新轮请求归给旧轮", async () => {
+  const { paseo, calls } = fakePaseo({
+    parentRows,
+    rowsSeq: [[row("child-turn-1", "user_message", "work", 1000)]],
+    states: [
+      snapshot(),
+      snapshot({
+        activeTurn: { turnId: "child-turn-2", startedAt: iso(4000) },
+        pendingPermissions: [{ id: "p-next-turn", name: "bash", kind: "tool" }],
+      }),
+    ],
+  });
+  const out = await run(paseo);
+  assert.equal(out.structuredContent.status, "insufficient_evidence");
+  assert.equal(out.structuredContent.reason, "interleaved_turn_started");
+  assert.equal(out.structuredContent.permissionId, null);
+  assert.equal(calls.releases, 1);
 });
 
 test("非直接子任务被拒且不读子时间线：无创建事实、创建父不符、旧 Agent、已改签离开调用者", async () => {

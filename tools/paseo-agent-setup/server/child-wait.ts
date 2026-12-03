@@ -224,14 +224,14 @@ async function readChild(
 }
 
 type Observed =
-  | "completed"
-  | "failed"
-  | "canceled"
-  | "permission"
-  | "ambiguous"
-  | "timeout"
-  | "aborted"
-  | "ended";
+  | { kind: "completed" }
+  | { kind: "failed" }
+  | { kind: "canceled" }
+  | { kind: "permission"; permissionId: string }
+  | { kind: "ambiguous" }
+  | { kind: "timeout" }
+  | { kind: "aborted" }
+  | { kind: "ended" };
 
 /** 只观察本轮；任何结束路径都释放订阅，不向子任务发送任何东西。 */
 async function observeTurn(
@@ -254,23 +254,23 @@ async function observeTurn(
       try { release?.(); } catch { /* 释放尽力而为 */ }
       resolve(value);
     };
-    const onAbort = () => finish("aborted");
-    if (signal.aborted) return finish("aborted");
+    const onAbort = () => finish({ kind: "aborted" });
+    if (signal.aborted) return finish({ kind: "aborted" });
     signal.addEventListener("abort", onAbort, { once: true });
-    timer = setTimeout(() => finish("timeout"), timeoutMs);
+    timer = setTimeout(() => finish({ kind: "timeout" }), timeoutMs);
     try {
       const subscription = handle.timeline.subscribe((message: TimelineMessage) => {
         const event = message.event;
-        if (event.type === "subscription_restored") return finish("ended");
-        if (event.type === "error" || event.type === "replacement") return finish("ended");
-        if (event.type === "permission_requested") return finish("permission");
-        if (event.type === "turn_started" && event.turnId && event.turnId !== turnId) return finish("ambiguous");
+        if (event.type === "subscription_restored") return finish({ kind: "ended" });
+        if (event.type === "error" || event.type === "replacement") return finish({ kind: "ended" });
+        if (event.type === "permission_requested") return finish({ kind: "permission", permissionId: event.request.id });
+        if (event.type === "turn_started" && event.turnId && event.turnId !== turnId) return finish({ kind: "ambiguous" });
         if (event.type === "turn_completed" || event.type === "turn_failed" || event.type === "turn_canceled") {
           if (!event.turnId || event.turnId !== turnId) return;
           const kind: TurnTerminal = event.type === "turn_completed" ? "completed"
             : event.type === "turn_failed" ? "failed" : "canceled";
           recordTurnOutcome(childId, turnId, kind);
-          finish(kind);
+          finish({ kind });
         }
       });
       release = () => subscription();
@@ -278,19 +278,20 @@ async function observeTurn(
       void subscription.ready.then(async () => {
         if (settled) return;
         const recorded = readOutcome(childId, turnId);
-        if (recorded) return finish(recorded);
+        if (recorded) return finish({ kind: recorded });
         const snapshot = (await handle.refresh())?.agent ?? null;
         if (settled) return;
         const afterRefresh = readOutcome(childId, turnId);
-        if (afterRefresh) return finish(afterRefresh);
+        if (afterRefresh) return finish({ kind: afterRefresh });
         if (!snapshot) return;
-        if (snapshot.pendingPermissions.length > 0) return finish("permission");
         if (snapshot.status === "running" && snapshot.activeTurn?.turnId && snapshot.activeTurn.turnId !== turnId) {
-          finish("ambiguous");
+          return finish({ kind: "ambiguous" });
         }
-      }).catch(() => finish("ended"));
+        const pending = snapshot.pendingPermissions[0];
+        if (pending) return finish({ kind: "permission", permissionId: pending.id });
+      }).catch(() => finish({ kind: "ended" }));
     } catch {
-      finish("ended");
+      finish({ kind: "ended" });
     }
   });
 }
@@ -350,23 +351,27 @@ async function execute(
   if (running) {
     if (!expectedTurnId) return result(childId, "insufficient_evidence", "turn_identity_unavailable", { parentTurnId });
     const observed = await observeTurn(paseo, childId, expectedTurnId, timeoutMs, context.signal);
-    if (observed === "aborted") {
+    if (observed.kind === "aborted") {
       return result(childId, "canceled_observation", "tool_call_aborted", { parentTurnId, childTurnId: expectedTurnId });
     }
-    if (observed === "ended") {
+    if (observed.kind === "ended") {
       return result(childId, "observation_ended", "observation_ended", { parentTurnId, childTurnId: expectedTurnId });
     }
-    if (observed === "ambiguous") {
+    if (observed.kind === "ambiguous") {
       return result(childId, "insufficient_evidence", "interleaved_turn_started", { parentTurnId, childTurnId: expectedTurnId });
     }
-    if (observed === "permission") {
-      return result(childId, "approval_required", "permission_pending", { parentTurnId, childTurnId: expectedTurnId });
+    if (observed.kind === "permission") {
+      return result(childId, "approval_required", "permission_pending", {
+        parentTurnId,
+        childTurnId: expectedTurnId,
+        permissionId: observed.permissionId,
+      });
     }
-    if (observed === "timeout") {
+    if (observed.kind === "timeout") {
       return result(childId, "timeout", "turn_still_running", { parentTurnId, childTurnId: expectedTurnId });
     }
-    if (observed === "failed" || observed === "canceled") {
-      return result(childId, "failed", observed === "failed" ? "turn_failed" : "turn_canceled", {
+    if (observed.kind === "failed" || observed.kind === "canceled") {
+      return result(childId, "failed", observed.kind === "failed" ? "turn_failed" : "turn_canceled", {
         parentTurnId,
         childTurnId: expectedTurnId,
       });
