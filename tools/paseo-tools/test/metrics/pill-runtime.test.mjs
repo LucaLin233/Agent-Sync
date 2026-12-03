@@ -183,7 +183,7 @@ test("a terminal transition re-reads after the rollout flush without new directo
   // No further directory event: the follow-up alone moved the cumulative slot.
   assert.equal(fake.pills.get("a").label, "60.0%");
   assert.equal(fake.pills.get("a").title,
-    "打开工作区用量 · 累计缓存 60.0%");
+    "打开工作区用量 · 当前 provider 会话缓存 60.0%");
 });
 
 test("an earlier valid reply still reaches the label when a follow-up was demanded", async (t) => {
@@ -206,7 +206,7 @@ test("an earlier valid reply still reaches the label when a follow-up was demand
   first.resolve(reply(0.962, 962, 10_000));
   await advance(t, 0);
   assert.equal(fake.pills.get("a").label, "96.2%");
-  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 累计缓存 96.2%");
+  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 当前 provider 会话缓存 96.2%");
 
   // The coalesced follow-up then starts by itself and can still refresh it.
   assert.equal(fake.pending.length, 1);
@@ -368,7 +368,7 @@ test("a member-driven re-read replaces the retained reading even without a valid
   // instead of letting the retained 40.0% linger.
   assert.equal(fake.pills.get("a").label, "—");
   assert.equal(fake.pills.get("a").title,
-    "打开工作区用量 · 累计缓存 —（尚无有效累计快照）");
+    "打开工作区用量 · 当前 provider 会话缓存 —（尚无有效累计快照）");
 
   // Only a valid rate is kept: an empty or failed reading is cleared by the
   // member change and the pill goes back to its loading label.
@@ -400,7 +400,7 @@ test("a settings update still clears the reading kept across a member change", a
   // a different scope and must not carry it over.
   fake.enable();
   assert.equal(fake.pills.get("a").label, "…");
-  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 累计缓存 …");
+  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 当前 provider 会话缓存 …");
   await advance(t, 10_000);
   fake.pending.shift().resolve(reply(0.6, 600, 10_000));
   await advance(t, 0);
@@ -556,7 +556,7 @@ test("a cumulative reply without a snapshot leaves the pill missing instead of b
   assert.equal(fake.pills.get("a").label, "—");
   assert.doesNotMatch(fake.pills.get("a").label, /t\/s|token|12\.5|最近|50/);
   assert.equal(fake.pills.get("a").title,
-    "打开工作区用量 · 累计缓存 —（尚无有效累计快照）");
+    "打开工作区用量 · 当前 provider 会话缓存 —（尚无有效累计快照）");
   // The agent still carries a valid recent `lastUsage` (50.0%) for the panel,
   // yet the empty cumulative slot stays empty instead of borrowing it.
   assert.doesNotMatch(fake.pills.get("a").title, /最近|50\.0%/);
@@ -580,7 +580,7 @@ test("a closed cumulative setting keeps the pill missing and reads nothing", asy
   fake.enable({ enabled: false });
   const pill = fake.pills.get("a");
   assert.equal(pill.label, "—");
-  assert.match(pill.title, /累计缓存 —（累计统计已关闭）/);
+  assert.match(pill.title, /当前 provider 会话缓存 —（累计统计已关闭）/);
   await advance(t, 10_000);
   assert.equal(fake.calls.filter((call) => call.type === "rpc").length, 0);
 });
@@ -640,7 +640,7 @@ test("a workspace outside the cumulative allowlist shows its own reason", async 
   fake.emitSnapshot([agent("a")]);
   const pill = fake.pills.get("a");
   assert.equal(pill.label, "—");
-  assert.match(pill.title, /累计缓存 —（不在本机累计名单）/);
+  assert.match(pill.title, /当前 provider 会话缓存 —（不在本机累计名单）/);
   await advance(t, 10_000);
   assert.equal(fake.calls.filter((call) => call.type === "rpc").length, 0);
 });
@@ -657,7 +657,7 @@ test("a failed cumulative read is reported and never backfilled", async (t) => {
   await advance(t, 0);
   const pill = fake.pills.get("a");
   assert.equal(pill.label, "—");
-  assert.match(pill.title, /累计缓存 —（累计读取失败/);
+  assert.match(pill.title, /当前 provider 会话缓存 —（累计读取失败/);
 });
 
 test("a real cumulative zero is a measurement, not a missing value", async (t) => {
@@ -672,7 +672,7 @@ test("a real cumulative zero is a measurement, not a missing value", async (t) =
   await advance(t, 0);
   assert.equal(fake.pills.get("a").label, "0.0%");
   assert.equal(fake.pills.get("a").title,
-    "打开工作区用量 · 累计缓存 0.0%");
+    "打开工作区用量 · 当前 provider 会话缓存 0.0%");
 });
 
 test("failures from a reply that no longer matches the members are ignored", async (t) => {
@@ -756,7 +756,7 @@ test("a fresh client reaches its cumulative label with no settings event and no 
   fake.pending.shift().resolve(reply(0.962, null, 10_000));
   await advance(t, 0);
   assert.equal(fake.pills.get("a").label, "96.2%");
-  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 累计缓存 96.2%");
+  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 当前 provider 会话缓存 96.2%");
 });
 
 test("the startup scope read fills the pill when the settings stream never delivers", async (t) => {
@@ -782,7 +782,7 @@ test("the startup scope read fills the pill when the settings stream never deliv
   fake.pending.shift().resolve(reply(0.962, null, 10_000));
   await advance(t, 0);
   assert.equal(fake.pills.get("a").label, "96.2%");
-  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 累计缓存 96.2%");
+  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 当前 provider 会话缓存 96.2%");
 });
 
 test("a startup scope reply arriving after the settings event cannot replace it", async (t) => {

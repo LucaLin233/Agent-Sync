@@ -158,7 +158,7 @@ function SettingsControls({ settings, theme }: { settings: ReadySettings; theme:
         />
         <SettingsSwitch
           label="累计统计"
-          hint="默认开启，按 workspace 汇总 Codex 与 Claude 累计缓存率；关闭后只显示最近样本，服务端也不读取累计数据。"
+          hint="默认开启，按 workspace 汇总各会话当前 provider 会话的缓存率；切换 provider 前的段不计入，关闭后只显示最近样本，服务端也不读取累计数据。"
           value={enabled}
           disabled={settings.saving}
           onValueChange={changeCumulative}
@@ -183,7 +183,7 @@ function SettingsControls({ settings, theme }: { settings: ReadySettings; theme:
       )}
       <View>
         <Text style={style}>
-          当前：{enabled ? (scope.allWorkspaces ? "累计统计，全部 workspace" : "累计统计，" + scope.workspaceIds.length + " 个 workspace") : "仅最近样本"}
+          当前：{enabled ? (scope.allWorkspaces ? "累计统计（当前 provider），全部 workspace" : "累计统计（当前 provider），" + scope.workspaceIds.length + " 个 workspace") : "仅最近样本"}
         </Text>
       </View>
     </SettingsSection>

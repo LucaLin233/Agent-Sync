@@ -65,7 +65,7 @@ test("a reading the panel publishes reaches the button and its title", (t) => {
   hub.publish(WS, hub.begin(WS), { rate: 0.962, error: null });
   for (const id of ["a", "b"]) {
     assert.equal(fake.pills.get(id).label, "96.2%");
-    assert.equal(fake.pills.get(id).title, "打开工作区用量 · 累计缓存 96.2%");
+    assert.equal(fake.pills.get(id).title, "打开工作区用量 · 当前 provider 会话缓存 96.2%");
   }
 });
 
@@ -79,7 +79,7 @@ test("a panel reading of a real zero also replaces the loading label", (t) => {
   fake.emitSnapshot([agent("a")]);
   hub.publish(WS, hub.begin(WS), { rate: 0, error: null });
   assert.equal(fake.pills.get("a").label, "0.0%");
-  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 累计缓存 0.0%");
+  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 当前 provider 会话缓存 0.0%");
 });
 
 test("another workspace's panel reading never moves this workspace's button", (t) => {
@@ -129,7 +129,7 @@ test("a panel reading fills the button while the pill's own first read is in fli
   // The pill's older reply arriving now cannot replace the newer panel reading.
   assert.equal(hub.publish(WS, pillTicket, { rate: 0.801, error: null }), false);
   assert.equal(fake.pills.get("a").label, "96.2%");
-  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 累计缓存 96.2%");
+  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 当前 provider 会话缓存 96.2%");
 });
 
 test("a reading the panel validated fills the button before this client's settings arrive", (t) => {
@@ -148,7 +148,7 @@ test("a reading the panel validated fills the button before this client's settin
   hub.publish(WS, hub.begin(WS), { rate: 0.962, error: null });
   for (const id of ["a", "b"]) {
     assert.equal(fake.pills.get(id).label, "96.2%");
-    assert.equal(fake.pills.get(id).title, "打开工作区用量 · 累计缓存 96.2%");
+    assert.equal(fake.pills.get(id).title, "打开工作区用量 · 当前 provider 会话缓存 96.2%");
   }
 });
 
@@ -194,7 +194,7 @@ test("an explicit disabled setting hides a shared reading even if one arrives", 
   fake.emitSnapshot([agent("a")]);
   hub.publish(WS, hub.begin(WS), { rate: 0.962, error: null });
   assert.equal(fake.pills.get("a").label, "—");
-  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 累计缓存 —（累计统计已关闭）");
+  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 当前 provider 会话缓存 —（累计统计已关闭）");
 });
 
 test("an allowlist that excludes the workspace hides a shared reading too", (t) => {
@@ -207,7 +207,7 @@ test("an allowlist that excludes the workspace hides a shared reading too", (t) 
   fake.emitSnapshot([agent("a")]);
   hub.publish(WS, hub.begin(WS), { rate: 0.962, error: null });
   assert.equal(fake.pills.get("a").label, "—");
-  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 累计缓存 —（不在本机累计名单）");
+  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 当前 provider 会话缓存 —（不在本机累计名单）");
 });
 
 test("a newer panel reading still replaces one the pill already showed", async (t) => {
@@ -236,7 +236,7 @@ test("a newer panel reading still replaces one the pill already showed", async (
   const newer = hub.begin(WS);
   assert.equal(hub.publish(WS, newer, { rate: 0.971, error: null }), true);
   assert.equal(fake.pills.get("a").label, "97.1%");
-  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 累计缓存 97.1%");
+  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 当前 provider 会话缓存 97.1%");
   // And the older request cannot come back and undo it.
   assert.equal(hub.publish(WS, older, { rate: 0.5, error: null }), false);
   assert.equal(fake.pills.get("a").label, "97.1%");
@@ -252,7 +252,7 @@ test("the first directory snapshot keeps a reading the panel published earlier",
   hub.publish(WS, hub.begin(WS), { rate: 0.962, error: null });
   fake.emitSnapshot([agent("a")]);
   assert.equal(fake.pills.get("a").label, "96.2%");
-  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 累计缓存 96.2%");
+  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 当前 provider 会话缓存 96.2%");
 });
 
 
@@ -269,7 +269,7 @@ test("the first directory snapshot does not void a panel read already in flight"
   assert.equal(fake.pills.get("a").label, "…");
   assert.equal(hub.publish(WS, panel, { rate: 0.962, error: null }), true);
   assert.equal(fake.pills.get("a").label, "96.2%");
-  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 累计缓存 96.2%");
+  assert.equal(fake.pills.get("a").title, "打开工作区用量 · 当前 provider 会话缓存 96.2%");
 });
 
 test("a real member change still voids an in-flight panel read", (t) => {

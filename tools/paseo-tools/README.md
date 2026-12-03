@@ -78,7 +78,7 @@ Paseo 的插件设置按**插件 ID** 分目录存放（`plugin-settings/<插件
 
 中文标题：为新登记项目生成一次中文侧栏名称，为工作区/新会话在首个真实任务时生成一次中文标题；只写显示覆盖，不改目录、仓库或分支。项目写 `customName`，工作区与会话写 `title`。工作区面板可按次重新生成，Provider/Model/Thinking 只列 daemon 上已就绪、已启用且有可选模型的 provider；留空时按 daemon 的 provider 顺序自动选择。
 
-工作区用量：面板汇总当前工作区会话的 Token 用量、缓存命中率、首个可见回复耗时与整轮输出速率；输入框显示累计缓存率按钮，命令中心与 `/metrics` 打开面板。累计统计默认开启并覆盖本机全部 workspace，可在高级设置限定名单；关闭累计统计后服务端不访问任何累计数据。
+工作区用量：面板汇总当前工作区会话的 Token 用量、缓存命中率、首个可见回复耗时与整轮输出速率；输入框显示累计缓存率按钮，命令中心与 `/metrics` 打开面板。累计统计默认开启并覆盖本机全部 workspace，可在高级设置限定名单；它只汇总各会话当前 provider 的会话数据，切换 provider 前的历史段不计入：面板卡片标为「当前 provider 会话用量」，输入框按钮提示为「当前 provider 会话缓存」。Paseo 0.19.0 在切换 provider 时保留同一 agent ID、createdAt 和原 `systemPrompt`，旧段句柄只存在服务端 `previousSessions`；公开快照只暴露当前 `persistence`（含 `nativeHandle`），不提供历史各段的 provider、句柄和时间，因此插件不读 daemon 私有状态，也不把旧段拼入合计。关闭累计统计后服务端不访问任何累计数据。
 
 宿主机资源：侧栏底部一行显示 daemon 所在主机的 CPU、内存、硬盘与网速，点击看采样详情。栏内用可见标签「CPU / 内存 / 硬盘」加百分比与短进度条；窄宽度先收进度条、再收标签，百分比始终保留，网速只在标签和进度条都放得下时出现。详情弹窗的硬盘卡仍用「系统盘」等明确术语。数据来自 daemon 本机的 `/proc`、`os` 与 `statfs`，不外传主机地址；无客户端请求约 30 秒后停止采样。
 
@@ -86,6 +86,8 @@ Paseo 的插件设置按**插件 ID** 分目录存放（`plugin-settings/<插件
 
 - 目标与类型检查：Paseo **0.17.3**（`@getpaseo/* 0.17.3`）。manifest 下限 `>=0.17.3`：三项都用 `@getpaseo/plugin` 0.17.x 的 `registerSettings`、`addHook`、`defineSubscription` 与原生设置组件。
 - 插件按 client / server / shared 分目录打包：`client/**`、`server/**`、`shared/**`，入口是 `index.client.tsx` 与 `index.server.ts`。
+- 客户端验收：先在目标宿主批准该插件的客户端执行（客户端按宿主 `serverId` 与插件 ID 记录批准），再核对设置页、工作区面板、命令中心项、斜杠命令和输入框按钮等贡献是否出现。宿主或插件未批准时页面与贡献不出现，不算插件故障。
+- manifest 下限保持 `>=0.17.3`；不要添加 `requirements.app`，旧 daemon 的严格 schema 会拒绝这个新字段。
 
 ```sh
 npm install --ignore-scripts
