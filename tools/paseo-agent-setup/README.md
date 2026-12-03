@@ -119,38 +119,11 @@ grep -q '仅当前会话角色为 LUNO 时适用本段。你' "$tmp/startup.md" 
 
 插件默认跳过后台会话和历史读取。后台共享上下文可通过 `shared.includeBackground` 启用。共享指令或受管核心技能不可用时，会话启动返回错误。
 
-## 子任务同步等待
+## 子任务接续
 
-插件为显式选择加入的受管父会话提供一个服务端 Agent Tool：
-
-| 项 | 值 |
-|---|---|
-| 工具名 | `paseo_wait_child` |
-| 入参 | `agentId`：`create_agent` 返回的直接子会话 ID；`timeoutMs`：可选，1000–540000，默认 120000 |
-| 注入条件 | provider 在受信 `providers` 名单内、交互式前台会话（非 `history`、非后台），且会话 label `paseo.child-wait=true` |
-
-调用时用工具上下文的调用者 ID、同 daemon 的 `paseo.agents.ref()` 和官方时间线核对：
-
-- 子会话必须有插件进程记录的官方 `agent.create.after` 创建事实，且创建时的 `parentAgentId` 等于调用者；
-  没有创建事实（例如插件重载前已存在）或创建父关系不符时返回 `insufficient_evidence`，不凭当前标签授权；
-- 每次读取子时间线之前都先 `refresh()` 同 daemon 权威快照并核对创建事实、同 daemon 地址与创建时点；
-  关系不成立时不读子时间线；时间线响应附带的最新快照也会复核；
-- 父轮与子轮都用 `turnId` 归属；父轮开始后子会话必须恰好只有一轮，多轮、截断或轮次不可见都返回 `insufficient_evidence`。
-
-完成与失败只认官方轮次终态：`agent.turn.after` 的 `turnId`（进程内证据表，不持久化）或等待期间收到的
-`turn_completed` / `turn_failed` / `turn_canceled`。`idle` 加一条 assistant 文本本身不算完成，避免把旧回复当本轮结果。
-
-输出状态：`completed`（附 `finalText` 本轮最后一条 `assistant_message`）、`failed`、`approval_required`（附 `permissionId`）、
-`timeout`、`insufficient_evidence`、`canceled_observation`、`observation_ended`。超时、工具取消、插件重载或断线只结束观察
-并释放时间线订阅；子任务照常运行，通知与原任务不变，工具不重派、不代答、不取消子任务。
-
-时间线订阅只送建立后的事件，所以订阅 `ready` 后会做一次有界补读：先查已记录的官方终态，再 `refresh()`
-当前快照核对同一 `turnId` 的终态、待审批和活动轮次；只读一次，不轮询。收到 `subscription_restored`
-（断线恢复，中间事件可能丢失）或时间线错误/替换时结束并释放观察。
-
-创建事实与终态只记录 `agent.create.after` 见过的子任务，进程内有界（最多 500 条），不持久化；插件重载或
-daemon 重启后，重载前创建的子会话只能返回 `insufficient_evidence`。跨 daemon 的父关系无法核验；同一 Agent
-的多轮排队留待可靠关联后再支持。父轮可用 `paseo_wait_child` 之外的原通知路径继续，不因本工具改变。
+插件不提供同轮等待工具。常规接续使用 Paseo 的原生完成通知，由下一轮处理结果；
+父轮确需在同一轮拿到结果时，按 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch) 的
+同步等待入口使用官方 SDK/CLI，并沿用原有的授权、父子关系、审批、恢复和通知队列规则。
 
 ## MCP 认证
 
@@ -166,8 +139,8 @@ daemon 重启后，重载前创建的子会话只能返回 `insufficient_evidenc
 - **受管角色**：需要换角色时新建对应角色 Profile（保留完整形态 `systemPrompt`），不要改写已运行会话的 `systemPrompt`；从新 Profile 新建会话后按启动验收核对角色声明与正文。
 - **目标 provider 的共享启动件**：在该 provider 的新会话核对共享启动件正文逐字一致，技能索引在其后；两开关独立时分别核对只开其一的形态。
 - **技能索引**：核对实际注入的受管技能清单与停用项，索引项能定位到受管检出中的原文。
-- **MCP 与 opt-in 等待工具**：核对受信 MCP 服务按该 provider 的注入范围出现并能完成一次调用；只有 `paseo.child-wait=true` 的受管前台父会话才出现 `paseo_wait_child`，普通新会话没有该工具。
-- **普通新会话**：不走任何 opt-in 标签，确认只收到共享启动件、技能索引和 MCP，不额外获得等待工具或角色切换能力。
+- **MCP**：核对受信 MCP 服务按该 provider 的注入范围出现并能完成一次调用。
+- **普通新会话**：确认只收到共享启动件、技能索引和 MCP，不额外获得角色切换能力。
 
 ## 验证
 
