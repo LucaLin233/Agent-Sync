@@ -27,7 +27,7 @@ test("long token counts get a 2+1 grid and are never clipped to one line", () =>
 test("输出表现 is a two-mode segment over one 2x2 grid", () => {
   assert.match(panel, /Segment/);
   assert.match(panel, /最近完成轮/);
-  assert.match(panel, /累计整轮/);
+  assert.match(panel, /当前 provider 整轮/);
   assert.match(panel, /const OutputGrid/);
   // One panel: four columns wide, 2x2 when compact.
   assert.match(panel, /flexBasis: compact \? "50%" : "25%"/);

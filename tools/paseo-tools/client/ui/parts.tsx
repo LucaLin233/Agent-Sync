@@ -253,7 +253,7 @@ export function OptionCard({ selected, disabled, onPress, label, accessibilityLa
 
 /**
  * The artboard's segmented control: one inset track, one raised selected pill.
- * Used for 最近完成轮 / 累计整轮.
+ * Used for 最近完成轮 / 当前 provider 整轮.
  */
 export function Segment({ options, value, onChange, colors, disabled }: {
   options: ReadonlyArray<{ id: string; label: string }>;

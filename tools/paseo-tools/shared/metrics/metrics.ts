@@ -304,7 +304,7 @@ export function formatPillLabel(cumulative: PillCacheBasis): string {
 /** Full tooltip: open action, the cumulative cache base, and why it is missing. */
 export function formatPillTitle(cumulative: PillCacheBasis): string {
   return "打开工作区用量 · "
-    + pillTitleText(cumulative, "累计缓存", "尚无有效累计快照");
+    + pillTitleText(cumulative, "当前 provider 会话缓存", "尚无有效累计快照");
 }
 
 const countFormat = new Intl.NumberFormat("zh-CN");

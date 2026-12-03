@@ -94,23 +94,23 @@ test("a loading or unavailable cumulative read keeps its own placeholder", () =>
 
 test("the pill title names the cumulative base and explains a missing rate", () => {
   assert.equal(formatPillTitle(ready(0.949)),
-    "打开工作区用量 · 累计缓存 94.9%");
+    "打开工作区用量 · 当前 provider 会话缓存 94.9%");
   assert.equal(formatPillTitle(ready(1)),
-    "打开工作区用量 · 累计缓存 100.0%");
+    "打开工作区用量 · 当前 provider 会话缓存 100.0%");
   // Real zero prints as a value in the title too.
   assert.equal(formatPillTitle(ready(0)),
-    "打开工作区用量 · 累计缓存 0.0%");
+    "打开工作区用量 · 当前 provider 会话缓存 0.0%");
   assert.equal(formatPillTitle(off),
-    "打开工作区用量 · 累计缓存 —（累计统计已关闭）");
+    "打开工作区用量 · 当前 provider 会话缓存 —（累计统计已关闭）");
   assert.equal(formatPillTitle({ kind: "unavailable", reason: "不在本机累计名单" }),
-    "打开工作区用量 · 累计缓存 —（不在本机累计名单）");
+    "打开工作区用量 · 当前 provider 会话缓存 —（不在本机累计名单）");
   assert.equal(formatPillTitle({ kind: "unavailable", reason: "累计读取失败：累计用量读取失败" }),
-    "打开工作区用量 · 累计缓存 —（累计读取失败：累计用量读取失败）");
+    "打开工作区用量 · 当前 provider 会话缓存 —（累计读取失败：累计用量读取失败）");
   assert.equal(formatPillTitle(loading),
-    "打开工作区用量 · 累计缓存 …");
+    "打开工作区用量 · 当前 provider 会话缓存 …");
   // A finished cumulative read with no valid snapshot says so instead of showing a number.
   assert.equal(formatPillTitle(ready(null)),
-    "打开工作区用量 · 累计缓存 —（尚无有效累计快照）");
+    "打开工作区用量 · 当前 provider 会话缓存 —（尚无有效累计快照）");
   // The recent sample is not part of the button title any more.
   for (const title of [formatPillTitle(ready(0.9)), formatPillTitle(off)]) {
     assert.doesNotMatch(title, /最近/);

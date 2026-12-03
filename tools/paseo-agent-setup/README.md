@@ -98,6 +98,8 @@ MCP 名会把 `-` 归一为 `_`，所以 `foo-bar` 与 `foo_bar` 是同一个名
 3. 在启用了可信插件的测试 daemon 上运行 `paseo --home <测试目录> plugin install <本目录绝对路径>`，再用 `paseo --home <测试目录> plugin ls` 确认状态。改配置后对同一 daemon 执行 `plugin reload paseo-agent-setup`。
 4. 给 Codex 与 Claude 使用干净的 provider 家目录，各新建会话核对角色正文、共享指令、技能索引与 MCP 调用。处理完当前 MCP 调用再 reload 或禁用，旧 socket 会随插件关闭。插件禁用后的新会话会停止接收本插件内容。已有会话历史保留原指令。
 
+验收先看客户端是否已按宿主（`serverId`）和插件 ID 批准该插件的客户端执行；未批准时设置页与贡献不会出现，不能据此判断插件失效。manifest 下限保持 `>=0.18.0`，不要添加 `requirements.app`：旧 daemon 的严格 schema 会拒绝这个新字段。
+
 从与 Profile 同版本的受管检出生成一份公开共享指令，将 stdout 保存到 `startupArtifact`。共享指令或渲染代码（包括 `tools/link-install.py` 的角色启动段）更新后重新渲染：插件 Git 更新、受管检出快进或只跑 `--check` 都不代替这一步。若校验后的渲染字节与现场制品相同，可以只做验收；否则新会话会继续读取旧启动件。配置启用 `startupSha256` 时，替换制品必须在同一次写入中更新摘要，再重载同一 daemon 的本插件（`paseo plugin reload paseo-agent-setup`）并回读；插件只在初始化时读取 `agent-setup.json` 里的启动件路径和期望摘要，制品与摘要按该路径在每次会话启动时校验读取；`paseo reload` 只重读 daemon 的 `config.json`，不能代替插件重载。只换文件不同步摘要会按 `startup_sha_mismatch` 拒绝，回退时也须把制品和摘要成对恢复为旧值。完整更新、回读与回滚步骤见 [Paseo 现行部署](../../platforms/paseo/README.md#更新与回滚)。已有的 `daemon.appendSystemPrompt` 可继续承载宿主私有指令。
 
 ```sh
@@ -155,6 +157,17 @@ daemon 重启后，重载前创建的子会话只能返回 `insufficient_evidenc
 无认证服务可使用 `http` 或 `stdio`。带认证的 Streamable HTTP 服务用 `bridge-http`。Paseo 为每个服务在 0700 目录中创建 Unix socket。两种 provider 收到同一个 stdio 客户端的脚本和 socket 路径。只有连接固定上游的 Python worker 接收配置指定的认证变量。变量值留在 daemon 到 worker 的环境传递及上游认证头中。遇到缺变量，跳过相应服务并在插件日志中显示变量名。
 
 出站请求带固定 `User-Agent: Paseo-MCP-Bridge/0.3`；默认的 Python-urllib UA 会被部分服务（如 Exa）直接 403。桥接支持 POST 请求与 JSON 或单次 SSE 响应。长连接推送、GET 事件流和会话恢复暂未实现。桥接会拒绝 HTTP 重定向。部署时用目标服务的 `initialize`、`tools/list` 和实际工具调用验证兼容性。
+
+## 验收
+
+先在客户端按宿主（`serverId`）和插件 ID 批准本插件的客户端执行，再逐项核对下列实际场景；页面或贡献不出现时先看批准状态，再查插件状态。
+
+- **切换 provider**：沿用同一 `agentId` 切换 provider 时，保留原 `systemPrompt`（创建时角色来源不变），切换后重跑 `agent.open.before` 启动 hook，新会话仍应带上共享启动件与技能索引。
+- **受管角色**：需要换角色时新建对应角色 Profile（保留完整形态 `systemPrompt`），不要改写已运行会话的 `systemPrompt`；从新 Profile 新建会话后按启动验收核对角色声明与正文。
+- **目标 provider 的共享启动件**：在该 provider 的新会话核对共享启动件正文逐字一致，技能索引在其后；两开关独立时分别核对只开其一的形态。
+- **技能索引**：核对实际注入的受管技能清单与停用项，索引项能定位到受管检出中的原文。
+- **MCP 与 opt-in 等待工具**：核对受信 MCP 服务按该 provider 的注入范围出现并能完成一次调用；只有 `paseo.child-wait=true` 的受管前台父会话才出现 `paseo_wait_child`，普通新会话没有该工具。
+- **普通新会话**：不走任何 opt-in 标签，确认只收到共享启动件、技能索引和 MCP，不额外获得等待工具或角色切换能力。
 
 ## 验证
 

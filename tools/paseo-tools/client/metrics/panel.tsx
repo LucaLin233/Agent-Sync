@@ -551,13 +551,13 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
   const cumulativeParts = cacheRateParts(cumulativeRate);
   const recentParts = cacheRateParts(recentRate);
   const cumulativeStatusNote = cumulativePending
-    ? "正在读取累计缓存率…"
+    ? "正在读取当前 provider 会话用量…"
     : blockedNote
       ?? (refs.length === 0
         ? "当前工作区暂无可见会话"
         : hasCumulative
-          ? "尚无有效累计缓存快照，未按 0 计入"
-          : "累计数据尚未返回");
+          ? "尚无有效的当前 provider 会话快照，未按 0 计入"
+          : "当前 provider 会话数据尚未返回");
   const recentStatusNote = recentPending
     ? "正在读取最近缓存样本…"
     : refs.length === 0
@@ -709,7 +709,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
   const cumulativeCard = (
     <CacheHalf background={palette.usageCumulativePlate} stacked={cacheStacked}>
       <Text style={[{ fontSize: 12, lineHeight: 18 }, cumulativeLabel]}>
-        <Text style={{ color: palette.usageTone, fontWeight: "700" }}>■ </Text>累计缓存 · 全部历史
+        <Text style={{ color: palette.usageTone, fontWeight: "700" }}>■ </Text>当前 provider 会话用量
       </Text>
       {cumulativeReady ? (
         <Headline value={cumulativeParts.value} unit={cumulativeParts.unit} tone={colors.foreground} muted={cumulativeLabel.color} />
@@ -738,7 +738,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
           {(cumulative.data?.unavailable ?? 0) > 0 ? `${cumulative.data?.missing ? " " : ""}${cumulative.data?.unavailable} 个请求无法确认为本工作区会话，已排除。` : ""}
         </Text>
       )}
-      {cumulativeReady ? <Text style={[styles.small, cumulativeLabel]}>口径 · Codex 累计快照 + Claude 会话记录</Text> : null}
+      {cumulativeReady ? <Text style={[styles.small, cumulativeLabel]}>口径 · 当前 provider 的 Codex 累计快照 + Claude 会话记录；切换 provider 前的段不计入</Text> : null}
     </CacheHalf>
   );
 
@@ -843,8 +843,8 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
   ];
   const cumulativeCells = [
     { label: "平均首 Token", value: detail(formatDurationMs(cumulativeFirstToken)), unit: "" },
-    { label: "累计整轮耗时", value: detail(formatDurationMs(turns?.elapsedMs ?? null)), unit: "" },
-    { label: "累计输出 Token", value: detail(formatTokenCount(turns?.outputTokens ?? null)), unit: "" },
+    { label: "当前 provider 整轮耗时", value: detail(formatDurationMs(turns?.elapsedMs ?? null)), unit: "" },
+    { label: "当前 provider 输出 Token", value: detail(formatTokenCount(turns?.outputTokens ?? null)), unit: "" },
     { label: "加权输出速率", value: cumulativeSpeedParts.value, unit: rateUnit(cumulativeSpeed) },
   ];
   const recentNote = cumulativeEnabled && hasCumulative && recentTurn && recentSpeed === null
@@ -858,7 +858,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
         : "完成轮 " + detail(formatTokenCount(turns?.completed ?? null))
           + " · 速率样本 " + detail(formatTokenCount(turns?.speedSamples ?? null))
           + " · 首 Token 样本 " + detail(formatTokenCount(turns?.firstTokenSamples ?? null))
-          + " · 口径：按整轮耗时加权，含工具与等待。");
+          + " · 口径：当前 provider 段内按整轮耗时加权，含工具与等待；切换 provider 前的段不计入。");
 
   // Coverage is "fresh samples / visible sessions"; loading, an empty pass and
   // partial or stale coverage each get their own label.
@@ -934,7 +934,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
           <Segment
             options={[
               { id: "recent", label: "最近完成轮" },
-              { id: "cumulative", label: "累计整轮" },
+              { id: "cumulative", label: "当前 provider 整轮" },
             ]}
             value={outputMode}
             onChange={(id) => setOutputMode(id as "recent" | "cumulative")}
