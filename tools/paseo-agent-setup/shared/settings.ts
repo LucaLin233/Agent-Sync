@@ -53,7 +53,7 @@ export const agentSetupSettings = defineSettings({
     skillsEnabled: z.boolean().optional(),
     /** 旧版字段，仅读取；新版用 `skillsEnabled`。 */
     includeSkillIndex: z.boolean().optional(),
-    /** Paseo 管理的导入技能停用名单；缺省表示全部已导入技能启用。 */
+    /** 受管与导入技能的停用名单；缺省表示全部启用。luno-core 不能被停用。 */
     disabledSkills: z.array(SKILL_NAME).max(64).optional(),
     /**
      * 自定义共享启动正文。缺省或空白时回读受信 `startupArtifact`；只替换本插件

@@ -72,7 +72,7 @@ export const setupMetadataSchema = z.object({
     }),
     /** Paseo 管理的导入技能根；只展示，不接受客户端路径。 */
     importedRoot: z.string(),
-    managed: z.array(z.object({ name: z.string(), description: z.string() })),
+    managed: z.array(z.object({ name: z.string(), description: z.string(), enabled: z.boolean() })),
     managedError: z.string().nullable(),
     /** 导入根读取失败时的错误码；此时 imported 为空，不代表没有已导入技能。 */
     importedError: z.string().nullable(),

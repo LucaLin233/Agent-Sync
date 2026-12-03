@@ -63,12 +63,15 @@ paseo plugin update paseo-agent-setup --ref main
 技能保存到 `<PASEO_HOME>/paseo-agent-setup/skills`。导入不执行包内脚本。同名、软链、越界路径和
 超过 100 个文件或 1 MiB 的目录包会被拒绝。导入与删除使用同一同名锁，导入成功后一次发布整个目录。
 
-关闭某个已导入技能的开关并保存后，新会话索引将跳过该技能，文件保留，可以随时重新启用。
-点「⋯」并确认删除可移除导入副本。受管技能没有删除入口。删除后再次导入同名技能时沿用已保存的停用状态。
+受管技能与已导入技能各有逐项开关。关闭某项并保存后，新会话索引将跳过该技能，文件保留，可以随时
+重新启用；`luno-core` 是索引与加载顺序的锚点，不能停用。受管技能不提供删除入口。点「⋯」并确认删除
+可移除导入副本；删除后再次导入同名技能时沿用已保存的停用状态。
 
 设置页首次打开时用服务端 `setup-metadata` 返回的有效值（受信配置与已保存设置合并后）作表单初值，
 不会从空对象起步；没有受信配置时显示空表单且不装配会话。保存用当前受控快照的 revision，
-并发修改返回冲突并要求重载；连续保存以每次的保存回执为准。
+并发修改返回冲突并要求重载；连续保存以每次的保存回执为准。其它页面保存后只推送新 revision 时，
+干净表单会重新读取并在同一批更新里采用新快照与 revision；已编辑的草稿保留旧快照和旧 revision，
+保存时如实报冲突，刷新中的慢回包不会覆盖正在编辑的草稿。
 
 ### 旧设置的兼容
 
@@ -148,12 +151,16 @@ grep -q '仅当前会话角色为 LUNO 时适用本段。你' "$tmp/startup.md" 
 
 本地开发可运行 `npm install`、`npm run typecheck` 与 `npm test`。`test/settings.test.mjs` 覆盖
 设置 schema 的拒绝面、合并优先级、只读元数据不含认证值和保存后参与下次会话装配；
-`test/features.test.mjs` 覆盖四种开关组合与旧配对状态、自定义共享正文、链接导入、同名冲突、停用和删除。
+`test/features.test.mjs` 覆盖四种开关组合与旧配对状态、自定义共享正文、链接导入、同名冲突、受管与
+导入技能停用和删除；`test/client-save.test.mjs` 与 `test/settings-ui.test.mjs` 覆盖保存入口收到
+Pressable 事件、技能开关和失败反馈；`test/persistence.test.mjs` 与 `test/persistence-ui.test.mjs`
+用 daemon 真实设置存储实现（经 `PASEO_SERVER_SETTINGS_STORE` 指定，未指定时跳过）核对保存、重读、
+冲突、MCP 与技能开关，以及 hook 生效。
 
 ## 已知限制
 
 - 设置页只在受信配置存在时注册；没有 `agent-setup.json` 时插件保持旧的空行为，不显示设置页。
 - provider 名单与服务 ID 列表来自受信配置，界面不能新增受信服务或改认证目标。
-- 设置页本身是 Paseo 应用内的 React 界面，本轮只在隔离 daemon 上用真实 SDK 验证 RPC、持久化与重载；
-  未在 Paseo 桌面/移动客户端里实际点开该页面截图核对布局。
+- 设置页本身是 Paseo 应用内的 React 界面，本轮用组件级夹具按 Pressable 的事件参数调用真实保存入口，
+  并用 daemon 真实设置存储实现核对持久化与 hook；未在 Paseo 桌面/移动客户端里实际点开该页面截图核对布局。
 - 受信服务的绑定按该服务原许可的 provider 逐项开关，可多选；不在受信许可内的 provider 不能添加。

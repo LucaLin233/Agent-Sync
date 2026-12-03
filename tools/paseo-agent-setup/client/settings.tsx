@@ -20,6 +20,7 @@ import {
 import { importSkillRpc, removeSkillRpc } from "../shared/import";
 import { setupMetadataRpc, type SetupMetadata } from "../shared/metadata";
 import { agentSetupSettings, type AgentSetupSettings } from "../shared/settings";
+import { prepareSave, publicUrlError } from "./save";
 
 type Ready = Extract<SettingsState<typeof agentSetupSettings.schema>, { status: "ready" }>;
 
@@ -49,21 +50,6 @@ const skillImportErrors: Record<string, string> = {
   import_root_invalid: "导入根目录不可用（可能是软链或被占用）。",
 };
 
-/** 保存前与运行层同口径的地址校验：https、无 userinfo、无 query、无 fragment。 */
-function publicUrlError(raw: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return "地址不是合法 URL";
-  }
-  if (url.protocol !== "https:") return "只接受 https:// 地址";
-  if (url.username || url.password) return "地址不能带用户名或密码";
-  if (url.search) return "地址不能带查询串";
-  if (url.hash) return "地址不能带片段";
-  return null;
-}
-
 /**
  * 新版只编辑开关。顶层 provider 与逐服务 provider 绑定不写回：
  * 共享默认覆盖全部已登记 provider，MCP 默认覆盖该服务在受信配置里的全部允许项。
@@ -82,13 +68,6 @@ function formValues(settings: SetupMetadata["settings"]): AgentSetupSettings {
       id: entry.id, enabled: entry.enabled, providers: entry.providers, url: entry.url,
     })),
   };
-}
-
-/** 只是旧版显式收窄过的绑定才回写；等于全部允许项就省略，继续跟随受信配置。 */
-function narrowed(binding: string[] | undefined, allowed: string[] | undefined): string[] | undefined {
-  if (binding === undefined || allowed === undefined) return undefined;
-  if (binding.length === allowed.length && allowed.every((id) => binding.includes(id))) return undefined;
-  return binding;
 }
 
 export function AgentSetupSettings({ theme }: PluginSurfaceProps) {
@@ -143,43 +122,90 @@ function ReadySettings({
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [saveBusy, setSaveBusy] = useState(false);
   // 只有「用户已开始编辑且尚未保存」时才阻止外部快照覆盖表单。
   const dirty = useRef(false);
   const loadedRevision = useRef<string | null>(null);
   // 草稿的起始 revision：草稿一旦脏，其它设备的保存不会改变它，从而在保存时如实报冲突。
   const baseRevision = useRef<string | null>(null);
+  // 最新一次渲染看到的 revision；回包必须与它一致，才能把表单与 revision 一起采用。
+  const currentRevision = useRef(settings.revision);
+  const metaRequest = useRef(0);
+  const revisionWaiters = useRef<Array<() => void>>([]);
+  currentRevision.current = settings.revision;
 
-  const loadMeta = useCallback(() => {
+  const loadMeta = useCallback(async (): Promise<boolean> => {
+    const request = ++metaRequest.current;
     setMetaError(null);
-    void metadata({}).then((value) => {
-      setMeta(value);
-      if (!dirty.current) {
+    // revision 可能在请求途中变化；只在回包与最新 revision 一致时原子采用快照，
+    // 否则重试。期间用户开始编辑则丢弃回包，保留旧草稿与旧 revision。
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const revision = currentRevision.current;
+      const startedDirty = dirty.current;
+      try {
+        const value = await metadata({});
+        if (request !== metaRequest.current) return true;
+        // 只读清单（含导入/删除后的技能列表）始终更新，导入或删除成功后
+        // 即使还有未保存的开关草稿，也能立刻看到并切换新清单。
+        setMeta(value);
+        // 用户已编辑时保留旧草稿与旧 revision，慢回包不覆盖编辑中的草稿，
+        // 保存时按旧 revision 如实报冲突。
+        if (dirty.current || startedDirty) return true;
+        if (revision !== currentRevision.current) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          continue;
+        }
+        // 表单与草稿起始 revision 在同一批更新里采用，不能先用新 revision
+        // 配旧表单，否则下一次保存会静默覆盖别人的选择。
         setDraft(formValues(value.settings));
         setPromptDraft(value.settings.sharedPrompt ?? value.shared.startup.text);
-        baseRevision.current = settings.revision;
+        baseRevision.current = revision;
+        loadedRevision.current = revision;
+        return true;
+      } catch (failure: unknown) {
+        if (request !== metaRequest.current) return true;
+        setMeta(null);
+        setMetaError("受信配置读取失败："
+          + (failure instanceof Error ? failure.message : String(failure))
+          + "。请点重试；在此之前不会显示服务列表。");
+        return false;
       }
-    }).catch((failure: unknown) => {
-      setMeta(null);
-      setMetaError("受信配置读取失败："
-        + (failure instanceof Error ? failure.message : String(failure))
-        + "。请点重试；在此之前不会显示服务列表。");
-    });
-  }, [metadata, settings.revision]);
-
-  // RPC 不能在 render 里发：首次挂载与手动重试都只走这里。
-  useEffect(loadMeta, [loadMeta]);
-
-  // 保存或重载后的受控快照：表单跟随服务端，除非用户正在编辑未保存的改动。
-  useEffect(() => {
-    if (loadedRevision.current === settings.revision) return;
-    loadedRevision.current = settings.revision;
-    if (dirty.current) return;
-    baseRevision.current = settings.revision;
-    if (meta !== null) {
-      setDraft(formValues(meta.settings));
-      setPromptDraft(meta.settings.sharedPrompt ?? meta.shared.startup.text);
     }
-  }, [meta, settings.revision]);
+    return true;
+  }, [metadata]);
+
+  // reload 之后 revision 要到下一次提交才可见；等它真正提交再取元数据，
+  // 避免把旧 revision 和新快照配在一起。
+  useEffect(() => {
+    const waiters = revisionWaiters.current;
+    revisionWaiters.current = [];
+    for (const resolve of waiters) resolve();
+  }, [settings.revision]);
+
+  const waitForRevision = useCallback((previous: string): Promise<void> => {
+    if (currentRevision.current !== previous) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const waiter = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      // 兜底：revision 未变（例如服务端返回同一版本）时最多等 100ms。
+      timer = setTimeout(() => {
+        revisionWaiters.current = revisionWaiters.current.filter((entry) => entry !== waiter);
+        resolve();
+      }, 100);
+      revisionWaiters.current.push(waiter);
+    });
+  }, []);
+
+  // RPC 不能在 render 里发：首次挂载、外部 revision 变化和手动重试都只走这里。
+  // 保存期间由 save 自己等待重读，避免两个请求互相顶掉。
+  useEffect(() => {
+    if (saveBusy || dirty.current) return;
+    if (loadedRevision.current === settings.revision) return;
+    void loadMeta();
+  }, [loadMeta, saveBusy, settings.revision]);
 
   const edit = useCallback((next: (current: AgentSetupSettings) => AgentSetupSettings) => {
     dirty.current = true;
@@ -294,7 +320,8 @@ function ReadySettings({
     setPromptDraft(value);
   };
 
-  const toggleImported = useCallback((name: string, enabled: boolean) => {
+  /** 受管与导入技能共用停用名单：只影响索引，不改技能文件。 */
+  const toggleSkill = useCallback((name: string, enabled: boolean) => {
     edit((current) => {
       const disabled = new Set(current.disabledSkills ?? []);
       if (enabled) disabled.delete(name);
@@ -303,78 +330,63 @@ function ReadySettings({
     });
   }, [edit]);
 
-  const save = useCallback(async (promptOverride?: string) => {
-    if (draft === null) return;
+  const save = useCallback(async (override?: unknown): Promise<boolean> => {
+    if (draft === null || meta === null) return false;
     setError(null);
     setNotice(null);
-    for (const entry of draft.publicServers ?? []) {
-      const urlError = publicUrlError(entry.url);
-      if (urlError !== null) {
-        setError(entry.id + "：" + urlError);
-        return;
+    setSaveBusy(true);
+    try {
+      // Pressable 会传事件对象；只有显式字符串才是提示词覆盖值。
+      const prepared = prepareSave({ draft, meta, promptDraft, override });
+      if (prepared.error !== null) {
+        setError(prepared.error);
+        return false;
       }
+      // 用草稿的起始 revision 保存：期间其它设备保存过就报冲突，不会静默覆盖。
+      const sentRevision = baseRevision.current ?? settings.revision;
+      const ok = await settings.save(prepared.payload, sentRevision);
+      if (!ok) {
+        setError(settings.saveError ?? "保存失败：设置已在别处修改，请重载后重试");
+        return false;
+      }
+      dirty.current = false;
+      // 保存成功后重读设置文档与受信元数据；失败时保留错误，不报成功。
+      await settings.reload();
+      // 等 useSettings 把 reload 后的 revision 真正提交，再按该 revision 取元数据；
+      // 否则会把新 revision 配到旧表单上，下一次保存静默覆盖别人的选择。
+      await waitForRevision(sentRevision);
+      if (!(await loadMeta())) return false;
+      if (loadedRevision.current !== currentRevision.current) {
+        setError("设置已保存，但读取到更新后的配置失败，请点重载核对");
+        return false;
+      }
+      setNotice("已保存并重读；新会话生效，正在运行的会话不受影响。");
+      toast.show("设置已保存，新会话生效", { variant: "success" });
+      return true;
+    } catch (failure) {
+      setError("保存失败：" + (failure instanceof Error ? failure.message : String(failure)));
+      return false;
+    } finally {
+      setSaveBusy(false);
     }
-    // 恢复默认时显式传空串；其余情况用输入框正文。
-    const promptValue = promptOverride ?? promptDraft;
-    // 客户端没有 Buffer：按字符数先挡一次；服务端仍按 UTF-8 字节和受信上限复核。
-    if (promptValue.length > (meta?.shared.maxStartupBytes ?? 65536)) {
-      setError("共享提示词过长，超过受信配置的 " + (meta?.shared.maxStartupBytes ?? 65536) + " 字节上限");
-      return;
-    }
-    // 只提交开关与（旧版遗留的）收窄绑定；顶层 provider 与 mcpEnabled 不再写回，
-    // 默认所有已登记 provider，避免把有效值固化成用户覆盖。
-    const allowed = new Map((meta?.mcp.servers ?? []).map((server) => [server.id, server.allowedProviders]));
-    // 共享 provider 不再写回：省略即全部已登记 provider，避免把元数据值固化成覆盖。
-    // 索引走自己的 skillsEnabled；旧 includeSkillIndex 不再由界面写回。
-    const payload: AgentSetupSettings = {
-      sharedEnabled: draft.sharedEnabled,
-      // 保存过 skillsEnabled 后两个开关独立；索引不再跟随共享启动。
-      skillsEnabled: draft.skillsEnabled ?? false,
-      // 空白或与受信启动件相同都明确写空串（恢复默认），这样「恢复默认」才能清掉
-      // 已保存的自定义；否则把当前正文写回，但绝不把默认大段原文固化成自定义。
-      sharedPrompt: promptValue.trim() === "" || promptValue === (meta?.shared.startup.defaultText ?? "")
-        ? ""
-        : promptValue,
-      disabledSkills: [...(draft.disabledSkills ?? [])],
-      servers: (draft.servers ?? []).map((entry) => {
-        const binding = narrowed(entry.providers, allowed.get(entry.id) ?? meta?.providers);
-        return binding === undefined
-          ? { id: entry.id, enabled: entry.enabled }
-          : { id: entry.id, enabled: entry.enabled, providers: binding };
-      }),
-      publicServers: (draft.publicServers ?? []).map((entry) => {
-        const binding = narrowed(entry.providers, meta?.providers);
-        return binding === undefined
-          ? { id: entry.id, enabled: entry.enabled, url: entry.url }
-          : { id: entry.id, enabled: entry.enabled, providers: binding, url: entry.url };
-      }),
-    };
-    // 用草稿的起始 revision 保存：期间其它设备保存过就报冲突，不会静默覆盖。
-    const ok = await settings.save(payload, baseRevision.current ?? settings.revision);
-    if (!ok) {
-      setError(settings.saveError ?? "保存失败：设置已在别处修改，请重载后重试");
-      return;
-    }
-    dirty.current = false;
-    setNotice("已保存；新会话生效，正在运行的会话不受影响。");
-    toast.show("设置已保存，新会话生效", { variant: "success" });
-    loadMeta();
-    return true;
-  }, [draft, loadMeta, meta?.shared.maxStartupBytes, meta?.shared.startup.defaultText, promptDraft, settings, toast]);
+  }, [draft, loadMeta, meta, promptDraft, settings, toast, waitForRevision]);
 
   const reload = useCallback(() => {
+    const previous = currentRevision.current;
     dirty.current = false;
     setError(null);
     setNotice(null);
-    void settings.reload().then(loadMeta);
-  }, [loadMeta, settings]);
+    void settings.reload()
+      .then(() => waitForRevision(previous))
+      .then(loadMeta);
+  }, [loadMeta, settings, waitForRevision]);
 
   if (metaError !== null) {
     return (
       <SettingsSection title="读取设置">
         <SettingsCard>
           <ErrorText text={metaError} style={style} />
-          <SettingsAction label="重新读取" actionLabel="重试" onPress={loadMeta} />
+          <SettingsAction label="重新读取" actionLabel="重试" onPress={() => { void loadMeta(); }} />
         </SettingsCard>
       </SettingsSection>
     );
@@ -394,14 +406,14 @@ function ReadySettings({
             hint={"注入到所有已登记提供商：" + (meta.providers.join(", ") || "无")
               + "。原文由受信配置或下方自定义提供。"}
             value={draft.sharedEnabled ?? false}
-            disabled={settings.saving || !meta.shared.configured}
+            disabled={settings.saving || saveBusy || !meta.shared.configured}
             onValueChange={(value) => edit((current) => ({ ...current, sharedEnabled: value }))}
           />
           <SettingsSwitch
             label="技能索引"
             hint="在启动提示词之后追加受管与已导入技能的元数据和真实路径；正文按需读取。"
             value={draft.skillsEnabled ?? false}
-            disabled={settings.saving || !meta.shared.configured}
+            disabled={settings.saving || saveBusy || !meta.shared.configured}
             onValueChange={(value) => edit((current) => ({ ...current, skillsEnabled: value }))}
           />
           <SettingsAction
@@ -410,7 +422,7 @@ function ReadySettings({
               ? "共享启动提示词已关闭，此处正文不会注入"
               : (meta.shared.startup.source === "custom" ? "当前为自定义正文" : "当前为受信启动件正文")}
             actionLabel="查看与编辑"
-            disabled={!meta.shared.configured}
+            disabled={settings.saving || saveBusy || !meta.shared.configured}
             onPress={() => setShowPrompt(true)}
           />
         </SettingsCard>
@@ -425,8 +437,14 @@ function ReadySettings({
           {importNotice && <SettingsRow label={importNotice} />}
           {meta.shared.managedError && <SettingsRow label="受管技能目录读取失败" hint={meta.shared.managedError} />}
           {meta.shared.managed.map((skill) => (
-            <SettingsRow key={skill.name} label={skill.name}
-              hint={["受管", skill.description].filter(Boolean).join(" · ")} />
+            <SettingsSwitch
+              key={skill.name}
+              label={skill.name}
+              hint={["受管", skill.description].filter(Boolean).join(" · ")}
+              value={!(draft.disabledSkills ?? []).includes(skill.name)}
+              disabled={settings.saving || saveBusy || removing || skill.name === "luno-core"}
+              onValueChange={(enabled) => toggleSkill(skill.name, enabled)}
+            />
           ))}
           {meta.shared.importedError && <SettingsRow label="导入目录读取失败" hint={meta.shared.importedError} />}
           {meta.shared.imported.map((skill) => (
@@ -435,13 +453,13 @@ function ReadySettings({
                 label={skill.name}
                 hint={["已导入", skill.description].filter(Boolean).join(" · ")}
                 value={!(draft.disabledSkills ?? []).includes(skill.name)}
-                disabled={settings.saving || removing}
-                onValueChange={(enabled) => toggleImported(skill.name, enabled)}
+                disabled={settings.saving || saveBusy || removing}
+                onValueChange={(enabled) => toggleSkill(skill.name, enabled)}
               />
               <SettingsAction
                 label={"管理 " + skill.name}
                 actionLabel="⋯"
-                disabled={settings.saving || removing}
+                disabled={settings.saving || saveBusy || removing}
                 onPress={() => { setImportError(null); setRemoveTarget(skill.name); }}
               />
             </View>
@@ -451,7 +469,7 @@ function ReadySettings({
           <SettingsAction
             label="通过链接导入技能"
             actionLabel={showImport ? "收起" : "展开"}
-            disabled={!meta.shared.importedRoot || importing}
+            disabled={settings.saving || saveBusy || !meta.shared.importedRoot || importing}
             onPress={() => setShowImport((value) => !value)}
           />
           {showImport && (
@@ -493,7 +511,7 @@ function ReadySettings({
               label={server.id}
               hint={server.auth ? "认证服务 · 目标与变量由宿主配置" : server.url ?? server.command ?? "无认证服务"}
               value={serverValue(server.id)}
-              disabled={settings.saving}
+              disabled={settings.saving || saveBusy}
               onValueChange={(enabled) => changeServer(server.id, enabled)}
             />
           ))}
@@ -503,7 +521,7 @@ function ReadySettings({
               label={server.id}
               hint={"无认证 · " + server.url}
               value={server.enabled}
-              disabled={settings.saving}
+              disabled={settings.saving || saveBusy}
               onValueChange={(enabled) => changePublic(server.id, { enabled })}
             />
           ))}
@@ -517,11 +535,12 @@ function ReadySettings({
         {notice && <SettingsRow label={notice} />}
         <SettingsAction
           label="保存设置"
-          actionLabel={settings.saving ? "保存中…" : "保存"}
-          disabled={settings.saving}
-          onPress={save}
+          actionLabel={settings.saving || saveBusy ? "保存中…" : "保存"}
+          disabled={settings.saving || saveBusy}
+          onPress={() => { void save(); }}
         />
-        <SettingsAction label="重新读取" actionLabel="重载" disabled={settings.saving} onPress={reload} />
+        <SettingsAction label="重新读取" actionLabel="重载"
+          disabled={settings.saving || saveBusy} onPress={reload} />
         <SettingsRow label="保存后只影响新会话" hint="正在运行的会话保持原指令。" />
       </SettingsCard>
 
@@ -579,7 +598,7 @@ function ReadySettings({
                 initialValue={newId}
                 onChangeText={setNewId}
                 placeholder="public-tools"
-                disabled={settings.saving}
+                disabled={settings.saving || saveBusy}
               />
               <SettingsInput
                 label="HTTPS 地址"
@@ -587,21 +606,21 @@ function ReadySettings({
                 initialValue={newUrl}
                 onChangeText={setNewUrl}
                 placeholder="https://example.com/mcp"
-                disabled={settings.saving}
+                disabled={settings.saving || saveBusy}
               />
-              <SettingsAction label="加入列表" actionLabel="加入" disabled={settings.saving} onPress={addPublic} />
+              <SettingsAction label="加入列表" actionLabel="加入" disabled={settings.saving || saveBusy} onPress={addPublic} />
               {publicServers.map((server) => (
                 <View key={server.id} style={{ gap: 8 }}>
                   <SettingsInput
                     label={server.id + " 的地址"}
                     initialValue={server.url}
                     onChangeText={(value) => changePublic(server.id, { url: value })}
-                    disabled={settings.saving}
+                    disabled={settings.saving || saveBusy}
                   />
                   <SettingsAction
                     label={"移除 " + server.id}
                     actionLabel="移除"
-                    disabled={settings.saving}
+                    disabled={settings.saving || saveBusy}
                     onPress={() => edit((current) => ({
                       ...current,
                       publicServers: (current.publicServers ?? []).filter((entry) => entry.id !== server.id),
@@ -615,7 +634,7 @@ function ReadySettings({
       </SettingsSection>
 
       <Modal title="共享提示词" open={showPrompt}
-        onOpenChange={(open) => { if (!settings.saving) setShowPrompt(open); }}
+        onOpenChange={(open) => { if (!settings.saving && !saveBusy) setShowPrompt(open); }}
       >
         <Modal.Content>
           {meta.shared.startup.error && (
@@ -632,7 +651,7 @@ function ReadySettings({
             onChangeText={editPrompt}
             placeholder="留空后保存即恢复默认正文"
             placeholderTextColor={theme.colors.foregroundMuted}
-            editable={!settings.saving}
+            editable={!settings.saving && !saveBusy}
             style={{
               height: Math.min(520, Math.max(170, Math.round(height * 0.48))),
               borderRadius: 12,
@@ -654,18 +673,18 @@ function ReadySettings({
           />
           <SettingsAction
             label="恢复默认正文"
-            actionLabel={settings.saving ? "保存中…" : "恢复并保存"}
-            disabled={settings.saving || meta.shared.startup.error !== null}
-            onPress={async () => {
+            actionLabel={settings.saving || saveBusy ? "保存中…" : "恢复并保存"}
+            disabled={settings.saving || saveBusy || meta.shared.startup.error !== null}
+            onPress={() => {
               editPrompt(meta.shared.startup.defaultText);
-              await save("");
+              void save("");
             }}
           />
           <SettingsAction
             label="保存共享提示词"
-            actionLabel={settings.saving ? "保存中…" : "保存"}
-            disabled={settings.saving}
-            onPress={async () => { if (await save()) setShowPrompt(false); }}
+            actionLabel={settings.saving || saveBusy ? "保存中…" : "保存"}
+            disabled={settings.saving || saveBusy}
+            onPress={() => { void save().then((ok) => { if (ok) setShowPrompt(false); }); }}
           />
         </Modal.Content>
       </Modal>
