@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 """CCHP 会话复用（session.reuse_enabled）核对与对齐工具。
 
-约定：优先级 1–19 的 provider key 在 provider_key 作用域显式设本级
-session.reuse_enabled=true，其余 key 显式设本级 false；两类都写明确布尔值，不移除覆盖。
+约定：优先级 1–9，以及 ≥10 且个位为 0 或 1 的 provider key 在 provider_key
+作用域显式设本级 session.reuse_enabled=true，其余 key 显式设本级 false；两类都写
+明确布尔值，不移除覆盖。
 本级已正确但生效值不符（被上级覆盖或锁定）时报需人工，不强行改写。
 
 用法：
@@ -36,7 +37,8 @@ import contextlib
 import io
 
 KEY = "session.reuse_enabled"
-WANT_ON_FIRST, WANT_ON_LAST = 1, 19
+WANT_ON_MAX_SMALL = 9
+WANT_ON_TAILS = (0, 1)
 ENV = {}
 
 HELP = """CCHP 会话复用工具：核对 provider key 的 session.reuse_enabled，按约定对齐。
@@ -56,7 +58,7 @@ HELP = """CCHP 会话复用工具：核对 provider key 的 session.reuse_enable
   和这两项，不复制整份环境）；本工具只按名读取，不要把值写进命令行——任何形式的
   命令参数都会进入 argv 和进程列表。
 
-约定：优先级 1–19 的 key 本级开启 session.reuse_enabled（true），其余 key 本级关闭（false）；
+约定：优先级 1–9，以及 ≥10 且个位为 0 或 1 的 key 本级开启 session.reuse_enabled（true），其余 key 本级关闭（false）；
 两类都写明确布尔值，不移除覆盖。写入走 saveSystemConfig 的 values，须用户明确授权；
 已撤销 key 跳过，停用未撤销的 key 照常处理。"""
 
@@ -166,7 +168,8 @@ def read_state(scope):
 
 
 def want_local(priority):
-    return WANT_ON_FIRST <= priority <= WANT_ON_LAST
+    return 1 <= priority <= WANT_ON_MAX_SMALL or (
+        priority >= 10 and priority % 10 in WANT_ON_TAILS)
 
 
 def row(key, st):
@@ -247,8 +250,8 @@ def collect():
     rows = [row(k, read_state("provider_key:" + k["id"])) for k in list_keys()]
     sources = sorted({"%s=%s" % (r["source"] or "未知", fmt_bool(r["effective"]))
                       for r in rows if not r["local"]})
-    print("键=%s 约定=优先级 %d–%d 本级 true，其余本级 false；无本级项观测来源=%s" % (
-        KEY, WANT_ON_FIRST, WANT_ON_LAST,
+    print("键=%s 约定=优先级 1–%d 及 ≥10 且个位为 %s 的 key 本级 true，其余本级 false；无本级项观测来源=%s" % (
+        KEY, WANT_ON_MAX_SMALL, "、".join(str(x) for x in WANT_ON_TAILS),
         "，".join(sources) or "（本次未观测到无本级项，不推断上级默认值）"))
     return rows
 
@@ -353,46 +356,86 @@ def self_test():
             fail += 1
         print(("OK " if ok else "FAIL ") + label + ((" " + detail) if not ok and detail else ""))
 
+    truth = [
+        (-5, False), (0, False), (1, True), (9, True), (10, True), (11, True),
+        (12, False), (19, False), (20, True), (21, True), (22, False), (29, False),
+        (30, True), (31, True), (99, False), (100, True), (101, True), (110, True),
+        (111, True), (119, False), (120, True), (999, False), (1000, True),
+    ]
+    for priority, want in truth:
+        check("优先级边界 %d 本级开启=%s" % (priority, want),
+              want_local(priority) is want)
+
     cases = [
         ("优先级1 本级true 生效true", k("k1", 1, "A"),
          st(True, True, True, "provider_key:k1"), "none"),
-        ("优先级19 本级true 生效true", k("k19", 19, "B"),
-         st(True, True, True, "provider_key:k19"), "none"),
-        ("优先级0 本级false 生效false", k("k0", 0, "C"),
+        ("优先级9 本级true 生效true", k("k9", 9, "B"),
+         st(True, True, True, "provider_key:k9"), "none"),
+        ("优先级10 本级true 生效true", k("k10", 10, "C"),
+         st(True, True, True, "provider_key:k10"), "none"),
+        ("优先级11 本级true 生效true", k("k11", 11, "D"),
+         st(True, True, True, "provider_key:k11"), "none"),
+        ("优先级0 本级false 生效false", k("k0", 0, "E"),
          st(True, False, False, "provider_key:k0"), "none"),
-        ("优先级20 本级false 生效false", k("k20", 20, "D"),
-         st(True, False, False, "provider_key:k20"), "none"),
-        ("继承迁移 优先级15 无本级 继承false", k("k15", 15, "E"),
+        ("优先级-5 本级false 生效false", k("kn", -5, "F"),
+         st(True, False, False, "provider_key:kn"), "none"),
+        ("优先级12 本级false 生效false", k("k12", 12, "G"),
+         st(True, False, False, "provider_key:k12"), "none"),
+        ("优先级19 本级false 生效false", k("k19", 19, "H"),
+         st(True, False, False, "provider_key:k19"), "none"),
+        ("优先级20 本级true 生效true", k("k20", 20, "I"),
+         st(True, True, True, "provider_key:k20"), "none"),
+        ("优先级21 本级true 生效true", k("k21", 21, "J"),
+         st(True, True, True, "provider_key:k21"), "none"),
+        ("优先级22 本级false 生效false", k("k22", 22, "K"),
+         st(True, False, False, "provider_key:k22"), "none"),
+        ("优先级100 本级true 生效true", k("k100", 100, "L"),
+         st(True, True, True, "provider_key:k100"), "none"),
+        ("优先级101 本级true 生效true", k("k101", 101, "M"),
+         st(True, True, True, "provider_key:k101"), "none"),
+        ("优先级110 本级true 生效true", k("k110", 110, "N"),
+         st(True, True, True, "provider_key:k110"), "none"),
+        ("优先级111 本级true 生效true", k("k111", 111, "O"),
+         st(True, True, True, "provider_key:k111"), "none"),
+        ("优先级119 本级false 生效false", k("k119", 119, "P"),
+         st(True, False, False, "provider_key:k119"), "none"),
+        ("优先级120 本级true 生效true", k("k120", 120, "Q"),
+         st(True, True, True, "provider_key:k120"), "none"),
+        ("继承迁移 优先级15 无本级 继承false", k("k15", 15, "R"),
          st(False, None, False, "organization:o1"), "local"),
-        ("继承迁移 优先级21 无本级 继承false", k("k21", 21, "F"),
+        ("继承迁移 优先级21 无本级 继承false", k("k21b", 21, "S"),
          st(False, None, False, "organization:o1"), "local"),
-        ("停用未撤销 优先级43 无本级 生效false", k("k3", 43, "G", "disabled"),
+        ("停用未撤销 优先级43 无本级 生效false", k("k43", 43, "T", "disabled"),
          st(False, None, False, "organization:o1"), "local"),
-        ("旧策略误留本级true 优先级23", k("k4", 23, "H"),
-         st(True, True, True, "provider_key:k4"), "local"),
-        ("优先级14 本级false 需改true", k("k14", 14, "I"),
-         st(True, False, False, "provider_key:k14"), "local"),
-        ("优先级24 本级true 需改false", k("k24", 24, "J"),
+        ("旧策略误留本级true 优先级23", k("k23", 23, "U"),
+         st(True, True, True, "provider_key:k23"), "local"),
+        ("优先级14 本级false 一致", k("k14", 14, "V"),
+         st(True, False, False, "provider_key:k14"), "none"),
+        ("优先级11 本级false 需改true", k("k11b", 11, "V2"),
+         st(True, False, False, "provider_key:k11b"), "local"),
+        ("优先级24 本级true 需改false", k("k24", 24, "W"),
          st(True, True, True, "provider_key:k24"), "local"),
-        ("无本级 上级true 仍按本级false 对齐", k("k7", 31, "K"),
+        ("无本级 上级true 仍按本级true 对齐", k("k31", 31, "X"),
          st(False, None, True, "organization:o1"), "local"),
-        ("本级false 生效被上级改成true", k("k8", 32, "L"),
+        ("本级false 生效被上级改成true", k("k32", 32, "Y"),
          st(True, False, True, "organization:o1"), "manual"),
-        ("本级true 被上级锁成false", k("k9", 15, "M"),
+        ("本级true 被上级锁成false", k("k11c", 11, "Z"),
          st(True, True, False, "organization:o1"), "manual"),
-        ("本级缺失 被上级阻断", k("k10", 21, "N"),
+        ("本级缺失 被上级阻断", k("k21c", 21, "N"),
          st(False, None, False, "organization:o1", blocked=True,
             blocked_by="organization:o1"), "manual"),
-        ("blocked 但本级与生效均正确", k("k11", 20, "O"),
-         st(True, False, False, "provider_key:k11", blocked=True,
+        ("blocked 但本级与生效均正确", k("k20b", 20, "O"),
+         st(True, True, True, "provider_key:k20b", blocked=True,
             blocked_by="organization:o1"), "none"),
+        ("优先级19 本级true 需改false", k("k19b", 19, "P"),
+         st(True, True, True, "provider_key:k19b"), "local"),
     ]
     for title, key, state, want in cases:
         r = row(key, state)
         check("%s priority=%s 判定=%s 期望=%s（%s）" % (
             title, key["priority"], r["fix"], want, r["note"]), r["fix"] == want)
-    blocked_row = row(k("k10", 21, "N"), st(False, None, False, "organization:o1",
-                                            blocked=True, blocked_by="organization:o1"))
+    blocked_row = row(k("k21c", 21, "N"), st(False, None, False, "organization:o1",
+                                             blocked=True, blocked_by="organization:o1"))
     check("blocked 提示含阻断且不留需写", "阻断" in blocked_row["note"]
           and blocked_row["fix"] == "manual")
 
@@ -406,14 +449,14 @@ def self_test():
 
     cchp = fake_cchp
     try:
-        r_true = row(k("b1", 15, "P"), st(False, None, False, "organization:o1"))
+        r_true = row(k("b1", 11, "P"), st(False, None, False, "organization:o1"))
         _o, _rc, body, action, scope = write_one(r_true, False)
         check("写 true：values 明确布尔且不移除覆盖",
               body == '{"values":{"session.reuse_enabled":true}}'
               and action == "设本级 true" and "removeKeys" not in body
               and seen["body"] == body and "--allow-write" in seen["args"]
               and "--body-file" in seen["args"] and scope == "provider_key:b1")
-        r_false = row(k("b2", 20, "Q"), st(False, None, False, "organization:o1"))
+        r_false = row(k("b2", 12, "Q"), st(False, None, False, "organization:o1"))
         _o, _rc, body, action, scope = write_one(r_false, False)
         check("写 false：values 明确布尔且不移除覆盖",
               body == '{"values":{"session.reuse_enabled":false}}'
