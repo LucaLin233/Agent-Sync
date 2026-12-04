@@ -23,7 +23,7 @@
 
 列表只取一页（--limit 100）：partial/preparing 为 true 或仍有 nextCursor 时报错退出，
 不在不完整列表上读写；已撤销（revoked_at 非空或 status=revoked）的 key 跳过并计数，
-停用但未撤销的 key 照常处理。
+停用但未撤销的 key 照常按优先级规则处理。
 
 凭据：只从环境变量 CCHP_GATEWAY_URL / CCHP_TOKEN 取，经子进程环境传给 cchp，
       不进命令行、不读保存态或文件、不写临时文件（body 走 --body-file - 的 stdin）。
@@ -60,7 +60,7 @@ HELP = """CCHP 会话复用工具：核对 provider key 的 session.reuse_enable
 
 约定：优先级 1–9，以及 ≥10 且个位为 0 或 1 的 key 本级开启 session.reuse_enabled（true），其余 key 本级关闭（false）；
 两类都写明确布尔值，不移除覆盖。写入走 saveSystemConfig 的 values，须用户明确授权；
-已撤销 key 跳过，停用未撤销的 key 照常处理。"""
+已撤销 key 跳过，停用未撤销的 key 照常按上述优先级规则处理。"""
 
 
 def diag(category, code, detail=""):
@@ -407,6 +407,10 @@ def self_test():
          st(False, None, False, "organization:o1"), "local"),
         ("停用未撤销 优先级43 无本级 生效false", k("k43", 43, "T", "disabled"),
          st(False, None, False, "organization:o1"), "local"),
+        ("停用未撤销 优先级21 本级true 生效true", k("k21d", 21, "T2", "disabled"),
+         st(True, True, True, "provider_key:k21d"), "none"),
+        ("停用未撤销 优先级20 本级false 需改true", k("k20c", 20, "T3", "disabled"),
+         st(True, False, False, "provider_key:k20c"), "local"),
         ("旧策略误留本级true 优先级23", k("k23", 23, "U"),
          st(True, True, True, "provider_key:k23"), "local"),
         ("优先级14 本级false 一致", k("k14", 14, "V"),
