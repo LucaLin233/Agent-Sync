@@ -47,6 +47,10 @@ PATHS_RULES = (
     # 两个插件各自独立：源码、清单、锁文件与测试命中各自入口；README 不参与运行或测试，保持 smoke。
     (('tests/plugin-deps.py',),
      ('case', 'plugin-deps.py'), '插件依赖安装器及其自检 → plugin-deps'),
+    (('tests/plugin-deps.py',),
+     ('case', 'test-paseo-agent-setup.sh'), '插件依赖安装器 → 插件（agent-setup）消费者'),
+    (('tests/plugin-deps.py',),
+     ('case', 'test-paseo-tools.sh'), '插件依赖安装器 → 插件（tools）消费者'),
     (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
      ('case', 'plugin-deps.py'), '运行器、选路表或 CI 测试 workflow → plugin-deps 消费者'),
     (('tools/paseo-agent-setup/package.json', 'tools/paseo-agent-setup/package-lock.json',

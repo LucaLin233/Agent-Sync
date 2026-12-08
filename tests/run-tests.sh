@@ -26,6 +26,8 @@
 #   Minis 本端验收工具或工具测试 → minis-verify
 #   目录适配器源码、配置样例、说明或测试 → catalog
 #   插件依赖安装器及其自检 → plugin-deps
+#   插件依赖安装器 → 插件（agent-setup）消费者
+#   插件依赖安装器 → 插件（tools）消费者
 #   运行器、选路表或 CI 测试 workflow → plugin-deps 消费者
 #   统一会话装配插件源码、清单或测试 → 插件（agent-setup）
 #   Paseo 工具箱插件源码、清单或测试 → 插件（tools）
@@ -403,7 +405,8 @@ def stop_own():
 # 目录适配器复用同一个变量，不改 workflow，也不放宽白名单里其它变量。
 NODE_ENTRIES = ('test-paseo-observatory.py', 'catalog-server.mjs')
 PLUGIN_ENTRIES = ('test-paseo-agent-setup.sh', 'test-paseo-tools.sh')
-# 插件入口只能看到 CI 的 setup-node 目录；其中 npm 实际缺失时也必须判失败，不借 PATH 中的系统 npm 假绿。
+# 插件入口只前置 CI 已解析并核实的 Node/npm 目录；目录缺失或不可执行时不加前缀，
+# 入口自身据本地 PATH 明确失败，不借系统 npm 的其它版本或登录态假绿。
 PLUGIN_BINDIR = None
 
 
@@ -417,7 +420,7 @@ def entry_env(name):
     其他入口用原白名单。
     """
     if name in PLUGIN_ENTRIES:
-        # 插件入口只取 CI 固定 Node 目录；未预装依赖时入口自身明确失败，不回退系统 npm。
+        # 插件入口只前置 CI 已解析的 Node/npm 目录；未提供时不加前缀，由入口按本地 PATH 明确失败。
         prefix = (PLUGIN_BINDIR + ':') if PLUGIN_BINDIR else ''
         return dict(child_env, PATH=prefix + child_env['PATH'])
     if name not in NODE_ENTRIES:
@@ -577,8 +580,8 @@ try:
         _fd = os.open(_d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=RF1)
         os.close(_fd)
     child_env = build_child_env()
-    # 插件入口的 Node/npm 只取 CI 由 setup-node 固定并核实的目录；缺失时置空前缀，
-    # 让入口自身以「npm 不可用」失败，而不是落到系统 npm 的其它版本或登录态。
+    # 插件入口的 Node/npm 只取 CI 解析并核实的目录；缺失或不可执行时不加前缀，
+    # 让入口按本地 PATH 以「npm 不可用」失败，而不是借用未核实的系统 npm 登录态。
     _pb = os.environ.get('PLUGIN_NODE_BIN') or ''
     if (os.path.isabs(_pb) and os.path.isdir(_pb)
             and all(os.path.isfile(os.path.join(_pb, x)) and os.access(os.path.join(_pb, x), os.X_OK)
