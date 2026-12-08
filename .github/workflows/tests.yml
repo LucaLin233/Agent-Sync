@@ -28,10 +28,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq python3-yaml
-      # 观测台测试要真实 Node 执行 SDK 桥；用 runner 自带 PATH 解析绝对可执行路径，
+      # 复用 runner 自带 Node/npm（Ubuntu 24.04/26.04 镜像当前为 22.23.5/24.22.3，默认支持
+      # TypeScript 类型剥离），不为纯文档批次新增 setup-node 下载。观测台与插件测试都要真实
+      # Node；用 runner 自带 PATH 解析绝对可执行路径，命中插件时由 tests/plugin-deps.py
+      # 校验版本能力并安装依赖，不满足即失败。
       # 只用这一步的非秘密变量交给后续 env -i，其余仍是最小白名单。
-      # 解析不到或不可执行时留空，观测台测试据此显式失败，不跳过、不假绿。
-      - name: observatory-node
+      # 解析不到或不可执行时留空，相应入口据此显式失败，不跳过、不假绿。
+      - name: runner-node
         run: |
           NODE=$(command -v node 2>/dev/null || true)
           case $NODE in
@@ -39,6 +42,7 @@ jobs:
             *) NODE= ;;
           esac
           printf 'OBSERVATORY_TEST_NODE=%s\n' "$NODE" >> "$GITHUB_ENV"
+          if [ -n "$NODE" ]; then printf 'PLUGIN_NODE_BIN=%s\n' "$(dirname "$NODE")" >> "$GITHUB_ENV"; fi
       # 单个 selected 步骤：选路表与测试都取受测 checkout，只有一个 job。
       - name: selected
         env:
@@ -51,6 +55,7 @@ jobs:
         run: |
           env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC \
             OBSERVATORY_TEST_NODE="${OBSERVATORY_TEST_NODE:-}" \
+            PLUGIN_NODE_BIN="${PLUGIN_NODE_BIN:-}" \
             PYTHONIOENCODING=utf-8 PYTHONDONTWRITEBYTECODE=1 TMPDIR=/tmp \
             GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 \
             GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 \
@@ -124,6 +129,13 @@ jobs:
               git('rev-parse', target + '^{tree}').decode().strip()))
           print('selector ' + json.dumps(plan))
           sys.stdout.flush()
+          # 插件入口命中时才从各自 lockfile 安装依赖；未命中的插件不装、不跑。
+          plugin_cases = {'test-paseo-agent-setup.sh', 'test-paseo-tools.sh'}
+          if any(s[0] == 'case' and s[1] in plugin_cases for s in plan):
+              deps = subprocess.run(['python3', '-I', '-B', 'tests/plugin-deps.py'],
+                                    input=sel.stdout)
+              if deps.returncode != 0:
+                  fail('插件依赖安装失败（rc=%d）' % deps.returncode)
           run = subprocess.run(['sh', 'tests/run-tests.sh', 'select'], input=sel.stdout)
           raise SystemExit(run.returncode)
           # <<<

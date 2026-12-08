@@ -278,4 +278,6 @@ CI（`.github/workflows/tests.yml`）只用一个 job 和一个 `selected` 步�
 
 运行器一轮输出即原证：轮首打印 HEAD、tree、git 版本和 trackedState，每入口 BEGIN 记 name/group，stdout/stderr 原 bytes 合并流式输出（不截断、不加前缀、不重打），END 记原始 exitCode、unittest 摘要的 tests/skip（非 unittest 或摘要缺失分别记 N/A、unavailable）和单调耗时。聚合退出码：全成功 0、测试失败 1、选路/环境/基础设施或清理失败 2，原始子进程退出码始终保留；INT/TERM 清理后 130/143。WORK 由 `mktemp` 在 TMPDIR 排他创建并在本轮 nofollow 核验后删除，不落持久日志、不建证据平台；调用方获准后自行保存本轮 stdout/stderr 与进程退出码。
 
+两个 Paseo 插件（`tools/paseo-agent-setup`、`tools/paseo-tools`）各有独立入口 `test-paseo-agent-setup.sh`、`test-paseo-tools.sh`，运行 `npm run typecheck` 与 `npm test`；只改其中一个插件时只命中它自己。CI 复用 GitHub runner 自带的 Node/npm（Ubuntu 24.04/26.04 镜像当前为 22.23.5/24.22.3，均默认支持 TypeScript 类型剥离），纯文档批次不新增 `setup-node` 下载；只有命中插件入口时才由 `tests/plugin-deps.py` 校验 Node 版本能力，并从各自 `package-lock.json` 执行 `npm ci --ignore-scripts --no-audit --no-fund`，使用本轮独占的 HOME/cache 与固定 registry，不继承 token、缓存登录态或运行依赖生命周期脚本。本机不预装这两个插件的依赖；未安装时入口明确失败，不跳过、不假绿。插件测试依赖 `PASEO_SERVER_SETTINGS_STORE` 的用例在变量缺失时按原因跳过，CI 不提供该变量。
+
 批次结果只记当批 PR，历史以 git 为准；公开快照未导入旧私有 `LucaLin233/Agent` 历史。技能合并与资源迁移见提交 `484de55052413ef2004d5e588d5a0540bcf88826`（六技能）和 #43（记忆并入 luno-platform、CCHP 官方件入包）。

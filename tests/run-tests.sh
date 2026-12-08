@@ -25,6 +25,11 @@
 #   署名机械检查器、其测试与署名规则 → identity
 #   Minis 本端验收工具或工具测试 → minis-verify
 #   目录适配器源码、配置样例、说明或测试 → catalog
+#   插件依赖安装器及其自检 → plugin-deps
+#   运行器、选路表或 CI 测试 workflow → plugin-deps 消费者
+#   统一会话装配插件源码、清单或测试 → 插件（agent-setup）
+#   Paseo 工具箱插件源码、清单或测试 → 插件（tools）
+#   共享提示词或技能入口被插件测试消费 → 插件（agent-setup）
 #   正文契约变更 → Minis 验收消费者
 #   对象登记变更 → Minis 验收消费者
 #   运行器、选路表或 CI 测试 workflow → auth 消费者
@@ -33,6 +38,8 @@
 #   运行器、选路表或 CI 测试 workflow → cchp 消费者
 #   运行器、选路表或 CI 测试 workflow → observatory 消费者
 #   运行器、选路表或 CI 测试 workflow → catalog 消费者
+#   运行器、选路表或 CI 测试 workflow → 插件（agent-setup）消费者
+#   运行器、选路表或 CI 测试 workflow → 插件（tools）消费者
 #   运行器、信号与选路回归 → runner
 #   按需包内校验（结构守卫＋技能包校验）与运行器变更 → 包内校验
 #   运行器、选路表或 CI 测试 workflow → runner 消费者
@@ -64,6 +71,9 @@ test-surge-scripts.py|surge|cd tests && python3 -B -m unittest -v test-surge-scr
 test-commit-identities.py|identity|cd tests && python3 -B -m unittest -v test-commit-identities|0
 test-minis-verify.py|minis-verify|cd tests && python3 -B -m unittest -v test-minis-verify|0
 test-link-install.py|host|cd tests && python3 -B -m unittest -v test-link-install|0
+test-paseo-agent-setup.sh|plugin-agent-setup|sh tests/test-paseo-agent-setup.sh|0
+plugin-deps.py|plugin-deps|python3 -B tests/plugin-deps.py --self-test|0
+test-paseo-tools.sh|plugin-tools|sh tests/test-paseo-tools.sh|0
 catalog-server.mjs|catalog|node --test platforms/paseo/codex-catalog/test/*.test.mjs|0
 '
 
@@ -389,9 +399,12 @@ def stop_own():
     return ok
 
 
-# CI 只在既有 observatory-node 步骤里解析一次 Node 绝对路径，按既有变量名传入；
+# CI 只在既有 runner-node 步骤里解析一次 Node 绝对路径，按既有变量名传入；
 # 目录适配器复用同一个变量，不改 workflow，也不放宽白名单里其它变量。
 NODE_ENTRIES = ('test-paseo-observatory.py', 'catalog-server.mjs')
+PLUGIN_ENTRIES = ('test-paseo-agent-setup.sh', 'test-paseo-tools.sh')
+# 插件入口只能看到 CI 的 setup-node 目录；其中 npm 实际缺失时也必须判失败，不借 PATH 中的系统 npm 假绿。
+PLUGIN_BINDIR = None
 
 
 def entry_env(name):
@@ -403,6 +416,10 @@ def entry_env(name):
     到该入口的 PATH。变量缺失或不可用时不加，用例照旧因解析不到 node 而失败，不跳过。
     其他入口用原白名单。
     """
+    if name in PLUGIN_ENTRIES:
+        # 插件入口只取 CI 固定 Node 目录；未预装依赖时入口自身明确失败，不回退系统 npm。
+        prefix = (PLUGIN_BINDIR + ':') if PLUGIN_BINDIR else ''
+        return dict(child_env, PATH=prefix + child_env['PATH'])
     if name not in NODE_ENTRIES:
         return child_env
     node = os.environ.get('OBSERVATORY_TEST_NODE') or ''
@@ -560,6 +577,13 @@ try:
         _fd = os.open(_d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=RF1)
         os.close(_fd)
     child_env = build_child_env()
+    # 插件入口的 Node/npm 只取 CI 由 setup-node 固定并核实的目录；缺失时置空前缀，
+    # 让入口自身以「npm 不可用」失败，而不是落到系统 npm 的其它版本或登录态。
+    _pb = os.environ.get('PLUGIN_NODE_BIN') or ''
+    if (os.path.isabs(_pb) and os.path.isdir(_pb)
+            and all(os.path.isfile(os.path.join(_pb, x)) and os.access(os.path.join(_pb, x), os.X_OK)
+                    for x in ('node', 'npm'))):
+        PLUGIN_BINDIR = _pb
     emit_header()
     for name, grp, cmd, _full in selected:
         if STOP:
