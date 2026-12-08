@@ -236,6 +236,16 @@ g('replace','-d',C1)
 for kw,label in ((dict(BASE_SHA=C2,HEAD_SHA=C3,MERGE_SHA='a'*40),'缺对象'),(dict(BEFORE_SHA='0'*40,AFTER_SHA=D2),'全零')):
     r=ci('push' if 'BEFORE_SHA' in kw else 'pull_request',**kw)
     check('CI：%s阻断且不得到成功 smoke'%label,r.returncode==2 and 'smoke' not in r.stdout and not (R2/'selected.json').exists(),r.stderr[-200:])
+# CI 插件依赖安装器：只给安装器子进程前置已解析的 Node/npm 目录，其它入口白名单不变。
+(R2/'tests/plugin-deps.py').write_text('import os,sys\nopen("deps-path.txt","w").write(os.environ.get("PATH",""))\nsys.stdin.read()\n')
+(R2/'tools/paseo-tools/server').mkdir(parents=True,exist_ok=True)
+(R2/'tools/paseo-tools/server/probe.ts').write_text('x\n')
+g('add','tests/plugin-deps.py','tools/paseo-tools/server/probe.ts');g('commit','-q','-m','p');E1=g('rev-parse','HEAD')
+for extra,want in ((dict(PLUGIN_NODE_BIN='/opt/fake-node'),True),(dict(),False)):
+    (R2/'deps-path.txt').unlink(missing_ok=True)
+    r=ci('push',BEFORE_SHA=D2,AFTER_SHA=E1,**extra)
+    got=(R2/'deps-path.txt').read_text() if (R2/'deps-path.txt').exists() else ''
+    check('CI：插件安装器%s前置已解析 Node 目录'%('' if want else '未提供时'),r.returncode==0 and (got.startswith('/opt/fake-node:') if want else not got.startswith('/opt/fake-node')),r.stderr[-200:]+got[:80])
 
 # ── 收尾：正常/失败/TERM 都只观察夹具自建的精确路径，不扫 /tmp ──
 left=lambda:sorted(p.name for p in (FIX/'tmp').iterdir())

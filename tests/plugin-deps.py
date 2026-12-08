@@ -4,7 +4,8 @@
 stdin 是 tests/test_paths.py 的 selector JSON。只处理 test-paseo-agent-setup.sh 与
 test-paseo-tools.sh 两个入口；未命中的插件不安装、不运行。依赖只从 lockfile 与固定
 registry 获取，忽略生命周期脚本，使用本轮独占的临时 HOME/cache，不继承调用方凭据、
-缓存登录态或 npm 配置。退出码：0 成功或无需安装，1 安装失败，2 输入/环境不合格。
+缓存登录态或 npm 配置。node/npm 只按 PATH 中的固定命令名解析；CI 外层为安装器提供
+已核实的工具 PATH。退出码：0 成功或无需安装，1 安装失败，2 输入/环境不合格。
 """
 import json
 import os
@@ -39,18 +40,19 @@ def selected_plugins():
     return sorted(set(names))
 
 
-def node_bin():
-    value = os.environ.get('PLUGIN_NODE_BIN') or ''
-    if not os.path.isabs(value) or not os.path.isdir(value):
-        fail('PLUGIN_NODE_BIN 不是绝对目录')
+def require_tools():
+    """只用 PATH 中的固定命令名，不把环境变量拼成可执行路径。"""
     for exe in ('node', 'npm'):
-        path = os.path.join(value, exe)
-        if not os.path.isfile(path) or not os.access(path, os.X_OK):
-            fail('PLUGIN_NODE_BIN 缺少可执行 %s' % exe)
+        if shutil.which(exe) is None:
+            fail('PATH 中缺少可执行 %s' % exe)
+    env = {
+        'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+        'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8',
+    }
     probe = subprocess.run(
-        [os.path.join(value, 'node'), '-p', 'process.versions.node'],
-        env={'PATH': value + ':/usr/bin:/bin', 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'},
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        ['node', '-p', 'process.versions.node'],
+        env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         major, minor = (int(x) for x in probe.stdout.decode().strip().split('.')[:2])
     except (ValueError, UnicodeError):
@@ -59,10 +61,17 @@ def node_bin():
     if probe.returncode != 0 or not (
             (major == 22 and minor >= 18) or (major == 23 and minor >= 6) or major >= 24):
         fail('Node %s 不支持默认 TS 类型剥离' % probe.stdout.decode('utf-8', 'replace').strip())
-    return value
 
 
-def install(plugin, bindir, root):
+def empty_config(root, name):
+    """在本轮独占根内建空的 npm 配置；user 与 global 必须是两个不同路径。"""
+    path = os.path.join(root, name)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    os.close(fd)
+    return path
+
+
+def install(plugin, root, userconfig, globalconfig):
     cwd = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), plugin)
     if not os.path.isfile(os.path.join(cwd, 'package-lock.json')):
         fail('%s 缺少 package-lock.json' % cwd)
@@ -72,7 +81,7 @@ def install(plugin, bindir, root):
     for path in (home, cache, tmp):
         os.makedirs(path, mode=0o700, exist_ok=True)
     env = {
-        'PATH': bindir + ':/usr/bin:/bin',
+        'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
         'HOME': home,
         'TMPDIR': tmp,
         'LANG': 'C.UTF-8',
@@ -80,16 +89,15 @@ def install(plugin, bindir, root):
         'CI': 'true',
         'npm_config_cache': cache,
         'npm_config_registry': REGISTRY,
-        'npm_config_userconfig': '/dev/null',
-        'npm_config_globalconfig': '/dev/null',
+        'npm_config_userconfig': userconfig,
+        'npm_config_globalconfig': globalconfig,
         'npm_config_audit': 'false',
         'npm_config_fund': 'false',
         'npm_config_ignore_scripts': 'true',
         'npm_config_update_notifier': 'false',
     }
-    npm = os.path.join(bindir, 'npm')
     proc = subprocess.run(
-        [npm, 'ci', '--ignore-scripts', '--no-audit', '--no-fund'],
+        ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'],
         cwd=cwd, env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if proc.stdout:
@@ -104,11 +112,13 @@ def main():
     names = selected_plugins()
     if not names:
         return
-    bindir = node_bin()
+    require_tools()
     root = tempfile.mkdtemp(prefix='plugin-deps-')
     try:
+        userconfig = empty_config(root, 'user.npmrc')
+        globalconfig = empty_config(root, 'global.npmrc')
         for name in names:
-            install(PLUGINS[name], bindir, root)
+            install(PLUGINS[name], root, userconfig, globalconfig)
     finally:
         shutil.rmtree(root, ignore_errors=True)
         if os.path.exists(root):

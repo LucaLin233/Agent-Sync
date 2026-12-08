@@ -132,8 +132,14 @@ jobs:
           # 插件入口命中时才从各自 lockfile 安装依赖；未命中的插件不装、不跑。
           plugin_cases = {'test-paseo-agent-setup.sh', 'test-paseo-tools.sh'}
           if any(s[0] == 'case' and s[1] in plugin_cases for s in plan):
+              # 安装器只按 PATH 固定命令名取 node/npm；只给这个子进程前置已解析的工具目录，
+              # 不改 run-tests 的其它入口白名单。
+              deps_env = dict(os.environ)
+              node_bin = deps_env.get('PLUGIN_NODE_BIN') or ''
+              if node_bin:
+                  deps_env['PATH'] = node_bin + ':' + deps_env.get('PATH', '/usr/bin:/bin')
               deps = subprocess.run(['python3', '-I', '-B', 'tests/plugin-deps.py'],
-                                    input=sel.stdout)
+                                    input=sel.stdout, env=deps_env)
               if deps.returncode != 0:
                   fail('插件依赖安装失败（rc=%d）' % deps.returncode)
           run = subprocess.run(['sh', 'tests/run-tests.sh', 'select'], input=sel.stdout)
