@@ -126,7 +126,7 @@ for label,args,stdin in (('未知组',('group','nope'),None),
     code,out=rt(*args,stdin=stdin)
     check('runner 拒绝%s（rc=2，未跑任何入口）'%label,code==2 and not ran(out),'rc=%d\n%s'%(code,out[-300:]))
 code,out=rt('select-paths',stdin='tests/run-tests.sh\0tools/check-rules.py\0')
-check('select-paths：full 与定向组并存，且不受 PYTHONPATH 影响',code==0 and out.strip()=='[["full"], ["case", "test-link-install.py"], ["group", "auth"], ["group", "identity"], ["group", "minis-verify"], ["group", "cchp"], ["case", "test-paseo-observatory.py"], ["case", "catalog-server.mjs"], ["case", "sync-all.sh"], ["case", "test-runner.sh"], ["group", "gate"]]',out)
+check('select-paths：full 与定向组并存，且不受 PYTHONPATH 影响',code==0 and out.strip()=='[["full"], ["case", "test-link-install.py"], ["case", "plugin-deps.py"], ["group", "auth"], ["group", "identity"], ["group", "minis-verify"], ["group", "cchp"], ["case", "test-paseo-observatory.py"], ["case", "catalog-server.mjs"], ["case", "test-paseo-agent-setup.sh"], ["case", "test-paseo-tools.sh"], ["case", "sync-all.sh"], ["case", "test-runner.sh"], ["group", "gate"]]',out)
 def expand(doc):
     got=set()
     for s in doc:
@@ -139,6 +139,13 @@ def expand(doc):
 for pth in ('tests/run-tests.sh','tests/test_paths.py','.github/workflows/tests.yml'):
     check('select：%s 展开全 %d 入口各一次'%(pth,len(names)),expand(P.select([pth]))==names,str(P.select([pth])))
 check('select：普通未映射正文只 smoke',P.select(['README.md'])==[['smoke']])
+check('select：插件源码只命中本插件',P.select(['tools/paseo-agent-setup/server/config.ts'])==[['smoke'],['case','test-paseo-agent-setup.sh']] and P.select(['tools/paseo-tools/client/web.ts'])==[['smoke'],['case','test-paseo-tools.sh']])
+check('select：插件 README、平台说明与运行端专题文档只 smoke',all(P.select([p])==[['smoke']] for p in ('tools/paseo-agent-setup/README.md','tools/paseo-tools/README.md','platforms/paseo/README.md','skills/luno-platform/references/runtime-host.md','skills/luno-platform/references/runtime-codex.md','skills/luno-platform/references/runtime-claude.md','skills/luno-platform/references/runtime-paseo.md')))
+check('select：目录适配器只命中 catalog，不误触 host',P.select(['platforms/paseo/codex-catalog/catalog-server.mjs'])==[['smoke'],['case','catalog-server.mjs']])
+check('select：真实 prompt 命中插件与 host 两个消费者',P.select(['prompt/LUNO.md'])==[['smoke'],['case','test-link-install.py'],['case','test-paseo-agent-setup.sh']])
+check('select：混合修改取并集且各入口一次',P.select(['prompt/LUNO.md','tools/paseo-tools/server/monitor/sample.ts','platforms/paseo/config.example.json','README.md'])==[['smoke'],['case','test-link-install.py'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh']])
+check('select：依赖安装器同时命中自检与两个插件消费者',P.select(['tests/plugin-deps.py'])==[['smoke'],['case','plugin-deps.py'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh']])
+check('select：runner/workflow 入口覆盖 plugin-deps 与两个插件',P.select(['tests/run-tests.sh'])==[['full'],['case','test-link-install.py'],['case','plugin-deps.py'],['group','auth'],['group','identity'],['group','minis-verify'],['group','cchp'],['case','test-paseo-observatory.py'],['case','catalog-server.mjs'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh'],['case','sync-all.sh'],['case','test-runner.sh']])
 check('select：已映射 .md 照表不作后缀豁免',all(x in P.select([p]) for p,x in (('skills/luno-core/references/sync.md',['case','test-redact.py']),('skills/luno-platform/references/minis.md',['case','test-redact.py']),('skills/luno-surge/SKILL.md',['case','test-surge-package.py']))))
 check('select：退役的 lh 专项删除 diff 仍可选路且都落到 full',all(P.select([p])==[['full']] for p in ('tests/test-lh-collect.py','tests/test-lh-deploy.py','tests/test-lh-verify.py')),str([P.select([p]) for p in ('tests/test-lh-collect.py','tests/test-lh-deploy.py','tests/test-lh-verify.py')]))
 try:P.select(['tests/nope.py']);ok=False
@@ -229,6 +236,16 @@ g('replace','-d',C1)
 for kw,label in ((dict(BASE_SHA=C2,HEAD_SHA=C3,MERGE_SHA='a'*40),'缺对象'),(dict(BEFORE_SHA='0'*40,AFTER_SHA=D2),'全零')):
     r=ci('push' if 'BEFORE_SHA' in kw else 'pull_request',**kw)
     check('CI：%s阻断且不得到成功 smoke'%label,r.returncode==2 and 'smoke' not in r.stdout and not (R2/'selected.json').exists(),r.stderr[-200:])
+# CI 插件依赖安装器：只给安装器子进程前置已解析的 Node/npm 目录，其它入口白名单不变。
+(R2/'tests/plugin-deps.py').write_text('import os,sys\nopen("deps-path.txt","w").write(os.environ.get("PATH",""))\nsys.stdin.read()\n')
+(R2/'tools/paseo-tools/server').mkdir(parents=True,exist_ok=True)
+(R2/'tools/paseo-tools/server/probe.ts').write_text('x\n')
+g('add','tests/plugin-deps.py','tools/paseo-tools/server/probe.ts');g('commit','-q','-m','p');E1=g('rev-parse','HEAD')
+for extra,want in ((dict(PLUGIN_NODE_BIN='/opt/fake-node'),True),(dict(),False)):
+    (R2/'deps-path.txt').unlink(missing_ok=True)
+    r=ci('push',BEFORE_SHA=D2,AFTER_SHA=E1,**extra)
+    got=(R2/'deps-path.txt').read_text() if (R2/'deps-path.txt').exists() else ''
+    check('CI：插件安装器%s前置已解析 Node 目录'%('' if want else '未提供时'),r.returncode==0 and (got.startswith('/opt/fake-node:') if want else not got.startswith('/opt/fake-node')),r.stderr[-200:]+got[:80])
 
 # ── 收尾：正常/失败/TERM 都只观察夹具自建的精确路径，不扫 /tmp ──
 left=lambda:sorted(p.name for p in (FIX/'tmp').iterdir())

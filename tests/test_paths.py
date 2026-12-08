@@ -9,12 +9,11 @@ import json
 import sys
 
 PATHS_RULES = (
+    # host 只覆盖安装器及其真实消费者：安装器、登记、生成入口、宿主配置样例和选路/CI 容器。
+    # 运行端专题文档与平台/插件 README 不被 test-link-install.py 读取，改动回到 smoke；
+    # platforms/paseo/ 不再整体命中，目录适配器另由 codex-catalog 规则覆盖。
     (('tools/link-install.py', 'tests/test-link-install.py', 'tools/sync-targets.json',
-      'prompt/*', 'subagents/*', 'paseo.json', 'platforms/paseo/*',
-      'skills/luno-platform/references/runtime-host.md',
-      'skills/luno-platform/references/runtime-codex.md',
-      'skills/luno-platform/references/runtime-claude.md',
-      'skills/luno-platform/references/runtime-paseo.md',
+      'prompt/*', 'subagents/*', 'paseo.json', 'platforms/paseo/config.example.json',
       'tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
      ('case', 'test-link-install.py'), '宿主安装器、目标登记与入口配置 → host'),
     (('tools/auth-call.py', 'tests/test-auth-call.py'),
@@ -45,6 +44,33 @@ PATHS_RULES = (
      ('case', 'test-minis-verify.py'), 'Minis 本端验收工具或工具测试 → minis-verify'),
     (('platforms/paseo/codex-catalog/*',),
      ('case', 'catalog-server.mjs'), '目录适配器源码、配置样例、说明或测试 → catalog'),
+    # 两个插件各自独立：源码、清单、锁文件与测试命中各自入口；README 不参与运行或测试，保持 smoke。
+    (('tests/plugin-deps.py',),
+     ('case', 'plugin-deps.py'), '插件依赖安装器及其自检 → plugin-deps'),
+    (('tests/plugin-deps.py',),
+     ('case', 'test-paseo-agent-setup.sh'), '插件依赖安装器 → 插件（agent-setup）消费者'),
+    (('tests/plugin-deps.py',),
+     ('case', 'test-paseo-tools.sh'), '插件依赖安装器 → 插件（tools）消费者'),
+    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+     ('case', 'plugin-deps.py'), '运行器、选路表或 CI 测试 workflow → plugin-deps 消费者'),
+    (('tools/paseo-agent-setup/package.json', 'tools/paseo-agent-setup/package-lock.json',
+      'tools/paseo-agent-setup/paseo-plugin.json', 'tools/paseo-agent-setup/config.example.json',
+      'tools/paseo-agent-setup/tsconfig.json', 'tools/paseo-agent-setup/index.client.tsx',
+      'tools/paseo-agent-setup/index.server.ts', 'tools/paseo-agent-setup/client/*',
+      'tools/paseo-agent-setup/server/*', 'tools/paseo-agent-setup/shared/*',
+      'tools/paseo-agent-setup/bridge/*', 'tools/paseo-agent-setup/test/*',
+      'tests/test-paseo-agent-setup.sh'),
+     ('case', 'test-paseo-agent-setup.sh'), '统一会话装配插件源码、清单或测试 → 插件（agent-setup）'),
+    (('tools/paseo-tools/package.json', 'tools/paseo-tools/package-lock.json',
+      'tools/paseo-tools/paseo-plugin.json', 'tools/paseo-tools/tsconfig.json',
+      'tools/paseo-tools/index.client.tsx', 'tools/paseo-tools/index.server.ts',
+      'tools/paseo-tools/client/*', 'tools/paseo-tools/server/*',
+      'tools/paseo-tools/shared/*', 'tools/paseo-tools/test/*',
+      'tests/test-paseo-tools.sh'),
+     ('case', 'test-paseo-tools.sh'), 'Paseo 工具箱插件源码、清单或测试 → 插件（tools）'),
+    # 插件测试真实读取 prompt/LUNO.md 与 skills/<name>/SKILL.md（索引与正文消费），这些源变化须命中。
+    (('prompt/*', 'skills/*/SKILL.md'),
+     ('case', 'test-paseo-agent-setup.sh'), '共享提示词或技能入口被插件测试消费 → 插件（agent-setup）'),
     (('tools/body_contract.py', 'tests/test-body-contract.py'),
      ('case', 'test-minis-verify.py'), '正文契约变更 → Minis 验收消费者'),
     (('tools/sync-targets.json',),
@@ -62,6 +88,10 @@ PATHS_RULES = (
      ('case', 'test-paseo-observatory.py'), '运行器、选路表或 CI 测试 workflow → observatory 消费者'),
     (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
      ('case', 'catalog-server.mjs'), '运行器、选路表或 CI 测试 workflow → catalog 消费者'),
+    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+     ('case', 'test-paseo-agent-setup.sh'), '运行器、选路表或 CI 测试 workflow → 插件（agent-setup）消费者'),
+    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+     ('case', 'test-paseo-tools.sh'), '运行器、选路表或 CI 测试 workflow → 插件（tools）消费者'),
     # 拆出的运行器行为回归与按需包内校验入口：各自只由自身、运行器/选路表/workflow 变更命中。
     (('tests/test-runner.sh',),
      ('case', 'test-runner.sh'), '运行器、信号与选路回归 → runner'),
