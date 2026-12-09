@@ -1,7 +1,7 @@
 """Paseo 观测台窄入口：离线、合成夹具；opt-in case，不进 full。
 
 覆盖：子进程环境不继承秘密、dry-run 零写、写后回读成功与失败、loopback 与
-CLI 版本门禁、同状态幂等。
+CLI 版本门禁、同状态幂等；inventory 全量清点、缺报告/超时定位与零写。
 """
 import importlib.util
 import json
@@ -75,6 +75,20 @@ exports.createHostClient = (target, config) => {
         return JSON.parse(JSON.stringify(((s.response || {})[method] || {}).job));
       }
       if (isWrite) { return {}; }
+      if (method === 'observatory.insights.report' && input && input.jobId) {
+        const r = s.response[method] || {};
+        if (r.reportsById) {
+          return {job: Object.prototype.hasOwnProperty.call(r.reportsById, input.jobId)
+            ? r.reportsById[input.jobId] : null};
+        }
+        return r;
+      }
+      if (method === 'observatory.insights.suggestions' && input && input.jobId) {
+        const r = s.response[method] || {};
+        const byId = Object.assign({}, r.jobsById || {});
+        if (r.job && r.job.id === input.jobId) byId[input.jobId] = r.job;
+        return {job: byId[input.jobId] || null, history: r.history || []};
+      }
       return s.response[method];
     },
     async close() {},
@@ -120,9 +134,11 @@ def base_scenario(**over):
                                         {"id": "f-5", "severity": "low"},
                                         {"id": "f-6", "severity": "low"}]},
                 "findingFeedback": {"f-2": {"status": "false_positive"}}}},
-            "observatory.insights.suggestions": {"job": {
-                "id": "job-9", "report": {"actions": [{"id": "a-1"}]},
-                "feedback": {}}},
+            "observatory.insights.suggestions": {
+                "job": {"id": "job-9", "status": "completed",
+                        "report": {"actions": [{"id": "a-1"}]},
+                        "feedback": {}},
+                "history": [{"id": "job-9", "status": "completed", "actions": 1}]},
         },
     }
     scenario.update(over)
@@ -417,6 +433,229 @@ class WriteTest(Base):
     def test_unknown_entry_is_input_error(self):
         rc, out = self.run_tool("finding", "verify", "--job-id", "job-1", "--finding-id", "nope")
         self.assertEqual(rc, M.RC_INPUT, out)
+
+
+class InventoryTest(Base):
+    def test_inventory_counts_and_lists_unhandled_ids(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.list"]["jobs"].append(
+            {"id": "job-2", "agentId": "agent-2", "createdAt": "2026-11-26T01:00:00Z",
+             "findings": 2, "resolvedFindings": 1, "reportAvailable": True})
+        scenario["response"]["observatory.insights.report"]["reportsById"] = {
+            "job-1": {"id": "job-1",
+                      "report": {"findings": [{"id": "f-1", "detail": "raw-body-marker"},
+                                              {"id": "f-2"}, {"id": "f-3"}, {"id": "f-4"},
+                                              {"id": "f-5"}, {"id": "f-6"}]},
+                      "findingFeedback": {"f-2": {"status": "false_positive"},
+                                          "f-3": {"status": "resolved"}}},
+            "job-2": {"id": "job-2",
+                      "report": {"findings": [{"id": "g-1"}, {"id": "g-2"}]},
+                      "findingFeedback": {"g-1": {"status": "resolved"},
+                                          "g-2": {"status": "false_positive"}}}}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("inventory")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["complete"])
+        self.assertNotIn("inventory_incomplete", out)
+        findings = payload["findings"]
+        self.assertEqual(findings["statusCounts"],
+                         {"open": 4, "resolved": 2, "false_positive": 2})
+        self.assertEqual(findings["entries"], 8)
+        self.assertEqual(findings["read"], 2)
+        self.assertEqual(findings["unhandled"], [
+            {"jobId": "job-1", "findingId": "f-1"},
+            {"jobId": "job-1", "findingId": "f-4"},
+            {"jobId": "job-1", "findingId": "f-5"},
+            {"jobId": "job-1", "findingId": "f-6"}])
+        self.assertEqual(findings["unhandledJobs"], ["job-1"])
+        suggestions = payload["suggestions"]
+        self.assertEqual(suggestions["statusCounts"],
+                         {"open": 1, "adopted": 0, "done": 0, "dismissed": 0})
+        self.assertEqual(suggestions["unhandled"], [{"jobId": "job-9", "actionId": "a-1"}])
+        # 只投影 ID/状态/计数：正文标记不出现。
+        self.assertNotIn("raw-body-marker", out)
+        methods = [c["method"] for c in self.calls()]
+        self.assertTrue(all(M.METHODS[m] == "read" for m in methods), methods)
+        self.assertEqual(methods.count("observatory.insights.report"), 2)
+        # 首次 suggestions({}) 已附默认 completed job 的完整报告，不得再按 jobId 重取。
+        suggestion_calls = [c for c in self.calls()
+                            if c["method"] == "observatory.insights.suggestions"]
+        self.assertEqual(suggestion_calls, [{"plugin": "agent-observatory",
+                                             "method": "observatory.insights.suggestions",
+                                             "input": {}}])
+
+    def test_default_completed_job_is_reused_and_others_read_once(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.suggestions"]["history"].append(
+            {"id": "job-10", "status": "completed", "actions": 2})
+        scenario["response"]["observatory.insights.suggestions"]["jobsById"] = {
+            "job-10": {"id": "job-10", "status": "completed",
+                       "report": {"actions": [{"id": "b-1"}, {"id": "b-2"}]},
+                       "feedback": {"b-1": {"status": "done"}}}}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("inventory")
+        self.assertEqual(rc, M.RC_OK, out)
+        suggestions = json.loads(out)["suggestions"]
+        self.assertEqual(suggestions["listed"], 2)
+        self.assertEqual(suggestions["read"], 2)
+        self.assertEqual(suggestions["statusCounts"],
+                         {"open": 2, "adopted": 0, "done": 1, "dismissed": 0})
+        self.assertEqual(suggestions["unhandled"], [
+            {"jobId": "job-9", "actionId": "a-1"},
+            {"jobId": "job-10", "actionId": "b-2"}])
+        calls = [c for c in self.calls()
+                 if c["method"] == "observatory.insights.suggestions"]
+        self.assertEqual(calls, [
+            {"plugin": "agent-observatory",
+             "method": "observatory.insights.suggestions", "input": {}},
+            {"plugin": "agent-observatory",
+             "method": "observatory.insights.suggestions", "input": {"jobId": "job-10"}}])
+
+    def test_adopted_suggestion_is_unhandled(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.suggestions"]["job"]["feedback"] = {
+            "a-1": {"status": "adopted"}}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("inventory")
+        self.assertEqual(rc, M.RC_OK, out)
+        suggestions = json.loads(out)["suggestions"]
+        self.assertEqual(suggestions["statusCounts"]["adopted"], 1)
+        self.assertEqual(suggestions["unhandled"], [{"jobId": "job-9", "actionId": "a-1"}])
+
+    def test_unavailable_suggestion_entries_are_not_counted(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.suggestions"]["history"].append(
+            {"id": "job-10", "status": "completed", "actions": 2})
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("inventory")
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["complete"])
+        self.assertEqual(payload["suggestions"]["listed"], 2)
+        self.assertEqual(payload["suggestions"]["read"], 1)
+        self.assertEqual(payload["suggestions"]["entries"], 1)
+        self.assertEqual([(i["kind"], i["jobId"], i["code"]) for i in payload["issues"]],
+                         [("suggestion", "job-10", "job_not_found")])
+
+    def test_listed_report_missing_is_incomplete_not_zero(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.list"]["jobs"].append(
+            {"id": "job-2", "agentId": "agent-2", "createdAt": "2026-11-26T01:00:00Z",
+             "findings": 3, "resolvedFindings": 0, "reportAvailable": True})
+        scenario["response"]["observatory.insights.report"]["reportsById"] = {
+            "job-1": {"id": "job-1",
+                      "report": {"findings": [{"id": "f-1"}, {"id": "f-2"}, {"id": "f-3"},
+                                              {"id": "f-4"}, {"id": "f-5"}, {"id": "f-6"}]},
+                      "findingFeedback": {"f-2": {"status": "false_positive"}}}}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("inventory")
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["complete"])
+        self.assertEqual(payload["code"], "inventory_incomplete")
+        self.assertEqual(payload["findings"]["read"], 1)
+        self.assertEqual(payload["findings"]["entries"], 6)
+        self.assertEqual([(i["kind"], i["jobId"], i["code"]) for i in payload["issues"]],
+                         [("finding", "job-2", "job_not_found")])
+        methods = [c["method"] for c in self.calls()]
+        self.assertNotIn("observatory.insights.feedback", methods)
+        self.assertNotIn("observatory.insights.action-feedback", methods)
+
+    def test_list_marked_unavailable_report_is_counted_not_read(self):
+        # 清单明示不可读的报告不在“可读报告”范围：只计 unavailable，不当零，也不读。
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.list"]["jobs"].append(
+            {"id": "job-2", "agentId": "agent-2", "createdAt": "2026-11-26T01:00:00Z",
+             "findings": 3, "resolvedFindings": 0, "reportAvailable": False})
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("inventory")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["findings"]["unavailable"], 1)
+        self.assertEqual(payload["findings"]["entries"], 6)
+        self.assertEqual(payload["issues"], [])
+        self.assertEqual([c["method"] for c in self.calls()].count(
+            "observatory.insights.report"), 1)
+
+    def test_batch_timeout_stops_with_issue_and_zero_write(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.list"]["jobs"].append(
+            {"id": "job-2", "agentId": "agent-2", "createdAt": "2026-11-26T01:00:00Z",
+             "findings": 1, "resolvedFindings": 0, "reportAvailable": True})
+        write_scenario(self.sdk, scenario)
+        clock = [0.0]
+        original = M._monotonic
+
+        def fake_clock():
+            clock[0] += 1.0
+            return clock[0]
+
+        M._monotonic = fake_clock
+        try:
+            rc, out = self.run_tool("inventory", "--batch-timeout", "4")
+        finally:
+            M._monotonic = original
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["complete"])
+        self.assertEqual(payload["findings"]["read"], 1)
+        self.assertIn({"kind": "finding", "jobId": "job-2", "code": "batch_timeout"},
+                      payload["issues"])
+        methods = [c["method"] for c in self.calls()]
+        self.assertEqual(methods.count("observatory.insights.report"), 1)
+        self.assertNotIn("observatory.insights.feedback", methods)
+        self.assertNotIn("observatory.insights.action-feedback", methods)
+
+    def test_history_at_limit_is_incomplete(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.suggestions"]["history"] = [
+            {"id": f"job-h{i}", "status": "completed"} for i in range(20)]
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("inventory")
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["suggestions"]["historyTruncated"])
+        self.assertIn("history_limit", [i["code"] for i in payload["issues"]])
+
+    def test_per_rpc_timeout_is_bounded_by_flag(self):
+        original = M.run_bridge
+        seen = []
+
+        def spy(cli, target, server_id, calls, allow, timeout, node=None):
+            seen.append(timeout)
+            return original(cli, target, server_id, calls, allow, timeout, node)
+
+        M.run_bridge = spy
+        import contextlib
+        import io
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = M.main(["--paseo-cli", self.cli, "--target", "127.0.0.1:6767",
+                             "--server-id", "srv-synthetic", "--timeout", "7",
+                             "inventory", "--batch-timeout", "60"])
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_OK, out.getvalue())
+        self.assertTrue(seen)
+        self.assertTrue(all(value <= 7 for value in seen), seen)
+
+    def test_job_list_at_limit_is_incomplete(self):
+        scenario = base_scenario()
+        base = scenario["response"]["observatory.insights.list"]["jobs"][0]
+        scenario["response"]["observatory.insights.list"]["jobs"] = [
+            dict(base, id=f"job-{i}", reportAvailable=False) for i in range(140)]
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("inventory")
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertIn("list_limit", [i["code"] for i in payload["issues"]])
+
+    def test_inventory_rejects_non_loopback_target(self):
+        with self.assertRaises(M.Fail) as box:
+            M.validate_target("192.0.2.1:6767")
+        self.assertEqual(box.exception.code, "target_not_loopback")
 
 
 class WhitelistTest(Base):

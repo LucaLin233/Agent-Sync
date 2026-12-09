@@ -14,6 +14,7 @@ finding 状态写一次反馈并回读，或对改进建议做同样的按 actio
   paseo-observatory.py suggestion dry-run --server-id ID --job-id JOB --action-id A --status S
   paseo-observatory.py suggestion close   --server-id ID --job-id JOB --action-id A --status S
   paseo-observatory.py suggestion verify  --server-id ID --job-id JOB --action-id A
+  paseo-observatory.py inventory [--agent-id ID] [--batch-timeout S]
 
 设计约束（与报告 closeout-channel-friction、inline-rpc-repetition、
 credential-env-inheritance 对应）：
@@ -23,12 +24,15 @@ credential-env-inheritance 对应）：
 - 子进程环境从零重建，只给 PATH 与按名获准注入的 PASEO_PASSWORD；不继承父环境。
 - 只输出稳定 JSON 一行，字段仅 ID、状态、时间、公开枚举和计数；不回显报告正文、
   证据、配置、连接信息或 SDK 错误原文。
+- inventory 是显式只读全量清点：先用 list/history 返回的已知 ID 定位，再逐条读取
+  当前可读报告与已完成建议；单次 RPC 受 --timeout，全批受 --batch-timeout。个别
+  已列对象后续不可用会带 jobId 记入 issues 并标记 complete=false，不以零代替。
 - dry-run 只发读调用，零写；close 由显式动作、条目与目标状态表达意图，回执不明时
   先回读、不重写。
 - 版本不作静态门禁：CLI 只核官方包身份、其自带 SDK 包与入口；连接后按 server_info 的
   serverId 与 features.plugins 能力位判定，缺失在首次 RPC 前停止。
 - 退出码：0 成功且已核实；1 参数/输入不合法；2 环境（CLI/SDK/Node/daemon 能力）不合格；
-  3 需要认证或认证失败；4 daemon 身份不符；5 写入后回读不符或不明。
+  3 需要认证或认证失败；4 daemon 身份不符；5 写入后回读不符或不明，或清点不完整。
 """
 import argparse
 import json
@@ -37,6 +41,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 FINDING_STATUSES = ("open", "resolved", "false_positive")
 SUGGESTION_STATUSES = ("open", "adopted", "done", "dismissed")
@@ -231,6 +236,8 @@ def expect_read(payload, index):
 
 
 JOB_ID_MAX, ENTRY_ID_MAX = 128, 80
+# 两个列表接口的公开上限；达到上限时无法证明没有更早对象。
+LIST_JOBS_MAX, SUGGESTION_HISTORY_MAX = 140, 20
 
 
 def _feedback_status(feedback, entry_id):
@@ -295,6 +302,282 @@ def _count(value):
 
 def emit(payload):
     sys.stdout.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def project_report_strict(job):
+    """清点专用：报告或条目结构不完整时明确失败，不静默丢条目当零。"""
+    report = job.get("report")
+    if not isinstance(report, dict) or not isinstance(report.get("findings"), list):
+        raise Fail(RC_INPUT, "report_unavailable")
+    for finding in report.get("findings"):
+        if not isinstance(finding, dict) or not isinstance(finding.get("id"), str) or not finding.get("id"):
+            raise Fail(RC_INPUT, "report_entry_invalid")
+    return project_report(job)
+
+
+def project_suggestions_strict(job):
+    """清点专用：已完成建议缺报告或条目结构不完整时明确失败。"""
+    report = job.get("report")
+    if not isinstance(report, dict) or not isinstance(report.get("actions"), list):
+        raise Fail(RC_INPUT, "report_unavailable")
+    for action in report.get("actions"):
+        if not isinstance(action, dict) or not isinstance(action.get("id"), str) or not action.get("id"):
+            raise Fail(RC_INPUT, "report_entry_invalid")
+    return project_suggestions(job)
+
+
+def _status_counts(items, entry_key, valid):
+    counts = {status: 0 for status in valid}
+    unknown = []
+    for item in items:
+        status = item.get("status")
+        if status in counts:
+            counts[status] += 1
+        else:
+            unknown.append(item.get(entry_key))
+    return counts, unknown
+
+
+def _issue(issues, kind, job_id, code, entry_id=None):
+    """问题只带类别和已核长度的 ID，不带远端原文。"""
+    item = {"kind": kind, "code": code}
+    if isinstance(job_id, str) and 0 < len(job_id) <= JOB_ID_MAX:
+        item["jobId"] = job_id
+    if isinstance(entry_id, str) and 0 < len(entry_id) <= ENTRY_ID_MAX:
+        item["entryId"] = entry_id
+    issues.append(item)
+
+
+_monotonic = time.monotonic
+
+
+def _remaining(ctx):
+    deadline = ctx.get("deadline")
+    return None if deadline is None else deadline - _monotonic()
+
+
+def _inventory_call(ctx, method, input_value):
+    """单次 RPC 复用既有桥；剩余全批时间不足时先停，不越期限。"""
+    remaining = _remaining(ctx)
+    if remaining is not None and remaining < 1:
+        raise Fail(RC_ENV, "batch_timeout")
+    timeout = ctx["timeout"]
+    if remaining is not None:
+        timeout = min(timeout, int(remaining))
+    return run_bridge(ctx["cli"], ctx["target"], ctx["server_id"],
+                      [(method, input_value)], ctx["allow_password"], timeout, ctx["node"])
+
+
+def _valid_job_id(value):
+    return isinstance(value, str) and 0 < len(value) <= JOB_ID_MAX
+
+
+def cmd_inventory(args, ctx):
+    """只读全量清点：报告与建议分别计数，并列出未处理 ID。"""
+    if args.agent_id is not None:
+        _check_id(args.agent_id, 256)
+    issues = []
+    ctx["deadline"] = _monotonic() + ctx["batch_timeout"]
+    server_id = None
+    findings = {
+        "available": 0, "unavailable": 0, "unknownAvailability": 0,
+        "read": 0, "entries": 0, "statusCounts": {s: 0 for s in FINDING_STATUSES},
+        "unhandled": [], "unhandledJobs": [], "complete": True,
+    }
+    suggestions = {
+        "listed": 0, "read": 0, "entries": 0,
+        "statusCounts": {s: 0 for s in SUGGESTION_STATUSES},
+        "unhandled": [], "unhandledJobs": [], "historyTruncated": False, "complete": True,
+    }
+
+    # 发现：list 返回的 jobId 是唯一来源；只读取 list 标为可读的报告。
+    listed_jobs = []
+    try:
+        payload = _inventory_call(
+            ctx, "observatory.insights.list",
+            {"agentId": args.agent_id} if args.agent_id else {})
+        if isinstance(payload.get("serverId"), str):
+            server_id = payload.get("serverId")
+        data = expect_read(payload, 0)
+        if data.get("available") is False:
+            findings["complete"] = False
+            _issue(issues, "finding", None, "observatory_unavailable")
+        jobs = data.get("jobs")
+        if not isinstance(jobs, list):
+            findings["complete"] = False
+            _issue(issues, "finding", None, "jobs_unavailable")
+            jobs = []
+        if len(jobs) >= LIST_JOBS_MAX:
+            findings["complete"] = False
+            _issue(issues, "finding", None, "list_limit")
+        seen_jobs = set()
+        for job in jobs:
+            if not isinstance(job, dict):
+                continue
+            available = job.get("reportAvailable")
+            if available is True:
+                findings["available"] += 1
+                job_id = job.get("id")
+                if not (isinstance(job_id, str) and job_id in seen_jobs):
+                    listed_jobs.append(job_id)
+                    if isinstance(job_id, str):
+                        seen_jobs.add(job_id)
+            elif available is False:
+                # 清单明示不可读：不在“可读报告”范围内，只计数，不当作发现为零。
+                findings["unavailable"] += 1
+            else:
+                findings["unknownAvailability"] += 1
+                findings["complete"] = False
+                _issue(issues, "finding", job.get("id"), "report_availability_unknown")
+    except Fail as exc:
+        if exc.rc in (RC_AUTH, RC_IDENTITY):
+            raise
+        findings["complete"] = False
+        _issue(issues, "finding", None, exc.code)
+
+    for index, job_id in enumerate(listed_jobs):
+        if not _valid_job_id(job_id):
+            findings["complete"] = False
+            _issue(issues, "finding", None, "job_id_invalid")
+            continue
+        remaining = _remaining(ctx)
+        if remaining is not None and remaining <= 0:
+            findings["complete"] = False
+            for rest in listed_jobs[index:]:
+                _issue(issues, "finding", rest if _valid_job_id(rest) else None, "batch_timeout")
+            break
+        try:
+            payload = _inventory_call(ctx, "observatory.insights.report", {"jobId": job_id})
+            if server_id is None and isinstance(payload.get("serverId"), str):
+                server_id = payload.get("serverId")
+            job = _job_from(expect_read(payload, 0), job_id)
+            view = project_report_strict(job)
+        except Fail as exc:
+            if exc.rc in (RC_AUTH, RC_IDENTITY):
+                raise
+            findings["complete"] = False
+            _issue(issues, "finding", job_id, exc.code)
+            if exc.code == "batch_timeout":
+                for rest in listed_jobs[index + 1:]:
+                    _issue(issues, "finding", rest if _valid_job_id(rest) else None, "batch_timeout")
+                break
+            continue
+        findings["read"] += 1
+        items = view.get("findings") or []
+        findings["entries"] += len(items)
+        counts, unknown = _status_counts(items, "findingId", FINDING_STATUSES)
+        for status, count in counts.items():
+            findings["statusCounts"][status] += count
+        for entry_id in unknown:
+            findings["complete"] = False
+            _issue(issues, "finding", job_id, "status_unknown", entry_id)
+        open_items = [item for item in items if item.get("status") == "open"]
+        if open_items:
+            findings["unhandledJobs"].append(job_id)
+            findings["unhandled"].extend(
+                {"jobId": job_id, "findingId": item.get("findingId")} for item in open_items)
+
+    # 建议：history 的 jobId 是唯一来源；只清点 status=completed 的建议。
+    # 首次 suggestions({}) 已附默认 completed job 的完整报告，本轮直接复用，
+    # 同一对象不再按 jobId 重取；其余完成报告各读取一次。
+    suggestion_jobs = []
+    preloaded = {}
+    try:
+        payload = _inventory_call(ctx, "observatory.insights.suggestions", {})
+        if server_id is None and isinstance(payload.get("serverId"), str):
+            server_id = payload.get("serverId")
+        data = expect_read(payload, 0)
+        history = data.get("history")
+        if not isinstance(history, list):
+            suggestions["complete"] = False
+            _issue(issues, "suggestion", None, "history_unavailable")
+            history = []
+        # history 达到公开上限时，无法证明没有更早的已完成建议。
+        suggestions["historyTruncated"] = len(history) >= SUGGESTION_HISTORY_MAX
+        if suggestions["historyTruncated"]:
+            suggestions["complete"] = False
+            _issue(issues, "suggestion", None, "history_limit")
+        seen = set()
+        for item in history:
+            if not isinstance(item, dict) or item.get("status") != "completed":
+                continue
+            job_id = item.get("id")
+            if not _valid_job_id(job_id):
+                suggestions["complete"] = False
+                _issue(issues, "suggestion", None, "job_id_invalid")
+                continue
+            if job_id not in seen:
+                seen.add(job_id)
+                suggestion_jobs.append(job_id)
+        default_job = data.get("job")
+        if isinstance(default_job, dict) and default_job.get("status") == "completed":
+            job_id = default_job.get("id")
+            if _valid_job_id(job_id):
+                preloaded[job_id] = default_job
+                if job_id not in seen:
+                    seen.add(job_id)
+                    suggestion_jobs.append(job_id)
+    except Fail as exc:
+        if exc.rc in (RC_AUTH, RC_IDENTITY):
+            raise
+        suggestions["complete"] = False
+        _issue(issues, "suggestion", None, exc.code)
+
+    suggestions["listed"] = len(suggestion_jobs)
+    for index, job_id in enumerate(suggestion_jobs):
+        job = preloaded.get(job_id)
+        if job is None:
+            remaining = _remaining(ctx)
+            if remaining is not None and remaining <= 0:
+                suggestions["complete"] = False
+                for rest in suggestion_jobs[index:]:
+                    _issue(issues, "suggestion", rest, "batch_timeout")
+                break
+        try:
+            if job is None:
+                payload = _inventory_call(
+                    ctx, "observatory.insights.suggestions", {"jobId": job_id})
+                if server_id is None and isinstance(payload.get("serverId"), str):
+                    server_id = payload.get("serverId")
+                job = _job_from(expect_read(payload, 0), job_id)
+            view = project_suggestions_strict(job)
+        except Fail as exc:
+            if exc.rc in (RC_AUTH, RC_IDENTITY):
+                raise
+            suggestions["complete"] = False
+            _issue(issues, "suggestion", job_id, exc.code)
+            if exc.code == "batch_timeout":
+                for rest in suggestion_jobs[index + 1:]:
+                    _issue(issues, "suggestion", rest, "batch_timeout")
+                break
+            continue
+        suggestions["read"] += 1
+        items = view.get("actions") or []
+        suggestions["entries"] += len(items)
+        counts, unknown = _status_counts(items, "actionId", SUGGESTION_STATUSES)
+        for status, count in counts.items():
+            suggestions["statusCounts"][status] += count
+        for entry_id in unknown:
+            suggestions["complete"] = False
+            _issue(issues, "suggestion", job_id, "status_unknown", entry_id)
+        unhandled_items = [item for item in items if item.get("status") in ("open", "adopted")]
+        if unhandled_items:
+            suggestions["unhandledJobs"].append(job_id)
+            suggestions["unhandled"].extend(
+                {"jobId": job_id, "actionId": item.get("actionId")} for item in unhandled_items)
+
+    complete = findings["complete"] and suggestions["complete"] and not issues
+    out = {
+        "ok": complete, "command": "inventory",
+        "serverId": server_id or ctx["server_id"],
+        "scope": {"agentId": args.agent_id} if args.agent_id else {},
+        "findings": findings, "suggestions": suggestions,
+        "complete": complete, "issues": issues,
+    }
+    if not complete:
+        out["code"] = "inventory_incomplete"
+    emit(out)
+    return RC_OK if complete else RC_VERIFY
 
 
 def cmd_report_list(args, ctx):
@@ -439,6 +722,10 @@ def build_parser():
                         help="已核的 @getpaseo/cli 包根或其 bin 文件路径")
     parser.add_argument("--timeout", type=int, default=30, help="单次桥调用上限秒")
     sub = parser.add_subparsers(dest="command", required=True)
+    inventory = sub.add_parser("inventory")
+    inventory.add_argument("--agent-id")
+    inventory.add_argument("--batch-timeout", type=int, default=90,
+                           help="全批期限秒，默认 90；单次 RPC 另受 --timeout 限制")
     for name in ("report", "finding", "suggestion"):
         group = sub.add_parser(name)
         actions = group.add_subparsers(dest="action", required=True)
@@ -468,8 +755,12 @@ def main(argv=None):
     try:
         target = validate_target(args.target)
         ctx = {"cli": resolve_cli(args.paseo_cli), "target": target,
+               "server_id": args.server_id,
                "timeout": max(1, min(args.timeout, 120)), "node": shutil.which("node"),
+               "batch_timeout": max(1, min(getattr(args, "batch_timeout", 90), 600)),
                "allow_password": True}
+        if args.command == "inventory":
+            return cmd_inventory(args, ctx)
         if args.command == "report":
             return cmd_report_list(args, ctx) if args.action == "list" else cmd_report_show(args, ctx)
         kind = "finding" if args.command == "finding" else "suggestion"
