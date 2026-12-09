@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeProjectDirName, projectClaudeLine, resolveClaudeHomeFromValues, clearCumulativeCaches, clearCumulativeRequestCache, collectCumulativeUsage, collectTurnOutput, createScopeSubscriptionHandler, projectEventLine, resolveCodexHome, workspaceScope } from "../../server/metrics/cumulative.ts";
+import { __test, claudeProjectDirName, projectClaudeLine, resolveClaudeHomeFromValues, clearCumulativeCaches, clearCumulativeRequestCache, collectCumulativeUsage, collectTurnOutput, createScopeSubscriptionHandler, projectEventLine, resolveCodexHome, workspaceScope } from "../../server/metrics/cumulative.ts";
 
 const WS = "wks_test";
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -953,6 +953,112 @@ test("the aggregation cache is keyed by the usable root", async (t) => {
     { codexHome: rootB, workspaceIds: [WS] },
   );
   assert.equal(second.inputTokens, 400);
+});
+
+test("workspace cache keeps at most 64 distinct keys and evicts the earliest", async (t) => {
+  clearCumulativeCaches();
+  t.mock.timers.enable({ apis: ["Date"] });
+  const root = await makeRoot(t);
+  const a = uuid(1);
+  await writeSession(root, a, [token(100, 50)]);
+  let opens = 0;
+  const open = fs.open.bind(fs);
+  t.mock.method(fs, "open", async (...args) => {
+    opens += 1;
+    return open(...args);
+  });
+
+  for (let i = 0; i < 65; i += 1) await run(root, [snapshot(`agent-${i}`, a)]);
+  assert.equal(__test.workspaceCache.size, 64);
+
+  opens = 0;
+  await run(root, [snapshot("agent-0", a)]);
+  assert.equal(opens, 1, "the earliest entry was evicted and read again");
+  opens = 0;
+  await run(root, [snapshot("agent-64", a)]);
+  assert.equal(opens, 0, "the newest entry is still served from the 2s cache");
+});
+
+test("expired workspace keys are swept by the next write", async (t) => {
+  clearCumulativeCaches();
+  t.mock.timers.enable({ apis: ["Date"] });
+  const root = await makeRoot(t);
+  const a = uuid(1);
+  await writeSession(root, a, [token(100, 50)]);
+  for (let i = 0; i < 10; i += 1) await run(root, [snapshot(`agent-${i}`, a)]);
+  assert.equal(__test.workspaceCache.size, 10);
+
+  t.mock.timers.tick(__test.WORKSPACE_TTL_MS + 1);
+  await run(root, [snapshot("agent-10", a)]);
+  assert.equal(__test.workspaceCache.size, 1, "only the fresh entry remains");
+});
+
+test("path cache keeps a negative lookup for 30s and sweeps expired cold keys on write", async (t) => {
+  clearCumulativeCaches();
+  t.mock.timers.enable({ apis: ["Date"] });
+  const root = await makeRoot(t);
+  let readdirs = 0;
+  const readdir = fs.readdir.bind(fs);
+  t.mock.method(fs, "readdir", async (...args) => {
+    readdirs += 1;
+    return readdir(...args);
+  });
+
+  await run(root, [snapshot("missing-0", uuid(900))]);
+  assert.equal(__test.pathCache.size, 1);
+  assert.ok(readdirs > 0);
+
+  readdirs = 0;
+  clearCumulativeRequestCache();
+  await run(root, [snapshot("missing-0", uuid(900))]);
+  assert.equal(readdirs, 0, "the negative path lookup is reused inside the 30s TTL");
+
+  t.mock.timers.tick(__test.PATH_TTL_MS + 1);
+  await run(root, [snapshot("missing-1", uuid(901))]);
+  assert.equal(__test.pathCache.size, 1, "the expired cold key was swept instead of retained");
+  assert.ok(readdirs > 0);
+});
+
+test("same-key concurrent reads share one in-flight aggregation", async (t) => {
+  clearCumulativeCaches();
+  const root = await makeRoot(t);
+  const a = uuid(1);
+  await writeSession(root, a, [token(100, 50)]);
+  let opens = 0;
+  const open = fs.open.bind(fs);
+  t.mock.method(fs, "open", async (...args) => {
+    opens += 1;
+    return open(...args);
+  });
+  const paseo = paseoFor([snapshot("agent-a", a)]);
+  const options = { codexHome: root, workspaceIds: [WS] };
+  const [first, second] = await Promise.all([
+    collectCumulativeUsage({ workspaceId: WS, agentIds: ["agent-a"] }, paseo, options),
+    collectCumulativeUsage({ workspaceId: WS, agentIds: ["agent-a"] }, paseo, options),
+  ]);
+  assert.deepEqual(first, second);
+  assert.equal(first.inputTokens, 100);
+  assert.equal(opens, 1, "both callers awaited the same rollout read");
+});
+
+test("path cache keeps at most 512 distinct lookups and evicts the earliest", async (t) => {
+  clearCumulativeCaches();
+  t.mock.timers.enable({ apis: ["Date"] });
+  const root = await makeRoot(t);
+  let readdirs = 0;
+  const readdir = fs.readdir.bind(fs);
+  t.mock.method(fs, "readdir", async (...args) => {
+    readdirs += 1;
+    return readdir(...args);
+  });
+  for (let i = 0; i < 513; i += 1) await run(root, [snapshot(`missing-${i}`, uuid(1000 + i))]);
+  assert.equal(__test.pathCache.size, 512);
+  readdirs = 0;
+  await run(root, [snapshot("missing-0", uuid(1000))]);
+  assert.ok(readdirs > 0, "the earliest path entry was evicted and probed again");
+  readdirs = 0;
+  await run(root, [snapshot("missing-512", uuid(1512))]);
+  assert.equal(readdirs, 0, "the newest path entry is still served from the 30s cache");
 });
 
 test("an invalid cache snapshot keeps the last valid sample", async (t) => {
