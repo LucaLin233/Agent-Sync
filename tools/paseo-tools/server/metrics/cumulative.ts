@@ -103,27 +103,82 @@ const READ_CHUNK_BYTES = 1024 * 1024;
 const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 
 const WORKSPACE_TTL_MS = 2_000;
-const pathCache = new Map<string, { at: number; file: SessionFile | null }>();
-const fileCache = new Map<string, FileState>();
-const inflight = new Map<string, Promise<SessionRead | null>>();
-const workspaceCache = new Map<string, { at: number; value: RpcOutput<typeof cumulativeUsageRpc> }>();
-const workspaceInflight = new Map<string, Promise<RpcOutput<typeof cumulativeUsageRpc>>>();
-let cacheGeneration = 0;
+/**
+ * Workspace and path caches are bounded, lazy-expiring maps. Reads only inspect
+ * the requested key; writes sweep expired entries at most once per TTL and then
+ * evict the earliest inserted entries. No timer or per-read full scan is used.
+ *
+ * One workspace entry is one workspace/member-set/settings-revision aggregate;
+ * the panel and pill share it. 64 covers active workspaces with headroom, and
+ * the 2s TTL keeps turnover high.
+ *
+ * One path entry is one Codex or Claude session path, including negative
+ * lookups. The RPC accepts at most 200 agents per request; 512 covers a couple
+ * of workspaces within the 30s TTL while bounding retained paths.
+ */
+const WORKSPACE_CACHE_MAX = 64;
+const PATH_CACHE_MAX = 512;
 
-export function clearCumulativeCaches() {
-  cacheGeneration += 1;
-  pathCache.clear();
-  fileCache.clear();
-  inflight.clear();
-  claudeFileCache.clear();
-  claudeInflight.clear();
-  clearCumulativeRequestCache();
-}
+class BoundedTtlCache<K, V> {
+  private readonly entries = new Map<K, { at: number; value: V }>();
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+  private nextSweepAt = 0;
 
-/** Clears only the short same-workspace coalescing window. */
-export function clearCumulativeRequestCache() {
-  workspaceCache.clear();
-  workspaceInflight.clear();
+  constructor(ttlMs: number, maxEntries: number) {
+    this.ttlMs = ttlMs;
+    this.maxEntries = maxEntries;
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get(key: K, now = Date.now()): V | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    if (now - entry.at >= this.ttlMs) {
+      this.entries.delete(key);
+      return undefined;
+    }
+    return entry.value;
+  }
+
+  set(key: K, value: V, now = Date.now()): void {
+    if (now >= this.nextSweepAt) {
+      this.sweep(now);
+      this.nextSweepAt = now + this.ttlMs;
+    }
+    const existing = this.entries.get(key);
+    if (existing) {
+      existing.at = now;
+      existing.value = value;
+      return;
+    }
+    while (this.entries.size >= this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+    this.entries.set(key, { at: now, value });
+  }
+
+  clear(): void {
+    this.entries.clear();
+    this.nextSweepAt = 0;
+  }
+
+  deleteWhere(predicate: (value: V) => boolean): void {
+    for (const [key, entry] of this.entries) {
+      if (predicate(entry.value)) this.entries.delete(key);
+    }
+  }
+
+  private sweep(now: number): void {
+    for (const [key, entry] of this.entries) {
+      if (now - entry.at >= this.ttlMs) this.entries.delete(key);
+    }
+  }
 }
 
 function isToken(value: unknown): value is number {
@@ -157,6 +212,32 @@ function emptyProjection(): ProjectedEvent {
     firstTokenMs: null, errorPresent: false, input: null, cached: null, output: null,
     lastInput: null, lastCached: null, closed: false,
   };
+}
+
+const pathCache = new BoundedTtlCache<string, SessionFile | null>(PATH_TTL_MS, PATH_CACHE_MAX);
+const fileCache = new Map<string, FileState>();
+const inflight = new Map<string, Promise<SessionRead | null>>();
+const workspaceCache = new BoundedTtlCache<string, RpcOutput<typeof cumulativeUsageRpc>>(WORKSPACE_TTL_MS, WORKSPACE_CACHE_MAX);
+const workspaceInflight = new Map<string, Promise<RpcOutput<typeof cumulativeUsageRpc>>>();
+let cacheGeneration = 0;
+
+/** Test seam: the caches and TTLs are module state, otherwise reachable only through full reads. */
+export const __test = { pathCache, workspaceCache, PATH_TTL_MS, WORKSPACE_TTL_MS };
+
+export function clearCumulativeCaches() {
+  cacheGeneration += 1;
+  pathCache.clear();
+  fileCache.clear();
+  inflight.clear();
+  claudeFileCache.clear();
+  claudeInflight.clear();
+  clearCumulativeRequestCache();
+}
+
+/** Clears only the short same-workspace coalescing window. */
+export function clearCumulativeRequestCache() {
+  workspaceCache.clear();
+  workspaceInflight.clear();
 }
 
 function skipSpace(raw: string, index: number): number {
@@ -556,9 +637,7 @@ async function appendFromHandle(handle: FileHandle, state: FileState, end: numbe
 
 function forget(path: string) {
   fileCache.delete(path);
-  for (const [key, entry] of pathCache) {
-    if (entry.file?.path === path) pathCache.delete(key);
-  }
+  pathCache.deleteWhere((file) => file?.path === path);
 }
 
 async function readSessionCountsUncached(file: SessionFile): Promise<SessionRead | null> {
@@ -714,8 +793,8 @@ async function findSessionFile(
   const key = `${root}|${uuid}|${createdMs ?? ""}`;
   const cached = pathCache.get(key);
   // A refresh ignores a cached miss so a rollout that just appeared is found.
-  if (cached && Date.now() - cached.at < PATH_TTL_MS && (cached.file !== null || !refresh)) {
-    return cached.file;
+  if (cached !== undefined && (cached !== null || !refresh)) {
+    return cached;
   }
 
   const candidates = await listExact(join(root, "archived_sessions"), uuid);
@@ -733,15 +812,15 @@ async function findSessionFile(
     try {
       const real = await fs.realpath(best.path);
       if (!real.startsWith(root + sep)) {
-        pathCache.set(key, { at: Date.now(), file: null });
+        pathCache.set(key, null);
         return null;
       }
     } catch {
-      if (!refresh) pathCache.set(key, { at: Date.now(), file: null });
+      if (!refresh) pathCache.set(key, null);
       return null;
     }
   }
-  if (best || !refresh) pathCache.set(key, { at: Date.now(), file: best });
+  if (best || !refresh) pathCache.set(key, best);
   return best;
 }
 
@@ -1124,9 +1203,7 @@ async function appendClaudeFromHandle(handle: FileHandle, state: ClaudeFileState
 
 function forgetClaude(path: string) {
   claudeFileCache.delete(path);
-  for (const [key, entry] of pathCache) {
-    if (entry.file?.path === path) pathCache.delete(key);
-  }
+  pathCache.deleteWhere((file) => file?.path === path);
 }
 
 async function readClaudeCountsUncached(file: SessionFile): Promise<ClaudeRead | null> {
@@ -1230,8 +1307,8 @@ async function findClaudeTranscript(
 ): Promise<SessionFile | null> {
   const key = `claude|${root}|${uuid}|${cwd ?? ""}`;
   const cached = pathCache.get(key);
-  if (cached && Date.now() - cached.at < PATH_TTL_MS && (cached.file !== null || !refresh)) {
-    return cached.file;
+  if (cached !== undefined && (cached !== null || !refresh)) {
+    return cached;
   }
   const projects = join(root, "projects");
   const name = `${uuid}.jsonl`;
@@ -1265,7 +1342,7 @@ async function findClaudeTranscript(
       found = null;
     }
   }
-  if (found || !refresh) pathCache.set(key, { at: Date.now(), file: found });
+  if (found || !refresh) pathCache.set(key, found);
   return found;
 }
 
@@ -1684,7 +1761,7 @@ async function collectCumulativeUsageUncached(
   const key = `${workspaceId}|${[...new Set(input.agentIds)].sort().join(",")}|${[...eligible.keys()].sort().join(",")}|${[...claudeEligible.keys()].sort().join(",")}|${unavailable}|${codexRoot.root ?? ""}|${claudeRoot.root ?? ""}|${context.revision ?? ""}|${scope.allWorkspaces ? "*" : scope.workspaceIds.join(",")}`;
   if (!refresh) {
     const cached = workspaceCache.get(key);
-    if (cached && Date.now() - cached.at < WORKSPACE_TTL_MS) return cached.value;
+    if (cached !== undefined) return cached;
     const running = workspaceInflight.get(key);
     if (running) return running;
   }
@@ -1785,7 +1862,7 @@ async function collectCumulativeUsageUncached(
     };
   })().then((value) => {
     if (!refresh && generation === cacheGeneration) {
-      workspaceCache.set(key, { at: Date.now(), value });
+      workspaceCache.set(key, value);
     }
     return value;
   }).finally(() => {
