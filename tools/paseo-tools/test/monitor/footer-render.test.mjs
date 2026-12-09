@@ -6,6 +6,7 @@ import test from "node:test";
 // rendered branch: which JSX block draws the two rates, which draws the clock,
 // and that nothing gates the meter on `layout.compact` any more.
 const source = readFileSync(new URL("../../client/monitor/monitor.tsx", import.meta.url), "utf8");
+const parts = readFileSync(new URL("../../client/ui/parts.tsx", import.meta.url), "utf8");
 
 test("the footer renders the network branch with stacked rates and short units", () => {
   assert.match(source, /plan\.tail === "network"/);
@@ -65,7 +66,12 @@ test("the popover reuses the shared panel chrome instead of a bespoke header", (
   // Same header/status/refresh/section/feedback pieces as the usage panel, so
   // the three toolbox surfaces cannot drift apart.
   assert.match(source, /import \{ PanelHeader, QuietButton, SectionBar, Feedback \} from "\.\.\/ui\/parts";/);
-  assert.match(source, /<PanelHeader\s[\s\S]*?title="宿主机资源"/);
+  // The anchored desktop popover has no host header, so it keeps the title; a
+  // compact sheet already shows it and the body must not repeat it.
+  assert.match(source, /title=\{layout\.compact \? undefined : "宿主机资源"\}/);
+  // The shared header allows that omission without changing other callers.
+  assert.match(parts, /title\?: string;/);
+  assert.match(parts, /\{title \? \(/);
   assert.match(source, /entry=\{host\.label\}/);
   assert.match(source, /colors=\{colors\}\s+compact=\{layout\.compact\}/);
   assert.match(source, /status=\{\{ label: shown === "live" \? "已连接" : statusText, tone: statusTone \}\}/);
@@ -105,7 +111,6 @@ test("the popover is the cards.html host panel, not four stacked full cards", ()
   assert.match(source, /import \{ Icon, ScrollView \} from "@getpaseo\/plugin\/client\/ui";/);
   assert.match(source, /<ScrollView style=\{rootStyle\} contentContainerStyle=\{bodyStyle\}>/);
   assert.match(source, /padding: POPOVER_PADDING/);
-  assert.match(source, /maxWidth: 400/);
   assert.match(source, /width: "100%"/);
 });
 
@@ -171,7 +176,10 @@ test("the popover lets the host bound it and never fixes its own height", () => 
   // minHeight or any fixed height would re-create the old padded-out body.
   assert.doesNotMatch(rootKeys, /minHeight:\s*(?!0\b)\d/);
   assert.doesNotMatch(rootKeys, /(^|[\s{,])height:/);
-  assert.match(rootKeys, /maxWidth: 400/);
+  // Desktop keeps its 400 DP reading cap. A compact sheet is already bounded by
+  // the host; capping the body there left it left-aligned with extra space on
+  // the right, so compact fills the sheet and keeps symmetric 12 DP insets.
+  assert.match(rootKeys, /maxWidth: layout\.compact \? undefined : 400/);
   // 0.20.0 passes scrollable={false} and no padding, so the panel supplies the
   // inset and the scroller. The host still bounds the canvas; the plugin must
   // not duplicate that cap with a guessed maxHeight.
@@ -184,7 +192,7 @@ test("the popover lets the host bound it and never fixes its own height", () => 
 test("host popover hierarchy: shared header, no repeated strip, cards, process card, labelled trends", () => {
   const popover = source.slice(source.indexOf("function Popover"), source.indexOf("function ProcessCard"));
   // Header comes from the shared PanelHeader: title + entry + status + actions.
-  assert.match(popover, /<PanelHeader\s[\s\S]*?title="宿主机资源"[\s\S]*?entry=\{host\.label\}/);
+  assert.match(popover, /<PanelHeader\s[\s\S]*?title=\{layout\.compact \? undefined : "宿主机资源"\}[\s\S]*?entry=\{host\.label\}/);
   assert.doesNotMatch(source, /\{host\.label\} · \{connectionText\}/);
   // The old footer-style strip that repeated CPU / 内存 / 硬盘 / 下行 above the
   // cards is gone: each figure is stated once, in its own card.
@@ -274,4 +282,19 @@ test("disk details are compact rows: one current share, no per-disk chart", () =
   assert.match(details, /已用 \$\{bytesText\(entry\.usedBytes\)\} \/ 总量 \$\{bytesText\(entry\.totalBytes\)\} · 可用 \$\{bytesText\(entry\.availableBytes\)\}/);
   // The aggregate trend and its real stats remain.
   assert.match(details, /title="硬盘（汇总）"/);
+});
+
+test("compact keeps one title, symmetric insets and an accessible close", () => {
+  const popover = source.slice(source.indexOf("function Popover"), source.indexOf("function ProcessCard"));
+  // The compact sheet's host header already names the surface; the body shows
+  // only the host name line plus status, refresh and close.
+  assert.match(popover, /title=\{layout\.compact \? undefined : "宿主机资源"\}/);
+  assert.match(popover, /entry=\{host\.label\}/);
+  assert.match(popover, /<QuietButton[\s\S]*?accessibilityLabel="重新采样"/);
+  assert.match(popover, /accessibilityRole="button" accessibilityLabel="关闭宿主机资源详情"/);
+  // One 12 DP inset on every side, and no width cap that would offset the body
+  // inside a wider sheet.
+  assert.match(popover, /padding: POPOVER_PADDING/);
+  assert.match(popover, /maxWidth: layout\.compact \? undefined : 400/);
+  assert.equal((popover.match(/<ScrollView/g) ?? []).length, 1);
 });
