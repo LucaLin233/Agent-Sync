@@ -845,7 +845,10 @@ module.main(sys.argv[2:])
         runner = (ROOT / "tests/run-tests.sh").read_text()
         start = runner.index("CASES='\n")
         end = runner.index("\n'\n", start) + 3
-        rows = "check-rules.py|smoke|echo smoke:ran|1\ntest-link-install.py|host|echo host:ran|0\n"
+        # 真实选路表已把 tools/link-install.py 列入 agent-setup 的启动件集成回归；
+        # 合成用例表须登记该入口，否则选择器会因未登记而拒绝。
+        rows = ("check-rules.py|smoke|echo smoke:ran|1\ntest-link-install.py|host|echo host:ran|0\n"
+                "test-paseo-agent-setup.sh|plugin-agent-setup|echo setup:ran|0\n")
         (tests / "run-tests.sh").write_text(runner[:start] + "CASES='\n" + rows + "'\n" + runner[end:])
         shutil.copyfile(ROOT / "tests/test_paths.py", tests / "test_paths.py")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -855,15 +858,17 @@ module.main(sys.argv[2:])
             proc = subprocess.run(["bash", "-c", command], cwd=self.checkout, env=self.env,
                                   capture_output=True, text=True, check=False, timeout=60)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            return {name for name, marker in (("smoke", "smoke:ran"), ("host", "host:ran"))
+            return {name for name, marker in (("smoke", "smoke:ran"), ("host", "host:ran"),
+                                              ("setup", "setup:ran"))
                     if marker in proc.stdout}
 
         self.assertEqual(ran(), {"smoke"})
         link = self.checkout / "tools/link-install.py"
         link.write_text(link.read_text() + "\n# worktree edit\n")
-        self.assertEqual(ran(), {"smoke", "host"})
+        # 启动件渲染入口变化同时命中安装器与其插件消费者。
+        self.assertEqual(ran(), {"smoke", "host", "setup"})
         self.git("add", "tools/link-install.py")
-        self.assertEqual(ran(), {"smoke", "host"})
+        self.assertEqual(ran(), {"smoke", "host", "setup"})
 
 
     PASEO_SOURCE = ("--ends", "codex", "--codex-global-source", "paseo-append-system-prompt")
@@ -1625,15 +1630,25 @@ class NativeRoleTest(unittest.TestCase):
         self.git(checkout, "add", ".")
         self.git(checkout, "-c", "user.name=t", "-c", "user.email=t@local", "commit", "-qm", message)
 
-    def make_site(self, distinct_blobs):
+    @staticmethod
+    def fixture_inputs():
+        """安装器校验真正读取的输入：登记源文件与两个工具文件，不含整目录副本。"""
+        registry = json.loads((ROOT / "tools/sync-targets.json").read_bytes())
+        return sorted({obj["source"] for obj in registry["objects"]}
+                      | {"tools/link-install.py", "tools/sync-targets.json"})
+
+    def make_site(self, distinct_blobs, source=ROOT):
         """合成夹具：O 提交（旧登记）→ 已接管现场 → next 分支 N 提交（新登记）。
 
         distinct_blobs=True 时 N 的工具字节与 O 不同，用来演练跨 blob 绑定；不是历史快照。
+        只复制登记源与工具文件；source 可指向带合成 node_modules 的轻量树，证明不会被复制。
         """
         checkout = self.root / "checkout"
         checkout.mkdir()
-        for name in ("skills", "prompt", "subagents", "tools"):
-            shutil.copytree(ROOT / name, checkout / name)
+        for relative in self.fixture_inputs():
+            destination = checkout / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / relative, destination)
         registry = json.loads((ROOT / "tools/sync-targets.json").read_bytes())
         for obj in registry["objects"]:
             if obj["id"] in ("subagents/LENS.md", "subagents/FORGE.md"):
@@ -1771,6 +1786,24 @@ class NativeRoleTest(unittest.TestCase):
         report = json.loads(blocked.stdout)
         self.assertEqual((blocked.returncode, report["status"]), (2, "blocked"))
         self.assertEqual(forge.read_bytes(), before)
+
+    def test_fixture_copies_only_registered_inputs_despite_synthetic_node_modules(self):
+        """夹具只取登记源与两个工具文件：合成 node_modules 不进入候选，正常入口仍 match。"""
+        source = self.root / "source-with-deps"
+        for relative in self.fixture_inputs():
+            destination = source / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, destination)
+        marker = source / "node_modules/synthetic-dependency/index.js"
+        marker.parent.mkdir(parents=True)
+        marker.write_bytes(b"module.exports = 'SYNTHETIC-DEPENDENCY-MARKER';\n")
+        checkout, copy, layout, old, new, blobs = self.make_site(distinct_blobs=False, source=source)
+        self.assertFalse((checkout / "node_modules").exists())
+        self.assertFalse((checkout / "tools/paseo-tools").exists())
+        run = self.admission(copy, checkout, layout, new, blobs)
+        report = json.loads(run.stdout)
+        self.assertEqual((run.returncode, report["status"], report["errors"]), (0, "match", []))
+        self.assertNotIn("SYNTHETIC-DEPENDENCY-MARKER", json.dumps(report))
 
     def test_registration_ignores_tables_inside_multiline_strings(self):
         config = self.codex / "config.toml"
