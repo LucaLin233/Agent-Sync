@@ -226,14 +226,7 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 #### A→B：先兼容安装器，再启用登记（历史安装器路径）
 
-本节记录过去按安装器从 A 到 B 的迁移；现行插件布局不重复这一步，只有仍按安装器管理的独立原生 CLI 或历史回退才参考。
-
-版本 A 只发布兼容安装器与必要测试：新增严格布尔可选开关 `paseoProfileRoleStartup` 的读取与两段渲染（Codex 只在显式 Paseo GLOBAL 来源且 `paseoRoleStartup` 为 `true` 时读取，Claude 由 `claude-main` 直接读取），缺省或 `false` 时全部旧登记字节和公开入口不变；`ends` 登记、`prompt/`、`skills/`、`subagents/`、`platforms/paseo/` 均不变，旧装现场沿用 `--check-installer-upgrade` 只读准入。版本 B 与 A 安装器 blob 相同：在 `tools/sync-targets.json` 的两处生成端启用开关，给 `platforms/paseo/config.example.json` 六条 Profile 写各自一句公开声明，并更新本说明、Paseo 部署说明和运行端正文。两版都不迁移旧会话、不引入迁移脚本；旧版引用的历史适用范围不变。
-
-1. **旧→A**：旧版 `--preflight` 报 `installer_changed` 时，用 A 的安装器原字节在干净旧版检出上按实际参数（含 `--ends`、`--codex-home`、`--codex-global-source`）逐套跑 `--check-installer-upgrade`，全部 rc0 才在同一维护窗口只快进一次，再逐套用 A `--check`；此路径不运行 `--apply`，失败按原规则恢复旧检出。
-2. **A→B**：B 与 A 的安装器字节相同。快进前暂停常规新会话，确认旧字段和各套现场前态可恢复，在 A 上对实际使用的每一套跑 `--preflight B`：启用该模式的 Codex 套预期只有生成 `AGENTS.md` 一项 `update`，启用的 Claude 套只有 `CLAUDE.md` 一项 `update`，其余 `match`，无退役项；只看不写。随后快进到 B，按同一顺序复核 A 现场前态后逐套运行 `--apply --previous A` 与 `--check`，再验证角色入口生成正确（启动段在前、职责段改写、路径为该实际检出）。本机两套生成文件和六条 Profile 在维护窗口内一并处理；Profile 声明随配置合并，不靠安装器写入。
-3. **字段回读与验收**：本版只回读现有 `daemon.appendSystemPrompt` 的保存字节和加载状态，不在该次迁移发起私人字段的跨端同步，也不假定获得私人字段的写入授权。再在获准的新会话验收实际加载：六条 Profile 的 systemPrompt 声明、生成文件内容和 MCP 转发的 `settings.systemPrompt` 分别核对，覆盖桌面、MCP 与 Claude 接收端；旧会话不迁移，其历史正文不因回退清除。
-4. **回退**：以 A、实测旧 Profile 字段和实测旧 GLOBAL 字段为一组恢复。先确认生成物是 A 或 B：B 字节时在同一 blob 上按相反顺序逐套反向 `--apply --previous B`，已为 A 只跑 `--check`；出现第三态就停相关写入交用户核对。Profile 声明与生成文件分别回退，旧会话保留原历史。同一来源模式和原历史留存不变。
+这是 Profile 创建时角色声明的历史安装器迁移：A 为 [`ffa24ef`](https://github.com/LucaLin233/Agent-Sync/commit/ffa24ef8cd69974da6bfbf2da98eebccaf3eb445)，只发布兼容安装器与测试；B 为 [`0d24f94`](https://github.com/LucaLin233/Agent-Sync/commit/0d24f94078754d37c09cab51a9242752a7d37ea9)，在两处生成端启用 `paseoProfileRoleStartup` 登记，并给公开示例配置的六条 Profile 各写一句公开声明；两版 `tools/link-install.py` blob 相同。现行插件布局不重复这一步。只有仍按安装器管理、现场停在 A 之前或 A 与 B 之间的独立原生 CLI，或需回退到 A、B 之一时才适用；此时按 [B 版 README 第 223–230 行的完整步骤](https://github.com/LucaLin233/Agent-Sync/blob/0d24f94078754d37c09cab51a9242752a7d37ea9/README.md?plain=1#L223-L230)（离线用 `git show 0d24f94078754d37c09cab51a9242752a7d37ea9:README.md` 同段）执行：旧→A 只读准入、A→B 逐套预检与应用、字段回读与新会话验收、成组回退。其中私人字段只回读 `daemon.appendSystemPrompt` 的保存字节和加载状态，不发起该字段的跨端同步，也不假定有写入授权，边界以现行 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 为准。
 
 ## 独立原生 Codex（0.170.0）
 

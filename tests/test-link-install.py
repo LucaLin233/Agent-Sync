@@ -845,7 +845,10 @@ module.main(sys.argv[2:])
         runner = (ROOT / "tests/run-tests.sh").read_text()
         start = runner.index("CASES='\n")
         end = runner.index("\n'\n", start) + 3
-        rows = "check-rules.py|smoke|echo smoke:ran|1\ntest-link-install.py|host|echo host:ran|0\n"
+        # 真实选路表已把 tools/link-install.py 列入 agent-setup 的启动件集成回归；
+        # 合成用例表须登记该入口，否则选择器会因未登记而拒绝。
+        rows = ("check-rules.py|smoke|echo smoke:ran|1\ntest-link-install.py|host|echo host:ran|0\n"
+                "test-paseo-agent-setup.sh|plugin-agent-setup|echo setup:ran|0\n")
         (tests / "run-tests.sh").write_text(runner[:start] + "CASES='\n" + rows + "'\n" + runner[end:])
         shutil.copyfile(ROOT / "tests/test_paths.py", tests / "test_paths.py")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
@@ -855,15 +858,17 @@ module.main(sys.argv[2:])
             proc = subprocess.run(["bash", "-c", command], cwd=self.checkout, env=self.env,
                                   capture_output=True, text=True, check=False, timeout=60)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            return {name for name, marker in (("smoke", "smoke:ran"), ("host", "host:ran"))
+            return {name for name, marker in (("smoke", "smoke:ran"), ("host", "host:ran"),
+                                              ("setup", "setup:ran"))
                     if marker in proc.stdout}
 
         self.assertEqual(ran(), {"smoke"})
         link = self.checkout / "tools/link-install.py"
         link.write_text(link.read_text() + "\n# worktree edit\n")
-        self.assertEqual(ran(), {"smoke", "host"})
+        # 启动件渲染入口变化同时命中安装器与其插件消费者。
+        self.assertEqual(ran(), {"smoke", "host", "setup"})
         self.git("add", "tools/link-install.py")
-        self.assertEqual(ran(), {"smoke", "host"})
+        self.assertEqual(ran(), {"smoke", "host", "setup"})
 
 
     PASEO_SOURCE = ("--ends", "codex", "--codex-global-source", "paseo-append-system-prompt")
@@ -1625,15 +1630,25 @@ class NativeRoleTest(unittest.TestCase):
         self.git(checkout, "add", ".")
         self.git(checkout, "-c", "user.name=t", "-c", "user.email=t@local", "commit", "-qm", message)
 
-    def make_site(self, distinct_blobs):
+    @staticmethod
+    def fixture_inputs():
+        """安装器校验真正读取的输入：登记源文件与两个工具文件，不含整目录副本。"""
+        registry = json.loads((ROOT / "tools/sync-targets.json").read_bytes())
+        return sorted({obj["source"] for obj in registry["objects"]}
+                      | {"tools/link-install.py", "tools/sync-targets.json"})
+
+    def make_site(self, distinct_blobs, source=ROOT):
         """合成夹具：O 提交（旧登记）→ 已接管现场 → next 分支 N 提交（新登记）。
 
         distinct_blobs=True 时 N 的工具字节与 O 不同，用来演练跨 blob 绑定；不是历史快照。
+        只复制登记源与工具文件；source 可指向带合成 node_modules 的轻量树，证明不会被复制。
         """
         checkout = self.root / "checkout"
         checkout.mkdir()
-        for name in ("skills", "prompt", "subagents", "tools"):
-            shutil.copytree(ROOT / name, checkout / name)
+        for relative in self.fixture_inputs():
+            destination = checkout / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / relative, destination)
         registry = json.loads((ROOT / "tools/sync-targets.json").read_bytes())
         for obj in registry["objects"]:
             if obj["id"] in ("subagents/LENS.md", "subagents/FORGE.md"):
@@ -1771,6 +1786,47 @@ class NativeRoleTest(unittest.TestCase):
         report = json.loads(blocked.stdout)
         self.assertEqual((blocked.returncode, report["status"]), (2, "blocked"))
         self.assertEqual(forge.read_bytes(), before)
+
+    def test_fixture_skips_dependency_dirs_on_real_risk_paths(self):
+        """旧夹具复制整个 tools/，风险路径是两个插件的 node_modules；合成依赖不得进入候选。"""
+        source = self.root / "source-with-deps"
+        for relative in self.fixture_inputs():
+            destination = source / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, destination)
+        risky = []
+        for plugin in ("paseo-agent-setup", "paseo-tools"):
+            marker = source / "tools" / plugin / "node_modules/synthetic-dependency/index.js"
+            marker.parent.mkdir(parents=True)
+            marker.write_bytes(b"module.exports = 'SYNTHETIC-DEPENDENCY-MARKER';\n")
+            risky.append(("tools", plugin, "node_modules"))
+        # 负控：旧夹具整目录复制 tools/，同一断言会命中；证明该路径确是被复制的风险面。
+        legacy = self.root / "legacy-copy"
+        shutil.copytree(source / "tools", legacy / "tools")
+        for parts in risky:
+            self.assertTrue((legacy.joinpath(*parts)).exists())
+        checkout, copy, layout, old, new, blobs = self.make_site(distinct_blobs=False, source=source)
+        for parts in risky:
+            self.assertFalse(checkout.joinpath(*parts).exists())
+        run = self.admission(copy, checkout, layout, new, blobs)
+        report = json.loads(run.stdout)
+        self.assertEqual((run.returncode, report["status"], report["errors"]), (0, "match", []))
+        # 真实风险面：候选检出已装依赖时，登记输入集也不得包含它们；否则同一夹具会带进临时检出。
+        installed = [parts for parts in (("tools", "paseo-agent-setup", "node_modules"),
+                                         ("tools", "paseo-tools", "node_modules"))
+                     if ROOT.joinpath(*parts).is_dir()]
+        for parts in installed:
+            prefix = "/".join(parts) + "/"
+            self.assertFalse([r for r in self.fixture_inputs() if r.startswith(prefix)],
+                             "登记输入集包含 %s" % prefix)
+        if installed:
+            real = self.root / "real-source"
+            for relative in self.fixture_inputs():
+                destination = real / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / relative, destination)
+            for parts in installed:
+                self.assertFalse(real.joinpath(*parts).exists())
 
     def test_registration_ignores_tables_inside_multiline_strings(self):
         config = self.codex / "config.toml"

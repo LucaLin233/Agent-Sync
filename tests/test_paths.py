@@ -12,6 +12,8 @@ PATHS_RULES = (
     # host 只覆盖安装器及其真实消费者：安装器、登记、生成入口、宿主配置样例和选路/CI 容器。
     # 运行端专题文档与平台/插件 README 不被 test-link-install.py 读取，改动回到 smoke；
     # platforms/paseo/ 不再整体命中，目录适配器另由 codex-catalog 规则覆盖。
+    # 安装器复制整个 prompt/ 目录（含未来文件），所以 prompt/* 仍留在 host；
+    # 插件的 prompt 消费收窄到实际读取的 prompt/LUNO.md。
     (('tools/link-install.py', 'tests/test-link-install.py', 'tools/sync-targets.json',
       'prompt/*', 'subagents/*', 'paseo.json', 'platforms/paseo/config.example.json',
       'tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
@@ -25,8 +27,10 @@ PATHS_RULES = (
     (('tools/check-rules.py', 'tools/sync-targets.json',
       'tests/test-check-rules.sh'),
      ('group', 'gate'), '结构守卫或边登记 → gate'),
+    # 正文契约测试直接导入 tools/body_contract.py：实现变更保留直测，另由后面的
+    # Minis 验收规则同时命中；只有测试文件本身改动才只跑 body。
     (('tools/body_contract.py', 'tests/test-body-contract.py'),
-     ('case', 'test-body-contract.py'), '正文契约及既有用例 → body'),
+     ('case', 'test-body-contract.py'), '正文契约测试与实现直测 → body'),
     (('skills/luno-surge/*', 'tools/package_release.py', 'tools/sync-targets.json', 'tests/test-surge-package.py'),
      ('case', 'test-surge-package.py'), 'Surge 包内文件、登记或包态测试 → surge 包态'),
     (('skills/luno-surge/scripts/*', 'tools/package_release.py', 'tests/test-surge-scripts.py'),
@@ -68,10 +72,13 @@ PATHS_RULES = (
       'tools/paseo-tools/shared/*', 'tools/paseo-tools/test/*',
       'tests/test-paseo-tools.sh'),
      ('case', 'test-paseo-tools.sh'), 'Paseo 工具箱插件源码、清单或测试 → 插件（tools）'),
-    # 插件测试真实读取 prompt/LUNO.md 与 skills/<name>/SKILL.md（索引与正文消费），这些源变化须命中。
-    (('prompt/*', 'skills/*/SKILL.md'),
-     ('case', 'test-paseo-agent-setup.sh'), '共享提示词或技能入口被插件测试消费 → 插件（agent-setup）'),
-    (('tools/body_contract.py', 'tests/test-body-contract.py'),
+    # 插件测试只真实读取 prompt/LUNO.md 与 skills/<name>/SKILL.md；安装器复制整个 prompt/
+    # 目录（含未来文件），故 prompt/* 只保留给 host，插件收窄到实际读取的 LUNO.md。
+    # 插件测试还用 link-install.py --render-paseo-startup-artifact 生成真实启动件，
+    # 该入口变化须触发这条跨语言集成回归。
+    (('prompt/LUNO.md', 'skills/*/SKILL.md', 'tools/link-install.py'),
+     ('case', 'test-paseo-agent-setup.sh'), '共享提示词、技能入口或启动件渲染被插件测试消费 → 插件（agent-setup）'),
+    (('tools/body_contract.py',),
      ('case', 'test-minis-verify.py'), '正文契约变更 → Minis 验收消费者'),
     (('tools/sync-targets.json',),
      ('case', 'test-minis-verify.py'), '对象登记变更 → Minis 验收消费者'),
