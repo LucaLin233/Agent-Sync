@@ -87,6 +87,14 @@ export const FOOTER_LABELED_COL_PAD_X = 8;
  */
 export const FOOTER_TEXT_FALLBACK = 46;
 
+/**
+ * Paseo 0.20.0 hands plugin popovers a raw bounded canvas: no host padding and
+ * no host scroll. The panel supplies this 12 DP inset and its own scroller; the
+ * host still owns the height cap (440 DP wide, 80% sheet on compact), so the
+ * body uses flex sizing rather than guessing that cap here.
+ */
+export const POPOVER_PADDING = 12;
+
 export type FooterMode = "row" | "stacked" | "content";
 export type FooterTail = "none" | "time" | "network";
 
