@@ -1019,26 +1019,52 @@ test("path cache keeps a negative lookup for 30s and sweeps expired cold keys on
   assert.ok(readdirs > 0);
 });
 
-test("same-key concurrent reads share one in-flight aggregation", async (t) => {
+test("same-key concurrent reads reuse the in-flight workspace aggregate", async (t) => {
   clearCumulativeCaches();
   const root = await makeRoot(t);
   const a = uuid(1);
   await writeSession(root, a, [token(100, 50)]);
-  let opens = 0;
+
+  // The first request resolves its agent, then waits inside the rollout open.
+  // The workspace in-flight entry is registered before that wait.
+  let openCount = 0;
+  let openEntered;
+  const openEnteredPromise = new Promise((resolve) => { openEntered = resolve; });
+  let releaseOpen;
+  const openGate = new Promise((resolve) => { releaseOpen = resolve; });
   const open = fs.open.bind(fs);
   t.mock.method(fs, "open", async (...args) => {
-    opens += 1;
+    openCount += 1;
+    openEntered();
+    await openGate;
     return open(...args);
   });
-  const paseo = paseoFor([snapshot("agent-a", a)]);
+
+  let refreshes = 0;
+  const paseo = {
+    agents: {
+      ref() {
+        refreshes += 1;
+        return { refresh: async () => snapshot("agent-a", a) };
+      },
+    },
+  };
   const options = { codexHome: root, workspaceIds: [WS] };
-  const [first, second] = await Promise.all([
-    collectCumulativeUsage({ workspaceId: WS, agentIds: ["agent-a"] }, paseo, options),
-    collectCumulativeUsage({ workspaceId: WS, agentIds: ["agent-a"] }, paseo, options),
-  ]);
-  assert.deepEqual(first, second);
+  const firstRequest = collectCumulativeUsage({ workspaceId: WS, agentIds: ["agent-a"] }, paseo, options);
+  await openEnteredPromise;
+
+  // This request arrives after the first aggregation started but before it
+  // finished. Its key is identical, so it must join the in-flight promise.
+  const secondRequest = collectCumulativeUsage({ workspaceId: WS, agentIds: ["agent-a"] }, paseo, options);
+  // Let the second request reach its cache/in-flight check without a timer.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(refreshes, 2, "both requests resolved their own agent before the cache check");
+  assert.equal(openCount, 1, "the second request joined instead of starting its own rollout read");
+
+  releaseOpen();
+  const [first, second] = await Promise.all([firstRequest, secondRequest]);
+  assert.strictEqual(second, first, "both callers received the one workspace aggregate");
   assert.equal(first.inputTokens, 100);
-  assert.equal(opens, 1, "both callers awaited the same rollout read");
 });
 
 test("path cache keeps at most 512 distinct lookups and evicts the earliest", async (t) => {

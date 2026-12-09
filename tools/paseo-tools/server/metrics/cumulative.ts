@@ -163,10 +163,6 @@ class BoundedTtlCache<K, V> {
     this.entries.set(key, { at: now, value });
   }
 
-  delete(key: K): boolean {
-    return this.entries.delete(key);
-  }
-
   clear(): void {
     this.entries.clear();
     this.nextSweepAt = 0;
