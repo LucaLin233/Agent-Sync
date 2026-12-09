@@ -5,7 +5,7 @@ import {
   useRpc,
   useSettings,
 } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState, Pressable, Text, View, useWindowDimensions } from "react-native";
 import { hostResourcesRpc, type HostResources } from "../../shared/monitor/contract.ts";
@@ -17,7 +17,14 @@ import {
   seriesPeak,
   type SeriesRun,
 } from "../../shared/monitor/history.ts";
-import { chooseFooterPlan, FOOTER_HEIGHT, FOOTER_LABEL_FALLBACK, FOOTER_TOUCH_TRACK_HEIGHT, FOOTER_TRACK_HEIGHT } from "../../shared/monitor/layout.ts";
+import {
+  chooseFooterPlan,
+  FOOTER_HEIGHT,
+  FOOTER_LABEL_FALLBACK,
+  FOOTER_TOUCH_TRACK_HEIGHT,
+  FOOTER_TRACK_HEIGHT,
+  POPOVER_PADDING,
+} from "../../shared/monitor/layout.ts";
 import { DEFAULT_SETTINGS, monitorSettings } from "../../shared/monitor/settings.ts";
 import { bytesText, loadText, percentText, rateText, shortRate, timeText, uptimeText } from "./format.ts";
 import { PanelHeader, QuietButton, SectionBar, Feedback } from "../ui/parts";
@@ -566,12 +573,12 @@ function rateParts(value: number | null | undefined): { reading: string; unit: s
  * charts and the sampling-basis notes are folded so the first screen stays
  * short; opening a disclosure never changes the host's shrink/grow.
  *
- * The host wrapper (PluginPopoverSurface -> MenuSurface) owns the only scroll
- * area and caps this content at minWidth 280 / maxWidth 420 / maxHeight 440 DP.
- * The body sets no height of its own: the surface measures the content and
- * closes at its natural height, only clamping (and scrolling) once an opened
- * disclosure exceeds the cap. A nested ScrollView would add a second scrollbar,
- * so the body stays plain content.
+ * Paseo 0.20.0 hands plugins a raw bounded canvas: no outer padding and no
+ * host scroll (PluginPopoverSurface passes scrollable={false}). The panel owns
+ * the 12 DP inset and one SDK ScrollView; the host keeps the height cap (440 DP
+ * wide, 80% sheet on compact). The scroller grows with its content and shrinks
+ * inside that cap, so a collapsed panel hugs its rows and an opened disclosure
+ * scrolls to the trends, disk rows and sampling notes instead of clipping.
  */
 function Popover({ theme, host, layout, close }: PluginPopoverProps) {
   const colors = toolboxColors(theme.colors);
@@ -635,21 +642,25 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
   const cpu = percentText(value?.cpuPercent);
   const memory = percentText(value?.memoryPercent);
   const disk = percentText(diskTotal?.percent);
-  // The host owns the frame: it measures this content, caps the desktop surface
-  // at 440 DP and clamps to the viewport on its own. The plugin sets no
-  // minHeight, so a collapsed popover closes right after the last row with only
-  // the host's own padding; an opened disclosure may exceed the cap and then
-  // scrolls in the host's single scroll area.
+  // No height is guessed here: the host bounds the canvas (440 DP wide, 80%
+  // sheet on compact). The scroller takes its content height while it fits and
+  // shrinks inside the host's cap when an opened disclosure exceeds it.
+  // minHeight: 0 is the SDK's documented raw-canvas contract, so flex children
+  // can shrink; compact keeps its 12 DP inset on every edge of the sheet body.
   const rootStyle = {
     width: "100%" as const,
     maxWidth: 400,
     alignSelf: "stretch" as const,
-    // 6 DP between groups: the same rhythm as the usage panel's sections.
-    gap: 6,
+    flexGrow: 0,
+    flexShrink: 1,
+    minHeight: 0,
   };
+  // 6 DP between groups: the same rhythm as the usage panel's sections; the
+  // 12 DP inset is ours because 0.20.0 no longer supplies one.
+  const bodyStyle = { gap: 6, padding: POPOVER_PADDING };
 
   return (
-    <View style={rootStyle}>
+    <ScrollView style={rootStyle} contentContainerStyle={bodyStyle}>
       <PanelHeader
         title="宿主机资源"
         entry={host.label}
@@ -790,7 +801,7 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
         txRuns={txRuns}
         networkPeak={networkPeak}
       />
-    </View>
+    </ScrollView>
   );
 }
 

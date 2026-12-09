@@ -99,8 +99,12 @@ test("the popover is the cards.html host panel, not four stacked full cards", ()
   assert.match(source, /function HostDetails/);
   assert.match(source, /展开近 3 分钟趋势、磁盘明细与采样口径/);
   assert.match(source, /accessibilityState=\{\{ expanded: detailsOpen \}\}/);
-  // The host surface owns the only scroll area; the plugin never nests one.
-  assert.doesNotMatch(source, /<ScrollView/);
+  // Paseo 0.20.0 removed the host scroll and the 12 DP inset, so the panel
+  // owns exactly one scroller and its own padding.
+  assert.equal(source.match(/<ScrollView/g)?.length, 1);
+  assert.match(source, /import \{ Icon, ScrollView \} from "@getpaseo\/plugin\/client\/ui";/);
+  assert.match(source, /<ScrollView style=\{rootStyle\} contentContainerStyle=\{bodyStyle\}>/);
+  assert.match(source, /padding: POPOVER_PADDING/);
   assert.match(source, /maxWidth: 400/);
   assert.match(source, /width: "100%"/);
 });
@@ -157,19 +161,24 @@ test("the network summary track is a fixed 1 Gbps linear scale; the trend keeps 
   assert.match(source, /const upParts = rateParts\(value\?\.network\?\.txBytesPerSecond\)/);
 });
 
-test("the popover sets no height of its own and lets the host measure it", () => {
+test("the popover lets the host bound it and never fixes its own height", () => {
   // A forced minHeight (412 DP) padded a ~396 DP body out to the cap and left a
   // visible tail plus a scrollbar; the root now closes at its content height.
   assert.doesNotMatch(source, /HOST_POPOVER_MIN_HEIGHT/);
-  const root = source.slice(source.indexOf("const rootStyle"), source.indexOf("return (\n    <View style={rootStyle}>"));
+  const root = source.slice(source.indexOf("const rootStyle"), source.indexOf("const bodyStyle"));
   const rootKeys = root.replace(/\/\/[^\n]*/g, "");
-  assert.doesNotMatch(rootKeys, /minHeight|\bheight\b/);
+  // minHeight: 0 only lets the flex child shrink inside the host cap; a numeric
+  // minHeight or any fixed height would re-create the old padded-out body.
+  assert.doesNotMatch(rootKeys, /minHeight:\s*(?!0\b)\d/);
+  assert.doesNotMatch(rootKeys, /(^|[\s{,])height:/);
   assert.match(rootKeys, /maxWidth: 400/);
-  // The host cap and single scroll area still come from the installed client:
-  // PluginPopoverSurface -> MenuSurface({ maxHeight: 440, scrollable: true }).
-  assert.match(source, /maxHeight 440 DP/);
-  assert.match(source, /owns the only scroll/);
-  assert.doesNotMatch(source, /<ScrollView/);
+  // 0.20.0 passes scrollable={false} and no padding, so the panel supplies the
+  // inset and the scroller. The host still bounds the canvas; the plugin must
+  // not duplicate that cap with a guessed maxHeight.
+  assert.doesNotMatch(source, /popoverBodyMaxHeight|windowHeight/);
+  assert.match(source, /padding: POPOVER_PADDING/);
+  assert.match(source, /flexShrink: 1/);
+  assert.match(source, /minHeight: 0/);
 });
 
 test("host popover hierarchy: shared header, no repeated strip, cards, process card, labelled trends", () => {
