@@ -9,7 +9,8 @@ import { TYPE, type ToolboxColors, withAlpha } from "./toolbox";
  */
 
 export function PanelHeader({ title, entry, status, actions, colors, compact }: {
-  title: string;
+  /** Omitted when the host already titles the surface, as a compact sheet does. */
+  title?: string;
   entry: string;
   status?: { label: string; tone: string; plate?: string; text?: string };
   /** Quiet controls that belong beside the status, e.g. refresh. */
@@ -25,9 +26,11 @@ export function PanelHeader({ title, entry, status, actions, colors, compact }: 
   return (
     <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
       <View style={{ flexShrink: 1, minWidth: 0, gap: 2 }}>
-        <Text style={{ color: colors.foreground, fontSize: compact ? 18 : TYPE.title, lineHeight: compact ? 26 : 24, fontWeight: "600" }}>
-          {title}
-        </Text>
+        {title ? (
+          <Text style={{ color: colors.foreground, fontSize: compact ? 18 : TYPE.title, lineHeight: compact ? 26 : 24, fontWeight: "600" }}>
+            {title}
+          </Text>
+        ) : null}
         <Text style={{ color: colors.foregroundMuted, fontSize: TYPE.xs, lineHeight: 18 }}>{entry}</Text>
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
