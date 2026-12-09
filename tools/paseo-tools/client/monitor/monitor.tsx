@@ -646,10 +646,12 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
   // sheet on compact). The scroller takes its content height while it fits and
   // shrinks inside the host's cap when an opened disclosure exceeds it.
   // minHeight: 0 is the SDK's documented raw-canvas contract, so flex children
-  // can shrink; compact keeps its 12 DP inset on every edge of the sheet body.
+  // can shrink. On compact the host sheet already bounds the width, so the panel
+  // fills it instead of sitting left-aligned inside a 400 DP cap; the 12 DP
+  // inset stays symmetric on every edge of the sheet body.
   const rootStyle = {
     width: "100%" as const,
-    maxWidth: 400,
+    maxWidth: layout.compact ? undefined : 400,
     alignSelf: "stretch" as const,
     flexGrow: 0,
     flexShrink: 1,
@@ -661,8 +663,10 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
 
   return (
     <ScrollView style={rootStyle} contentContainerStyle={bodyStyle}>
+      {/* A compact sheet already carries the sidebar item title in its host
+          header; only the anchored desktop popover needs the title here. */}
       <PanelHeader
-        title="宿主机资源"
+        title={layout.compact ? undefined : "宿主机资源"}
         entry={host.label}
         colors={colors}
         compact={layout.compact}
