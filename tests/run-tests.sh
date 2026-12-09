@@ -18,7 +18,7 @@
 #   CCHP 会话复用工具或自检 → cchp
 #   观测台窄入口工具或测试 → observatory
 #   结构守卫或边登记 → gate
-#   正文契约测试 → body
+#   正文契约测试与实现直测 → body
 #   Surge 包内文件、登记或包态测试 → surge 包态
 #   Surge 脚本或脚本测试 → surge 脚本
 #   脱敏实现与读取模板 → privacy

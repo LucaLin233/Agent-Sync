@@ -144,9 +144,9 @@ check('select：插件 README、平台说明与运行端专题文档只 smoke',a
 check('select：目录适配器只命中 catalog，不误触 host',P.select(['platforms/paseo/codex-catalog/catalog-server.mjs'])==[['smoke'],['case','catalog-server.mjs']])
 check('select：真实 prompt 命中插件与 host 两个消费者',P.select(['prompt/LUNO.md'])==[['smoke'],['case','test-link-install.py'],['case','test-paseo-agent-setup.sh']])
 check('select：prompt 下非 LUNO 文件只命中安装器整目录复制',P.select(['prompt/OTHER.md'])==[['smoke'],['case','test-link-install.py']])
-check('select：正文契约测试与实现变更各自命中',
-      P.select(['tests/test-body-contract.py'])==[['smoke'],['case','test-body-contract.py']]
-      and P.select(['tools/body_contract.py'])==[['smoke'],['case','test-minis-verify.py']])
+check('select：实现变更保留正文直测并加 Minis 验收，测试改动只跑 body',
+      P.select(['tools/body_contract.py'])==[['smoke'],['case','test-body-contract.py'],['case','test-minis-verify.py']]
+      and P.select(['tests/test-body-contract.py'])==[['smoke'],['case','test-body-contract.py']])
 check('select：安装器变更触发 agent-setup 新集成回归',
       P.select(['tools/link-install.py'])==[['smoke'],['case','test-link-install.py'],['case','test-paseo-agent-setup.sh']]
       and P.select(['tools/paseo-agent-setup/test/shared.test.mjs'])==[['smoke'],['case','test-paseo-agent-setup.sh']])

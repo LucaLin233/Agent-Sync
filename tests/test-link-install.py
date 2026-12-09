@@ -1787,23 +1787,46 @@ class NativeRoleTest(unittest.TestCase):
         self.assertEqual((blocked.returncode, report["status"]), (2, "blocked"))
         self.assertEqual(forge.read_bytes(), before)
 
-    def test_fixture_copies_only_registered_inputs_despite_synthetic_node_modules(self):
-        """夹具只取登记源与两个工具文件：合成 node_modules 不进入候选，正常入口仍 match。"""
+    def test_fixture_skips_dependency_dirs_on_real_risk_paths(self):
+        """旧夹具复制整个 tools/，风险路径是两个插件的 node_modules；合成依赖不得进入候选。"""
         source = self.root / "source-with-deps"
         for relative in self.fixture_inputs():
             destination = source / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, destination)
-        marker = source / "node_modules/synthetic-dependency/index.js"
-        marker.parent.mkdir(parents=True)
-        marker.write_bytes(b"module.exports = 'SYNTHETIC-DEPENDENCY-MARKER';\n")
+        risky = []
+        for plugin in ("paseo-agent-setup", "paseo-tools"):
+            marker = source / "tools" / plugin / "node_modules/synthetic-dependency/index.js"
+            marker.parent.mkdir(parents=True)
+            marker.write_bytes(b"module.exports = 'SYNTHETIC-DEPENDENCY-MARKER';\n")
+            risky.append(("tools", plugin, "node_modules"))
+        # 负控：旧夹具整目录复制 tools/，同一断言会命中；证明该路径确是被复制的风险面。
+        legacy = self.root / "legacy-copy"
+        shutil.copytree(source / "tools", legacy / "tools")
+        for parts in risky:
+            self.assertTrue((legacy.joinpath(*parts)).exists())
         checkout, copy, layout, old, new, blobs = self.make_site(distinct_blobs=False, source=source)
-        self.assertFalse((checkout / "node_modules").exists())
-        self.assertFalse((checkout / "tools/paseo-tools").exists())
+        for parts in risky:
+            self.assertFalse(checkout.joinpath(*parts).exists())
         run = self.admission(copy, checkout, layout, new, blobs)
         report = json.loads(run.stdout)
         self.assertEqual((run.returncode, report["status"], report["errors"]), (0, "match", []))
-        self.assertNotIn("SYNTHETIC-DEPENDENCY-MARKER", json.dumps(report))
+        # 真实风险面：候选检出已装依赖时，登记输入集也不得包含它们；否则同一夹具会带进临时检出。
+        installed = [parts for parts in (("tools", "paseo-agent-setup", "node_modules"),
+                                         ("tools", "paseo-tools", "node_modules"))
+                     if ROOT.joinpath(*parts).is_dir()]
+        for parts in installed:
+            prefix = "/".join(parts) + "/"
+            self.assertFalse([r for r in self.fixture_inputs() if r.startswith(prefix)],
+                             "登记输入集包含 %s" % prefix)
+        if installed:
+            real = self.root / "real-source"
+            for relative in self.fixture_inputs():
+                destination = real / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / relative, destination)
+            for parts in installed:
+                self.assertFalse(real.joinpath(*parts).exists())
 
     def test_registration_ignores_tables_inside_multiline_strings(self):
         config = self.codex / "config.toml"

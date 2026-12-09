@@ -27,9 +27,10 @@ PATHS_RULES = (
     (('tools/check-rules.py', 'tools/sync-targets.json',
       'tests/test-check-rules.sh'),
      ('group', 'gate'), '结构守卫或边登记 → gate'),
-    # 正文契约测试直接导入 tools/body_contract.py；实现变更另跑 Minis 验收。
-    (('tests/test-body-contract.py',),
-     ('case', 'test-body-contract.py'), '正文契约测试 → body'),
+    # 正文契约测试直接导入 tools/body_contract.py：实现变更保留直测，另由后面的
+    # Minis 验收规则同时命中；只有测试文件本身改动才只跑 body。
+    (('tools/body_contract.py', 'tests/test-body-contract.py'),
+     ('case', 'test-body-contract.py'), '正文契约测试与实现直测 → body'),
     (('skills/luno-surge/*', 'tools/package_release.py', 'tools/sync-targets.json', 'tests/test-surge-package.py'),
      ('case', 'test-surge-package.py'), 'Surge 包内文件、登记或包态测试 → surge 包态'),
     (('skills/luno-surge/scripts/*', 'tools/package_release.py', 'tests/test-surge-scripts.py'),
