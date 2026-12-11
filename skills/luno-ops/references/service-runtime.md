@@ -26,7 +26,7 @@
 ## Compose 与网络暴露
 
 - 支持 Compose 就用 `docker compose`，不擅自迁移到 systemd（系统服务除外）。Compose 服务优先走内网：不发布端口或只绑 `127.0.0.1`（指请求发起端所在的命名空间），容器之间用服务名互通，管理端口不对外。
-- **带一次性迁移服务（one-shot migrate）的 Compose 项目**：watchtower 这类单容器更新器只重建镜像变了的那个容器，不会重跑一次性服务。所以要先确认应用容器自己会先跑迁移（例如 entrypoint 先 migrate 再 exec 主进程；watchtower 克隆的是容器自身的 Entrypoint/Cmd，这种写法能覆盖自动更新）。否则改用 `docker compose pull` → `docker compose stop <app>` → `docker compose up -d`，并用应用自带的状态命令核对 schema 版本和健康检查。
+- **带一次性迁移服务（one-shot migrate）的 Compose 项目**：watchtower 这类单容器更新器默认只重建镜像变了的运行中容器，不会重跑已退出的一次性服务。先核实更新器能否重建已退出的迁移容器，以及它是否按项目需要保证迁移与应用的启动顺序和等待。无法保证、且项目官方允许应用进程持有迁移所需权限并自行迁移时，才可依赖应用容器先迁移再 exec 主进程（watchtower 克隆容器自身的 Entrypoint/Cmd，这种写法能覆盖自动更新）；官方要求迁移独立、应用不得持有数据库属主密码时，不得把迁移并入应用启动命令，按该项目特例处理，见 `luno-platform/references/cchp.md`〈部署与升级〉。否则保留手动 Compose 流程：`docker compose pull` → `docker compose stop <app>` → `docker compose up -d`，并用应用自带的状态命令核对 schema 版本和健康检查。
 <!-- END service-runtime -->
 
 <a id="branch-remote-files-backup"></a>
