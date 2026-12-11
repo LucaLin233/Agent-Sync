@@ -34,7 +34,7 @@ Docker Compose 部署按[官方说明](https://cch-plus.com/zh-CN/docs/installat
 
 使用 PgDog 或 PgBouncer 连接池部署时，`DATABASE_DIRECT_URL` 必须直连 PostgreSQL 实例；原本已直连且未配置该项的不额外设置。v1.0.19 起网关与控制面在启动时校验该地址，误经连接池会拒绝运行。
 
-自动更新用官方 Watchtower 叠加文件：`migrate` 与 `cchp` 在同一 scope，同时开启 `WATCHTOWER_INCLUDE_STOPPED` 与 `WATCHTOWER_REVIVE_STOPPED`，让已退出的 `migrate` 也用新镜像重跑。先后顺序来自 Watchtower 的依赖排序，不是 Docker Compose 原生 `service_completed_successfully` 的等待语义。启用前核对同一实例还管理哪些容器、哪些必须保持停止，以及实际依赖标签和作用域；只有确实存在需要隔离的管理策略时，才给 `migrate` 与 `cchp` 独立 scope 或独立 Watchtower 实例。验收分开核 `migrate` 的镜像与退出码、`cchp` 的 `/readyz`；目标镜像确有未应用的必需迁移时，只重建运行中容器的工具不会重跑已退出的 `migrate`，新的 `cchp` 会停在缺迁移的 503，此时不能凭旧的已退出 `migrate` 容器断定迁移未应用，要结合迁移账本与就绪状态判断。依赖检测见 [Watchtower linked containers](https://watchtower.nickfedor.com/v1.25.0/advanced-features/linked-containers)。
+自动更新用官方 Watchtower 叠加文件：`migrate` 与 `cchp` 在同一 scope，同时开启 `WATCHTOWER_INCLUDE_STOPPED` 与 `WATCHTOWER_REVIVE_STOPPED`，让已退出的 `migrate` 也用新镜像重跑。已有同 scope 的 Watchtower 实例时，官方叠加文件之外的另一条官方做法是给该实例补上这两个变量，并把 `migrate` 与 `cchp` 纳入同一 scope；Watchtower 保证的是依赖启动顺序，不能用它代替迁移成功验收。验收分开核 `migrate` 的镜像与退出码、`cchp` 的 `/readyz`；目标镜像确有未应用的必需迁移时，只重建运行中容器的工具不会重跑已退出的 `migrate`，`cchp` 可能已起进程但 `/readyz` 返回 503，此时不能凭旧的已退出 `migrate` 容器断定迁移未应用，要结合迁移账本与就绪状态判断。先后顺序不是 Docker Compose 原生 `service_completed_successfully` 的等待语义。启用前核对同一实例还管理哪些容器、哪些必须保持停止，以及实际依赖标签和作用域；只有确实存在需要隔离的管理策略时，才给 `migrate` 与 `cchp` 独立 scope 或独立 Watchtower 实例。隔离后，带 scope 的实例只管理本 scope 的容器，默认无 scope 的实例只管理无 scope 的容器，两者各自负责自己的范围。依赖检测见 [Watchtower linked containers](https://watchtower.nickfedor.com/v1.25.0/advanced-features/linked-containers)。
 
 升级到 [v1.0.19](https://cch-plus.com/zh-CN/release-notes/1.0.19) 后，HTTP 503 的 `20036`（`quota_state_unavailable`）、`20037`（`quota_state_timeout`）、`20038`（`token_verification_unavailable`）分别表示配额状态不可用、配额状态超时和密钥校验不可用，检查配额与鉴权存储及告警匹配，不归因上游故障 `20001`。外部监控若按 `20001` 或 `10016` 识别存储故障，应补充纳入这三个错误码。
 
@@ -66,7 +66,7 @@ Docker Compose 部署按[官方说明](https://cch-plus.com/zh-CN/docs/installat
 
 ## 创作与成本查询
 
-- **创作参考文件**：CLI v0.2.4 起 `cchp create generate` 用 `--reference` 直接随请求提交本地参考文件，`cchp create submit` 用 `--body-file` 配 `--form-file`；旧的单独上传和下载附件命令已移除。本地文件只在本地读取，并按原顺序作为 multipart 部件附上。失败后的重试是一次新的计费尝试，重试前按原顺序重新附上同一批本地文件，不假定服务端保留了上次上传。具体参数查当次 `cchp create --help`。
+- **创作参考文件**：CLI v0.2.4 起 `cchp create generate` 用 `--reference` 直接随请求提交本地参考文件，`cchp create submit` 用 `--body-file` 配 `--form-file`，`cchp create retry` 用 `--reference`；旧的单独上传和下载附件命令已移除。本地文件只在本地读取，并按原顺序作为 multipart 部件附上。失败后的重试是一次新的计费尝试，重试前按原顺序重新附上同一批本地文件，不假定服务端保留了上次上传。具体参数查当次 `cchp create --help`。
 - **成本与财务查询**：CLI v0.2.6 起，只读查询首选 `cchp provider-cost overview`（`provider_cost:read`）和 `cchp billing business-summary`（`finance_event:read`）。`cchp provider-cost read-account` 与 `cchp providers fetch-balance` 名字像读，实际是 POST、会调用上游并更新数据，须有相应的写授权才执行。两类口径分别按当次 `--help` 和 schema 确认，保留业务时区与可用范围，不把成本汇总和财务流水当成同一指标。
 
 ## 恢复与链路
