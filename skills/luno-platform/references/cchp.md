@@ -9,6 +9,7 @@ CCHP 任务先完整核读下列来源的官方技能入口和命中资源。官
 - 产品行为查[官网文档](https://cch-plus.com/zh-CN/docs/cli)与[发布说明](https://cch-plus.com/zh-CN/release-notes)。在本端安全和缓存写入授权允许时，可用 `cchp docs` 检索或阅读，引用公开原文。其他情形直读官网。只向官方公开站点发送公开术语或已知公开 URL，不得外发秘密、实例地址、内部 ID、内部字段值或请求内容。公开查询不运行 `status` 或 `login`。
 - CLI 资料查询从最外层使用无凭据的最小白名单，不读保存登录态。对有启动探测的版本，显式设 `CCHP_CREDENTIAL_STORE=file` 以跳过钥匙串探测。2026-11-23 在 Linux amd64 实测，不提供 `HOME` 或 `XDG_*` 时，显式设 `CCHP_CONFIG_DIR=/dev/null`、`CCHP_CACHE_DIR=/dev/null` 后，v0.2.0 与 v0.2.1 的 `version`、`schema` 均成功，v0.2.1 缺前两项会启动即报找不到配置或缓存目录。v0.2.1 的纯帮助、`skill show` 及 5 个引用文件也已在无凭据模式核对。2026-11-27 同法核对了 v0.2.2 的 `version`、`schema`、纯帮助、`skill show` 及 5 个引用文件；2026-12-04 同法核对了 v0.2.5 的同一组命令，内置规范为 v1.0.18。只对已确认无需真实目录的离线命令使用 `/dev/null`，`docs`、`cache` 和实际更新按各自目录、写入及授权要求处理。
 - `update --check --json` 只做公开版本检查，实际执行更新仍需授权。v0.2.1 在本机 direct 安装、2026-11-23 Linux amd64 实测退出 0，`check_only` 为 true、`updated` 为 false；`install_method` 为 `direct` 仅是该安装端的识别结果，不外推到其他安装方式。
+- CLI v0.2.4 起普通身份查询走 `getAccountWhoami`（`GET /api/account/whoami`），仅该请求返回 404 时回退旧服的 `getWhoami`；401/403 不回退，按认证或权限问题处理。v0.2.6 的内置规范标签为 `1.0.19`（不带 `v`），其官方技能入口与五份引用仍与 v0.2.5 逐字节相同，固定回退继续用 v0.2.5；新命令和契约按本机实际 CLI 版本的 `--help` 与 `cchp schema` 核对。
 - 实例版本、权限、生效值及其来源，只能在当次授权范围内取证；官网、发布说明和本机 schema 均不证明实例状态。
 
 ## 管理入口
@@ -23,11 +24,19 @@ CCHP 任务先完整核读下列来源的官方技能入口和命中资源。官
 
 官方的脱敏输出不替代总控的源头投影：按 schema、字段名、类型和元数据先确认非秘密白名单，嵌套字段也要限定；未知 data、审计 payload、规则值和 status 身份字段不得直接展示或先全量落盘再脱敏。分别捕获 stdout、stderr 和退出码。一次性秘密只经获准的 `--secret-out` 新文件交付，不读回内容；官方导入示例里的凭据文件不是本端可用的秘密来源。
 
+CLI v0.2.5 起，对 v1.0.18+ 的个人 LLM key，`cchp llm-tokens rotate` 只返回需要浏览器重新登录的用法错误，轮换改在浏览器完成；成员 key 轮换仍按〈安全与认证〉的授权与一次性秘密边界执行。
+
 CLI/spec 与服务端版本不同或未知不单独禁止操作；每个动作仍须取得可用的当前契约，不支持或契约不明就停止该项。管理 API 直连只用于已有具体 CLI 契约的同实例 HTTP 编排，须落实同等安全、权限及结果核验，不绕过人工或浏览器要求。
 
 ## 部署与升级
 
 Docker Compose 部署按[官方说明](https://cch-plus.com/zh-CN/docs/installation/docker-compose)执行，属主与运行角色保持隔离：`migrate` 是独立的一次性服务（`entrypoint=/usr/local/bin/migrate`、`command=apply`），用数据库属主密码执行迁移并重设受限运行角色的密码；`cchp` 只用该受限角色连接数据库，不把迁移写进 `cchp` 的启动命令。升级前先备份数据库和部署目录的 `.env`（含密钥，放受控位置、不展示内容），记下当前版本；更新 `compose.yml` 时只向 `.env` 补新增变量，不用新样例覆盖原文件，按目标版本发布说明和现场拓扑确定升级顺序，符合官方单机流程时沿用 `docker compose pull && docker compose stop cchp && docker compose up -d`。确认 `migrate` 为 `Exited (0)`、`cchp` 为 `healthy`。迁移只向前执行。旧版与迁移后的数据库不兼容时，按官方流程用升级前的备份恢复。
+
+使用 PgDog 或 PgBouncer 连接池部署时，`DATABASE_DIRECT_URL` 必须直连 PostgreSQL 实例；原本已直连且未配置该项的不额外设置。v1.0.19 起网关与控制面在启动时校验该地址，误经连接池会拒绝运行。
+
+自动更新用官方 Watchtower 叠加文件：`migrate` 与 `cchp` 在同一 scope，同时开启 `WATCHTOWER_INCLUDE_STOPPED` 与 `WATCHTOWER_REVIVE_STOPPED`，让已退出的 `migrate` 也用新镜像重跑。先后顺序来自 Watchtower 的依赖排序，不是 Docker Compose 原生 `service_completed_successfully` 的等待语义。启用前核对同一实例还管理哪些容器、哪些必须保持停止，以及实际依赖标签和作用域；只有确实存在需要隔离的管理策略时，才给 `migrate` 与 `cchp` 独立 scope 或独立 Watchtower 实例。验收分开核 `migrate` 的镜像与退出码、`cchp` 的 `/readyz`；目标镜像确有未应用的必需迁移时，只重建运行中容器的工具不会重跑已退出的 `migrate`，新的 `cchp` 会停在缺迁移的 503，此时不能凭旧的已退出 `migrate` 容器断定迁移未应用，要结合迁移账本与就绪状态判断。依赖检测见 [Watchtower linked containers](https://watchtower.nickfedor.com/v1.25.0/advanced-features/linked-containers)。
+
+升级到 [v1.0.19](https://cch-plus.com/zh-CN/release-notes/1.0.19) 后，HTTP 503 的 `20036`（`quota_state_unavailable`）、`20037`（`quota_state_timeout`）、`20038`（`token_verification_unavailable`）分别表示配额状态不可用、配额状态超时和密钥校验不可用，检查配额与鉴权存储及告警匹配，不归因上游故障 `20001`。外部监控若按 `20001` 或 `10016` 识别存储故障，应补充纳入这三个错误码。
 
 升级到 [v1.0.17](https://cch-plus.com/zh-CN/release-notes/1.0.17) 时，如使用新插件系统，须同批部署 `plugin-runner`（Compose 为 `cchp-plugin-runner`）。`media` 可选，未部署时图片原样转发。分离部署时 worker 不晚于网关升级。升级前核对旧插件依赖。自动执行的数据迁移会退役旧插件，移除相关覆写、设置、任务及自定义角色和管理令牌中的旧插件权限。`migrate contract` 会删除旧表并提高兼容性下限，须获授权且所有实例已升级到目标版本后才能执行。若错序导致计费调整失败，待所有 worker 升级后先用 `gateway billing usage-adjustments` 预览，获准补记时才加 `--apply`。
 
@@ -47,13 +56,18 @@ Docker Compose 部署按[官方说明](https://cch-plus.com/zh-CN/docs/installat
 - **名称与优先级**：key 名称用 `厂家-服务商`，不带数字；优先级 = 用户确定的名次 × 10 + 厂家位（DeepSeek=1、OpenAI=2、Claude=3、Gemini=4，名次从 1 开始）。增减服务商导致名次变化时，在授权内整体重排。这不证明调度行为。
 - **倍率**：新建 provider 的 `cost_multiplier_ppm` 设为 1000000（1.0），不回改已有 provider；人工倍率只在 key 层调整。固定 key 手设倍率时保留现行 `upstream_probe.ratio.key_denylist` 防覆盖策略；其他方式及名单优先关系按当次契约核实，不推定唯一办法。
 - **会话复用**：按实时优先级，优先级 1–9，以及 ≥10 且个位为 0 或 1 的 key（10、11、20、21……），在 `provider_key` 作用域显式设本级 `session.reuse_enabled=true`；其余 key（含 0、负数、12–19、22 等）显式设本级 `false`。停用但未撤销的 key 同样按上述优先级规则处理，不因停用一律关闭；撤销的 key 跳过。两类都写明确布尔值，不移除覆盖，不把无本级覆盖当作已关闭。写后回读本级值与生效值：两项均正确即一致；本级被上级阻断而任一项不符，或本级已正确但生效值不符，则报告人工处理，不强行改写；先核 provider × key 的组合，不假定下级 true 能抵消上级 false。
-- **密钥管理入口**：控制台在供应商密钥的新增/编辑对话框设置会话复用（新增时展开 **更多设置** → **会话复用**，编辑时在 **会话复用** 分区，可选 **开启 / 关闭 / 继承上层** [v1.0.16+]），见[供应商密钥](https://cch-plus.com/zh-CN/docs/providers/keys#manage)。CLI 0.2.5（内置规范 v1.0.18）的 `updateProviderKey` 请求体仍无会话复用字段；该项用 `getConfigM2Page` 核对、`saveSystemConfig` 写入（scope=`provider_key:<id>`，body 的 `values` 写明确布尔），动手前按当次 `cchp schema` 复核 `saveSystemConfig` 与 `getConfigM2Page` 契约。
+- **密钥管理入口**：控制台在供应商密钥的新增/编辑对话框设置会话复用（新增时展开 **更多设置** → **会话复用**，编辑时在 **会话复用** 分区，可选 **开启 / 关闭 / 继承上层** [v1.0.16+]），见[供应商密钥](https://cch-plus.com/zh-CN/docs/providers/keys#manage)。CLI 0.2.5（内置规范 v1.0.18）与 0.2.6（内置规范 1.0.19）的 `updateProviderKey` 请求体仍无会话复用字段；该项用 `getConfigM2Page` 核对、`saveSystemConfig` 写入（scope=`provider_key:<id>`，body 的 `values` 写明确布尔），动手前按当次 `cchp schema` 复核 `saveSystemConfig` 与 `getConfigM2Page` 契约。
 - **供应商定时测活（v1.0.17–v1.0.18）**：升级会转换旧测活任务和设置。先用 `listProviderTestTasks` 查既有及迁移任务，再用 `getProviderTestTask` 核对详情，只维护归属已确认的任务。供应商有合格的启用 key 且确认没有对应任务时，才建一条。用 `listProviderTestKeyContexts` 查看各 key 的默认端点、模型和模板，再用 `listProviderTestTargetCandidates` 核实共同可用的模板、模型和目标资格。`createProviderTestTask` / `updateProviderTestTask` 均须提供 `name`、`cron`、`templateRef`、`modelName`、`prompts`，每条任务只用一个模型。每小时一次（`0 * * * *`），保持启用和不通知，用显式目标模式和 `selectedKeyIds` 选入该供应商下全部合格的启用 key。占位 key 替换真实秘密并启用后才加入。key 增减、启停或撤销后同步目标，回读任务及调度。所有合格目标之间没有共同可用的模板和模型组合、任务归属不明或出现新的取舍时，报告并停止相关写入。v1.0.18 起，定时测试跳过已撤销 key，继续探测由测试停用的 key，并在探测通过后自动重新启用；手动停用的 key 不受影响（[v1.0.18 发布说明](https://cch-plus.com/zh-CN/release-notes/1.0.18)）。维护 v1.0.18 的任务时先核对 `failurePolicy.probeAutoDisabledKeys`，保留任务已明确选择的行为；只有用户明确要求保持测试停用，才可设 `false` 并回读，不自行改写该字段或启用失败自动停用。不得自行拆任务、扩大目标、启用失败自动停用或立即运行测试。`upstream_probe` 单独用于余额与倍率探测。 [CLI 契约变更](https://github.com/CCH-HQ/cchp-cli/pull/14)
 - **撤销删除的引用清理**：只移除本次 key 在 `upstream_probe.ratio.key_denylist` 的 ID，或本次 provider 在 ratio/balance 的 `provider_denylist` 中的 ID，不清理历史失效项。两类名单不混用。
 
 ## 用量与配额
 
 用量报告同时给出原始 units 和按官方用量流程换算的 credit；查询限定组织、时间窗和条数，核时区，显式指定起止。写配额前核输入单位、精度及零/空值语义，不把 credit 直接填入 units；货币关系另核实例。
+
+## 创作与成本查询
+
+- **创作参考文件**：CLI v0.2.4 起 `cchp create generate` 用 `--reference` 直接随请求提交本地参考文件，`cchp create submit` 用 `--body-file` 配 `--form-file`；旧的单独上传和下载附件命令已移除。本地文件只在本地读取，并按原顺序作为 multipart 部件附上。失败后的重试是一次新的计费尝试，重试前按原顺序重新附上同一批本地文件，不假定服务端保留了上次上传。具体参数查当次 `cchp create --help`。
+- **成本与财务查询**：CLI v0.2.6 起，只读查询首选 `cchp provider-cost overview`（`provider_cost:read`）和 `cchp billing business-summary`（`finance_event:read`）。`cchp provider-cost read-account` 与 `cchp providers fetch-balance` 名字像读，实际是 POST、会调用上游并更新数据，须有相应的写授权才执行。两类口径分别按当次 `--help` 和 schema 确认，保留业务时区与可用范围，不把成本汇总和财务流水当成同一指标。
 
 ## 恢复与链路
 
