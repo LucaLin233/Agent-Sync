@@ -4,11 +4,11 @@
 <!-- BEGIN memory-common -->
 # LUNO｜经验与记忆纠错
 
-日志及未指定的其他记忆各端自持，不互导。Minis 的 `/var/minis/memory/GLOBAL.md` 只在 Minis 本端生效。私人追加提示词的唯一真源是经用户指定的主力 Paseo daemon 的 `daemon.appendSystemPrompt`，不从 Minis 或其他端复制，也不自动反向同步；字段维护、保存值回读、接收端验收和恢复按 `luno-core/references/sync.md`〔分支 sync-host〕及 `references/runtime-host.md`〈记忆入口〉；读取私人输入或核对字段时不以检索片段或摘要代替，也不导入原生记忆。宿主端历史安装器布局仍读取自己的本机私人输入（安装器相对布局为 `<安装根>/.luno/memory/GLOBAL.md`），不由本流程从 Minis 生成。目标独有修改或冲突即停。普通的事实或偏好纠正，以及已经定位的单次自验错误，直接给出更正、依据和适用范围，不因纠正本身加载维护资源；只有实际涉及记忆更正、整理、保存经验或实施经验固化时，才基于已授权的材料按维护资源分诊和处置。原因不明就不下定论，也不为凑字段新增记忆。
+日志及未指定的其他记忆各端自持，不互导。Minis 的 `/var/minis/memory/GLOBAL.md` 只在 Minis 本端生效。私人追加提示词的唯一真源是经用户指定的主力 Paseo daemon 的 `daemon.appendSystemPrompt`，不从 Minis 或其他端复制，也不自动反向同步；字段维护、保存值回读、接收端验收和恢复按 `luno-core/references/sync.md`〔分支 sync-host〕及 `references/runtime-host.md`〔分支 host〕的〈记忆入口〉；读取私人输入或核对字段时不以检索片段或摘要代替，也不导入原生记忆。宿主端历史安装器布局仍读取自己的本机私人输入（安装器相对布局为 `<安装根>/.luno/memory/GLOBAL.md`），不由本流程从 Minis 生成。目标独有修改或冲突即停。普通的事实或偏好纠正，以及已经定位的单次自验错误，直接给出更正、依据和适用范围，不因纠正本身加载维护资源；只有实际涉及记忆更正、整理、保存经验或实施经验固化时，才基于已授权的材料按维护资源分诊和处置。原因不明就不下定论，也不为凑字段新增记忆。
 
 ## 资源与触发
 
-纯检索记忆时，完整读取本分支及本端检索入口，不加载仅写入格式和容量维护。写入、整理或更正记忆，保存经验或实施经验固化，以及对这些动作做规划或审查之前，完整读取 `references/memory-common.md`〔分支 maintenance〕；检索中命中这些情形，或发现日志达到约 100 KiB、注入截断时，也须补读 maintenance 及其命中的 correction 分支。涉及 Minis 记忆日志的注入、截断或容量评估及相关建议或结论时，先读 maintenance，再读 `references/minis-memory.md`〔分支 minis-memory-injection〕。Minis 上第一次做记忆操作前，另完整读取 `references/minis-memory.md`〔分支 minis-memory〕 并按其〈Minis 记忆读写入口〉选定入口。宿主端（Codex）的记忆操作、规划或审查另完整读取 `references/runtime-host.md`〈记忆入口〉。
+纯检索记忆时，完整读取本分支及本端检索入口，不加载仅写入格式和容量维护。写入、整理或更正记忆，保存经验或实施经验固化，以及对这些动作做规划或审查之前，完整读取 `references/memory-common.md`〔分支 maintenance〕；检索中命中这些情形，或发现日志达到约 100 KiB、注入截断时，也须补读 maintenance 及其命中的 correction 分支。涉及 Minis 记忆日志的注入、截断或容量评估及相关建议或结论时，先读 maintenance，再读 `references/minis-memory.md`〔分支 minis-memory-injection〕。Minis 上第一次做记忆操作前，另完整读取 `references/minis-memory.md`〔分支 minis-memory〕 并按其〈Minis 记忆读写入口〉选定入口。宿主端（Codex 或 Claude Code）的经验日志检索、写入、更正或整理及其规划、审查，另完整读取 `references/runtime-host.md`〔分支 host-memory〕。
 
 ## 检索与采用
 

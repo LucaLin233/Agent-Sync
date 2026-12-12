@@ -11,8 +11,10 @@ description: 当前运行端（Minis、宿主端 Codex、Claude Code 及 paseo�
 中立规则按「当前端〈槽位〉」引用的本端机制包括派发通道、通用兜底、文件编辑、截断与压缩、临时目录、执行环境、秘密注入、技能根、工作副本、远端工作目录、连接清单、Surge 控制目标。按当前端完整读取对应资源：
 
 - Minis 端（本会话由 Minis App 启动，且至少一项 App 侧通道当次可调用：App 注入的 `/var/minis/` 会话目录、`minis-*` 或 `apple-*`；仅有同名目录可读不算）读 `references/runtime-minis.md`；执行位置、Shell、宿主、文件与网络各层证据按该资源〈执行环境〉核。
-- Codex 端（宿主为 Codex CLI）读 `references/runtime-codex.md` 和 `references/runtime-host.md`。
-- Claude Code 端（宿主为 Claude Code）读 `references/runtime-claude.md` 和 `references/runtime-host.md`。
+- Codex 端（宿主为 Codex CLI）读 `references/runtime-codex.md` 和 `references/runtime-host.md`〔分支 host〕。
+- Claude Code 端（宿主为 Claude Code）读 `references/runtime-claude.md`〔分支 claude〕 和 `references/runtime-host.md`〔分支 host〕。
+- Codex 或 Claude Code 端检索或写入宿主经验日志，或对其规划、审查前，另完整读取 `references/runtime-host.md`〔分支 host-memory〕。
+- Claude Code 端的安装器安装、同步、`CLAUDE.md` 渲染或角色启动核验前，另完整读取 `references/runtime-claude.md`〔分支 claude-install〕。
 - Codex 或 Claude Code 端通过 Paseo 派发、追问、处理子代理审批或核验角色前，完整读取 `references/runtime-paseo.md`〔分支 paseo-dispatch〕。
 - Paseo 的查询、管理、配置或恢复前，完整读取 `references/runtime-paseo.md`〔分支 paseo-operations〕。
 - Paseo 场景要交付或比较明确画板/可视化草图、线框、原型，或迭代已有画板时，完整读取 `references/runtime-paseo.md`〔分支 paseo-operations〕；纯文字方案取舍和按定稿实现不触发。
@@ -39,4 +41,4 @@ description: 当前运行端（Minis、宿主端 Codex、Claude Code 及 paseo�
 ## 处理记忆
 
 - 实际涉及记忆读写、检索、更正、整理，或确需保存经验、实施经验固化（包括非平台任务），先完整读取 `references/memory-common.md`〔分支 memory-common〕，再按原触发读取共同维护、纠正及本端资源。
-- Minis 与 Paseo 的 LUNO 主会话按端写入此类经验：Minis 按 `references/minis-memory.md`〔分支 minis-memory〕，Paseo 按 `references/runtime-host.md`〈记忆入口〉。
+- Minis 与 Paseo 的 LUNO 主会话按端写入此类经验：Minis 按 `references/minis-memory.md`〔分支 minis-memory〕，Paseo 按 `references/runtime-host.md`〔分支 host-memory〕。
