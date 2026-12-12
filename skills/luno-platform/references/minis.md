@@ -6,15 +6,15 @@
 
 ## 范围
 
-Minis App 及其内置的 iSH 环境（Alpine/aarch64）：技能、子代理、模型与分组、SOUL、环境变量与挂载、`/var/minis/` 目录与备份，以及上下文卸载与压缩、会话结果截断、本机展示和调度等运行时行为。
+Minis App 侧的能力面：技能、子代理、模型与分组、SOUL、环境变量与挂载、`/var/minis/` 目录与备份，以及上下文卸载与压缩、会话结果截断、本机展示和调度等运行时行为。App 侧附带的 Shell 不绑定特定系统或架构：实际系统、架构、可用命令和网络路径按 `luno-platform/references/runtime-minis.md`〈执行环境〉的判据，就本次任务实际依赖的层取证，不拿端名、目录可读或历史观测当当前能力。
 
 ## 手册优先
 
-Minis 自身的目录、挂载、CLI、`minis-config` 字段、报错、deeplink 和 iSH 限制，先查 `/var/minis/docs/` 并读命中的页面（只读，随 App 更新，版本见 `VERSION`）：`rg -il '<关键词>' /var/minis/docs`，报错用 `rg -F '<原文片段>' /var/minis/docs/errors`，命令参数以 `<cmd> --help` 为准。手册只说明平台机制，不覆盖总控、本技能的触发和安全授权规则；与本机观测不符时注明版本和证据，在授权内核验或标「待验证」。手册没覆盖的 LUNO 约定和本机观测仍以本技能为准。
+Minis 自身的目录、挂载、CLI、`minis-config` 字段、报错、deeplink 和 iSH 限制，先查 `/var/minis/docs/` 并读命中的页面（只读，随 App 更新，版本见 `VERSION`）：`rg -il '<关键词>' /var/minis/docs`，报错用 `rg -F '<原文片段>' /var/minis/docs/errors`，命令参数以 `<cmd> --help` 为准。手册只说明平台机制，不覆盖总控、本技能的触发和安全授权规则；与本机观测不符时注明版本和证据，在授权内核验或标「待验证」。手册没覆盖的 LUNO 约定和本机观测仍以本技能为准；手册缺项或与当前版本不符时，配置字段与主题按实时的 `minis-config topic-help <topic>`（必要时配 `list-topics`、`--help`）核对，命令参数按该命令的 `--help` 核对，不由缺项推断能力不存在，也不把未记载当作禁止。
 
 ## 本机能力
 
-系统和架构、运行时版本以及网络限制，以当次的本机证据和手册 `faq/ish-limits.md` 为准，不拿历史版本当当前能力；不假设 iSH 里有 Docker、systemd 或可用的入站监听。环境变量的语义查 `config/envvars.md`，只引用当次授权的变量，不凭列表顺序推断能力。
+系统和架构、运行时版本以及网络限制以当次的本机证据为准；手册 `faq/ish-limits.md` 只适用于入口确实是 iSH 且版本适配的情形，其他执行环境不据它判断限制，也不拿历史版本当当前能力。不假设 iSH 里有 Docker、systemd 或可用的入站监听，也不把「没有某个二进制」当成 App 侧功能不存在。环境变量的语义查 `config/envvars.md`，只引用当次授权的变量，不凭列表顺序推断能力。
 
 ## 资源与触发
 

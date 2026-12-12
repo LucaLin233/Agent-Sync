@@ -33,7 +33,7 @@ REQUIRED_LOADS = (('prompt/LUNO.md', 'luno-core'),
 # 改写判定时报必需加载降级；措辞有意改动时同步更新这里。
 REQUIRED_READS = (
     ('skills/luno-platform/SKILL.md', '按当前端完整读取对应资源：'),
-    ('skills/luno-platform/SKILL.md', 'Minis 端（App 内置 iSH，存在 `/var/minis`）读 `references/runtime-minis.md`'),
+    ('skills/luno-platform/SKILL.md', 'Minis 端（本会话由 Minis App 启动，且至少一项 App 侧通道当次可调用：App 注入的 `/var/minis/` 会话目录、`minis-*` 或 `apple-*`；仅有同名目录可读不算）读 `references/runtime-minis.md`'),
     ('skills/luno-platform/SKILL.md', 'Codex 端（宿主为 Codex CLI）读 `references/runtime-codex.md` 和 `references/runtime-host.md`'),
     ('skills/luno-platform/SKILL.md', 'Claude Code 端（宿主为 Claude Code）读 `references/runtime-claude.md` 和 `references/runtime-host.md`'),
     ('skills/luno-platform/SKILL.md', 'Codex 或 Claude Code 端通过 Paseo 派发、追问、处理子代理审批或核验角色前，'
