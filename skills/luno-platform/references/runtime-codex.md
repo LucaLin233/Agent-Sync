@@ -1,6 +1,6 @@
 # Codex 端运行适配
 
-本资源是 `luno-platform` 入口〈运行端〉在 Codex 端的槽位取值，与 `references/runtime-host.md` 合用；Paseo 派发与接续按 `luno-platform`〈运行端〉读对应分支。义务、授权和停止条件以引用处为准，本资源只给本端的机制和取值，不新增或放宽权限。
+本资源是 `luno-platform` 入口〈运行端〉在 Codex 端的槽位取值，与 `references/runtime-host.md`〔分支 host〕 合用；Paseo 派发与接续按 `luno-platform`〈运行端〉读对应分支。义务、授权和停止条件以引用处为准，本资源只给本端的机制和取值，不新增或放宽权限。
 
 本端全局常驻提示词位于实际 `$CODEX_HOME/AGENTS.md`（未设置 CODEX_HOME 时默认 `~/.codex/AGENTS.md`），默认由安装器把 `prompt/LUNO.md` 原文、一个 LF 和本机私人输入原文拼接生成；本机私人输入更新后须重新生成。显式选择 `--ends codex --codex-global-source paseo-append-system-prompt` 时，`AGENTS.md` 改由受管生成入口固定渲染：前置角色启动段并把 LUNO 职责段改为按当前角色适用；启动段先识别创建时注入的角色声明（角色 Profile 的一句公开声明，或正式 SDK 与原生角色注入的完整受管原文），并识别声明后空一行接角色正文的完整形态；注入 Profile 完整形态时 LENS、FORGE 以注入正文为准、不再另读原文，只有单句声明或角色行时才按路径读，LUNO 不重复适用文件内职责段；SDK 或原生注入的完整原文只用于识别角色，仍须完整读取角色原文并加载 `luno-core`。没有声明时才用首条精确角色行，冲突暂停依赖任务；私人追加提示词不再进入生成文件，改由指定 Paseo daemon 的 `daemon.appendSystemPrompt` 提供；该字段的接收范围、来源、授权、切换、回读、验收与恢复按 `luno-core/references/sync.md`〔分支 sync-host〕。角色 home 的 `AGENTS.md` 仍仅角色正文，运行时另收这段提示词；原生 CLI 不经该 daemon，不直接获得它，但若与 daemon 共用同一实际 `CODEX_HOME`，它会读到同一生成物，切换前核入口归属。`AGENTS.override.md` 优先于同目录的 `AGENTS.md`，存在时停止受管安装，不覆盖它。项目级指令另按 Codex 官方发现规则加载；文件一致不证明未被遮蔽、完整注入或实际行为一致。
 
@@ -44,7 +44,7 @@ MCP 的非秘密配置可在当次授权内按目标支持的现有接口预置�
 
 ## 文件编辑
 
-宿主经验日志的新增（按日文件）按 `references/runtime-host.md`〈记忆入口〉执行：既有文件末尾追加，首次按日文件排他创建。其他文件编辑用 `apply_patch`，补丁上下文须唯一匹配，写后按 core 回读全部目标。
+宿主经验日志的新增（按日文件）按 `references/runtime-host.md`〔分支 host-memory〕执行：既有文件末尾追加，首次按日文件排他创建。其他文件编辑用 `apply_patch`，补丁上下文须唯一匹配，写后按 core 回读全部目标。
 
 ## 截断与压缩
 

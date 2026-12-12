@@ -103,7 +103,7 @@
 <!-- BEGIN sync-host -->
 # 宿主端规则与私人追加提示词
 
-先完整读取本文件〔分支 sync〕和〔分支 sync-workflow〕，以及 `luno-platform/references/runtime-host.md` 和当前 CLI 对应的运行端资源。使用安装器前须完整读取仓库 README 的宿主安装、升级与恢复说明。维护窗口内暂停新会话，直到逐端回读结束。本分支只补已授权宿主端对象的安装、私人输入与恢复，不自动增加端、环境或全端同步授权；既有宿主端安装保留，独立原生 CLI 只处理当次明确选择的端。
+先完整读取本文件〔分支 sync〕和〔分支 sync-workflow〕，以及 `luno-platform/references/runtime-host.md`〔分支 host〕、`luno-platform/references/runtime-host.md`〔分支 host-memory〕和当前 CLI 对应的运行端资源（Claude Code 端为 `luno-platform/references/runtime-claude.md`〔分支 claude〕与 `luno-platform/references/runtime-claude.md`〔分支 claude-install〕，Codex 端为 `luno-platform/references/runtime-codex.md` 全文）。使用安装器前须完整读取仓库 README 的宿主安装、升级与恢复说明。维护窗口内暂停新会话，直到逐端回读结束。本分支只补已授权宿主端对象的安装、私人输入与恢复，不自动增加端、环境或全端同步授权；既有宿主端安装保留，独立原生 CLI 只处理当次明确选择的端。
 
 - **Paseo 现行插件布局**：现行中央部署由 `paseo-agent-setup` 装配，安装器登记、`link-install.py` 的 `--check`/`--apply` 和旧角色家目录只用于独立原生 CLI 与历史布局，不能当作插件部署或验收。插件的变化对象按同一目标版本分别核：受管检出和插件实际读取的技能索引；`startupArtifact` 的渲染字节及启用时的 `startupSha256`；设置页的自定义共享段（只替换插件追加的共享段，不跟随受管正文）；daemon 里各角色 Profile 的保存值和实际加载。更新、回读与回滚统一按 [Paseo 现行部署](../../../platforms/paseo/README.md#更新与回滚) 的〈更新与回滚〉执行，只改本批变化对象；渲染代码（包括 `tools/link-install.py` 的角色启动段）变化也算启动件输入变化，必须重新渲染。写入前核现场制品、摘要、自定义正文和 Profile 能否对应仓库历史里的明确旧版本；有未入库的现场改动、制品与摘要不成对或前态不可证时，停止相关对象并交用户决定。回读用插件实际读取结果和新会话注入，不以受管检出快进、安装器 `--check`、旧家目录或插件 Git 更新代替；自定义正文和旧会话历史不在仓库历史中，不能从公开历史恢复。
 - 同一安装器的同布局更新先核旧版 `--check`，再对明确目标提交逐套运行 `--preflight`。全部就绪后只快进受管检出一次，逐套运行 `--apply --previous` 并 `--check`。

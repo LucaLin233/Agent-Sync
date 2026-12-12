@@ -34,8 +34,26 @@ REQUIRED_LOADS = (('prompt/LUNO.md', 'luno-core'),
 REQUIRED_READS = (
     ('skills/luno-platform/SKILL.md', '按当前端完整读取对应资源：'),
     ('skills/luno-platform/SKILL.md', 'Minis 端（本会话由 Minis App 启动，且至少一项 App 侧通道当次可调用：App 注入的 `/var/minis/` 会话目录、`minis-*` 或 `apple-*`；仅有同名目录可读不算）读 `references/runtime-minis.md`'),
-    ('skills/luno-platform/SKILL.md', 'Codex 端（宿主为 Codex CLI）读 `references/runtime-codex.md` 和 `references/runtime-host.md`'),
-    ('skills/luno-platform/SKILL.md', 'Claude Code 端（宿主为 Claude Code）读 `references/runtime-claude.md` 和 `references/runtime-host.md`'),
+    ('skills/luno-platform/SKILL.md', 'Codex 端（宿主为 Codex CLI）读 `references/runtime-codex.md` 和 `references/runtime-host.md`〔分支 host〕'),
+    ('skills/luno-platform/SKILL.md', 'Claude Code 端（宿主为 Claude Code）读 `references/runtime-claude.md`〔分支 claude〕 和 '
+                                      '`references/runtime-host.md`〔分支 host〕'),
+    # 同文件分支的按需入口：消费者删掉〔分支〕不会触发 branches()，按原句片段守住加载契约。
+    ('skills/luno-platform/SKILL.md', '检索或写入宿主经验日志，或对其规划、审查前，另完整读取 '
+                                      '`references/runtime-host.md`〔分支 host-memory〕'),
+    ('skills/luno-platform/SKILL.md', 'Claude Code 端的安装器安装、同步、`CLAUDE.md` 渲染或角色启动核验前，另完整读取 '
+                                      '`references/runtime-claude.md`〔分支 claude-install〕'),
+    ('skills/luno-platform/SKILL.md', 'Paseo 按 `references/runtime-host.md`〔分支 host-memory〕'),
+    ('skills/luno-platform/references/memory-common.md',
+     '宿主端（Codex 或 Claude Code）的经验日志检索、写入、更正或整理及其规划、审查，另完整读取 '
+     '`references/runtime-host.md`〔分支 host-memory〕'),
+    ('skills/luno-platform/references/runtime-host.md',
+     '另完整读取 `references/runtime-host.md`〔分支 host-memory〕'),
+    ('skills/luno-platform/references/runtime-claude.md',
+     '在安装、同步、渲染或核验角色启动前完整读取 `references/runtime-claude.md`〔分支 claude-install〕'),
+    ('skills/luno-core/references/sync.md',
+     '`luno-platform/references/runtime-host.md`〔分支 host〕、`luno-platform/references/runtime-host.md`〔分支 host-memory〕'),
+    ('skills/luno-core/references/sync.md',
+     '`luno-platform/references/runtime-claude.md`〔分支 claude〕与 `luno-platform/references/runtime-claude.md`〔分支 claude-install〕'),
     ('skills/luno-platform/SKILL.md', 'Codex 或 Claude Code 端通过 Paseo 派发、追问、处理子代理审批或核验角色前，'
                                       '完整读取 `references/runtime-paseo.md`〔分支 paseo-dispatch〕'),
     ('skills/luno-platform/SKILL.md', 'Paseo 的查询、管理、配置或恢复前，完整读取 '
@@ -43,13 +61,14 @@ REQUIRED_READS = (
     ('skills/luno-platform/SKILL.md', '接续 Paseo 主会话前，完整读取 '
                                       '`references/runtime-paseo.md`〔分支 paseo-resume〕'),
     ('skills/luno-platform/references/runtime-codex.md',
-     '与 `references/runtime-host.md` 合用；Paseo 派发与接续按 `luno-platform`〈运行端〉读对应分支'),
+     '与 `references/runtime-host.md`〔分支 host〕 合用；Paseo 派发与接续按 `luno-platform`〈运行端〉读对应分支'),
     ('skills/luno-platform/references/runtime-host.md',
-     '分别与 `references/runtime-codex.md`、`references/runtime-claude.md` 合用'),
+     '分别与 `references/runtime-codex.md`、`references/runtime-claude.md`〔分支 claude〕 合用'),
     ('skills/luno-platform/references/runtime-claude.md',
-     '与 `references/runtime-host.md` 合用'),
+     '与 `references/runtime-host.md`〔分支 host〕 合用'),
     ('skills/luno-platform/references/runtime-paseo.md',
-     '其余槽位 Codex 端按 `references/runtime-codex.md`，Claude Code 端按 `references/runtime-claude.md`，均与 `references/runtime-host.md` 合用'))
+     '其余槽位 Codex 端按 `references/runtime-codex.md`，Claude Code 端按 `references/runtime-claude.md`〔分支 claude〕，'
+     '均与 `references/runtime-host.md`〔分支 host〕 合用'))
 # 合并资源的分支指针：`references/x.md`〔分支 y〕或 [文字](x.md#branch-y)；目标须有锚点及 BEGIN/END 定界。
 BRANCH_PTR_RE = re.compile(r'`?((?:luno-[a-z0-9-]+/)?references/[A-Za-z0-9_./-]+\.md)`?〔分支 ([A-Za-z0-9_-]+)〕')
 BRANCH_LINK_RE = re.compile(r'\]\(([A-Za-z0-9_.-]+\.md)#branch-([A-Za-z0-9_-]+)\)')

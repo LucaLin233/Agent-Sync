@@ -1,18 +1,22 @@
+分支：claude、claude-install；读 claude-install 时 claude 为共同前置。读法见 luno-core 入口〈加载〉。
+
+<a id="branch-claude"></a>
+<!-- BEGIN claude -->
 # Claude Code 端运行适配
 
-本资源是 `luno-platform` 入口〈运行端〉在 Claude Code 宿主端的槽位取值，与 `references/runtime-host.md` 合用；Paseo 的派发、操作与接续按〈运行端〉读 `references/runtime-paseo.md` 对应分支。同一槽位两处都写时以本资源为准。义务、授权和停止条件以引用处为准，本资源只给本端的机制和取值，不新增或放宽权限。
+本资源是 `luno-platform` 入口〈运行端〉在 Claude Code 宿主端的槽位取值，与 `references/runtime-host.md`〔分支 host〕 合用；Paseo 的派发、操作与接续按〈运行端〉读 `references/runtime-paseo.md` 对应分支。同一槽位两处都写时以本资源为准。义务、授权和停止条件以引用处为准，本资源只给本端的机制和取值，不新增或放宽权限。
 
 ## 常驻提示词与技能
 
-**仅安装器与独立原生 CLI 布局**：本端常驻提示词位于实际 `$CLAUDE_CONFIG_DIR/CLAUDE.md`（未设置时默认 `~/.claude/CLAUDE.md`），由安装器以 `--ends claude --claude-home <CLAUDE_CONFIG_DIR>` 登记渲染。现行 Paseo 插件布局不运行安装器重建这个文件，共享提示词与角色声明分别由 `paseo-agent-setup` 启动件和角色 Profile 提供，见 `references/runtime-paseo.md`〔分支 paseo-dispatch〕；现场若仍有旧生成文件，其是否被实际入口加载须另行核对。安装器布局的渲染入口如下：renderer `claude-main` 把角色启动段与 `prompt/LUNO.md` 生成到安装根的受管生成目录，再在该处建公开软链。`claude-main` 固定生成该启动段：先识别创建时注入的角色声明，并识别声明后接角色正文的完整形态（注入该形态时 LENS、FORGE 以注入正文为准、不再另读原文，LUNO 不重复适用文件内职责段；SDK 或原生注入的完整原文只用于识别角色，仍须完整读取角色原文并加载 `luno-core`），没有声明时才用首条精确角色行；角色选择在 LUNO 职责段之前生效。Claude 与 Codex 共用同一套按网关和角色登记的角色 Profile 及同一启动段，不按运行时另复制一份；各条 Profile 的 `provider` 和角色正文按现场登记与 Paseo 的〈Profile 参数与权限〉核对；直接选择 provider 时仍默认 LUNO。私人追加提示词不进入生成文件，由指定 Paseo daemon 的 `daemon.appendSystemPrompt` 提供，只覆盖该 daemon 启动的会话；该字段的来源、切换、回读、验收与恢复按 `luno-core/references/sync.md`〔分支 sync-host〕。原生 Claude Code 不经该 daemon，不直接获得它。项目级 `CLAUDE.md` 与企业级指令另按 Claude Code 官方发现规则加载；文件一致不证明未被遮蔽或实际加载。
+常驻提示词的来源随布局不同：现行 Paseo 插件布局见 `references/runtime-paseo.md`〔分支 paseo-dispatch〕；安装器与独立原生 CLI 布局的 `CLAUDE.md` 渲染、角色启动段及可选端约束，在安装、同步、渲染或核验角色启动前完整读取 `references/runtime-claude.md`〔分支 claude-install〕。
 
-用户技能根是 `$CLAUDE_CONFIG_DIR/skills/<技能名>`，安装器把它们软链到受管检出 `skills/<技能名>/`。设置 `CLAUDE_CONFIG_DIR` 后，个人技能按该目录的官方发现规则加载；2026-11-26 现场实测该布局只从该目录加载、不再读取 HOME 下的 `.claude/skills`，升级后须按现场复核。`claude` 端是可选端，默认安装不处理，只有显式选择并给出安装根内的配置目录才启用；`--ends` 须只含 `claude`，不与 Codex 端同次执行。
+用户技能根是 `$CLAUDE_CONFIG_DIR/skills/<技能名>`，安装器把它们软链到受管检出 `skills/<技能名>/`。设置 `CLAUDE_CONFIG_DIR` 后，个人技能按该目录的官方发现规则加载；2026-11-26 现场实测该布局只从该目录加载、不再读取 HOME 下的 `.claude/skills`，升级后须按现场复核。
 
 Paseo daemon、其启动的会话与手工运行的包装脚本必须使用同一个 `CLAUDE_CONFIG_DIR`，否则会话转录的位置与 daemon 查找的位置不一致。切换配置目录前先停止相关会话。
 
 ## 记忆边界
 
-Claude Code 的自动记忆（`autoMemoryDirectory` 所指目录）只保存用户偏好与反馈，不作为 LUNO 记忆：不往里写 LUNO 经验，也不据此采用经验。LUNO 共用经验日志的位置、授权与写法见 `references/runtime-host.md`〈记忆入口〉。自动压缩等 Claude Code 自身设置属于用户配置，不由规则安装器管理或改写。
+Claude Code 的自动记忆（`autoMemoryDirectory` 所指目录）只保存用户偏好与反馈，不作为 LUNO 记忆：不往里写 LUNO 经验，也不据此采用经验。LUNO 共用经验日志的位置、授权与写法见 `references/runtime-host.md`〔分支 host-memory〕。自动压缩等 Claude Code 自身设置属于用户配置，不由规则安装器管理或改写。
 
 ## 派发通道
 
@@ -24,6 +28,16 @@ Claude Code 的自动记忆（`autoMemoryDirectory` 所指目录）只保存用�
 
 ## 文件编辑
 
-宿主经验日志的新增按 `references/runtime-host.md`〈记忆入口〉执行：既有文件末尾追加，首次按日文件排他创建。其他文件按本端编辑工具修改，改前先读取，写后回读全部目标。
+宿主经验日志的新增按 `references/runtime-host.md`〔分支 host-memory〕执行：既有文件末尾追加，首次按日文件排他创建。其他文件按本端编辑工具修改，改前先读取，写后回读全部目标。
 
 来源与许可：自编本端适配；取值依据 2026-11-26 现场实测，版本只作取证记录、不作准入，不转载上游正文。完整许可随包见 ../LICENSE.matt-pocock.txt、../LICENSE.openminis.txt；取材登记见仓库 skills-sources.md。
+<!-- END claude -->
+
+<a id="branch-claude-install"></a>
+<!-- BEGIN claude-install -->
+# Claude Code 安装器与启动布局
+
+**仅安装器与独立原生 CLI 布局**：本端常驻提示词位于实际 `$CLAUDE_CONFIG_DIR/CLAUDE.md`（未设置时默认 `~/.claude/CLAUDE.md`），由安装器以 `--ends claude --claude-home <CLAUDE_CONFIG_DIR>` 登记渲染。现行 Paseo 插件布局不运行安装器重建这个文件，共享提示词与角色声明分别由 `paseo-agent-setup` 启动件和角色 Profile 提供，见 `references/runtime-paseo.md`〔分支 paseo-dispatch〕；现场若仍有旧生成文件，其是否被实际入口加载须另行核对。安装器布局的渲染入口如下：renderer `claude-main` 把角色启动段与 `prompt/LUNO.md` 生成到安装根的受管生成目录，再在该处建公开软链。`claude-main` 固定生成该启动段：先识别创建时注入的角色声明，并识别声明后接角色正文的完整形态（注入该形态时 LENS、FORGE 以注入正文为准、不再另读原文，LUNO 不重复适用文件内职责段；SDK 或原生注入的完整原文只用于识别角色，仍须完整读取角色原文并加载 `luno-core`），没有声明时才用首条精确角色行；角色选择在 LUNO 职责段之前生效。Claude 与 Codex 共用同一套按网关和角色登记的角色 Profile 及同一启动段，不按运行时另复制一份；各条 Profile 的 `provider` 和角色正文按现场登记与 Paseo 的〈Profile 参数与权限〉核对；直接选择 provider 时仍默认 LUNO。私人追加提示词不进入生成文件，由指定 Paseo daemon 的 `daemon.appendSystemPrompt` 提供，只覆盖该 daemon 启动的会话；该字段的来源、切换、回读、验收与恢复按 `luno-core/references/sync.md`〔分支 sync-host〕。原生 Claude Code 不经该 daemon，不直接获得它。项目级 `CLAUDE.md` 与企业级指令另按 Claude Code 官方发现规则加载；文件一致不证明未被遮蔽或实际加载。
+
+`claude` 端是可选端，默认安装不处理，只有显式选择并给出安装根内的配置目录才启用；`--ends` 须只含 `claude`，不与 Codex 端同次执行。
+<!-- END claude-install -->
