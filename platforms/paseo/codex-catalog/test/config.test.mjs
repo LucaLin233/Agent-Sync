@@ -35,6 +35,20 @@ describe('startup refusal', () => {
     refuse({ routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: 'http://alpha.example.invalid/v1/models' } } },
       /only https/));
 
+  test('plain http to a non-loopback IPv6 literal is refused', async () => {
+    const routes = (url) => ({ '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: url } });
+    await refuse({ routes: routes('http://[2001:db8::1]/v1/models') }, /only https/);
+    await refuse({ routes: routes('http://[::2]/v1/models') }, /only https/);
+  });
+
+  test('a route key containing ? or # is refused instead of never matching', async () => {
+    const upstream = 'https://alpha.example.invalid/v1/models';
+    for (const key of ['/alpha/v1/models?x=1', '/alpha/v1/models#frag', '/alpha?/v1/models']) {
+      await refuse({ routes: { [key]: { gatewayLabel: 'Alpha', upstream } } },
+        /route key must not contain \? or #/);
+    }
+  });
+
   test('userinfo in any configured URL is refused', async () => {
     const withUserinfo = `https://operator:${LEAK_MARK}@alpha.example.invalid/v1/models`;
     const routes = (patch) => ({ '/alpha/v1/models': {
@@ -110,6 +124,29 @@ describe('startup refusal', () => {
     } finally {
       await server.stop();
       await primary.close();
+    }
+  });
+});
+
+describe('IPv6 loopback upstream', () => {
+  test('http towards the [::1] literal is accepted and fetched', async () => {
+    const upstream = await fixture((req, res) => json(res, { data: [{ id: 'gpt-example-large' }] }), '::1');
+    try {
+      const server = await startServer({
+        listen: { host: '127.0.0.1', port: 0 },
+        routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${upstream.url}/v1/models` } },
+      });
+      try {
+        const result = await get(server.url);
+        assert.equal(result.status, 200);
+        assert.deepEqual(result.body.models.map((model) => model.slug), ['gpt-example-large']);
+        assert.equal(upstream.seen.length, 1);
+        assert.equal(upstream.seen[0].authorization, `Bearer ${FAKE_TOKEN}`);
+      } finally {
+        await server.stop();
+      }
+    } finally {
+      await upstream.close();
     }
   });
 });

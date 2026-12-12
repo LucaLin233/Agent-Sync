@@ -30,14 +30,14 @@ export function isBadPort(port) {
 // Listen on an ephemeral loopback port that fetch() will accept. A port outside
 // fetch's blocked list is treated as unusable here exactly like a busy one: the
 // socket is closed and another ephemeral port is requested.
-export async function listenLoopback(server) {
+export async function listenLoopback(server, host = '127.0.0.1') {
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const port = await new Promise((resolve, reject) => {
       const onError = (error) => { server.off('listening', onListening); reject(error); };
       const onListening = () => { server.off('error', onError); resolve(server.address().port); };
       server.once('error', onError);
       server.once('listening', onListening);
-      server.listen(0, '127.0.0.1');
+      server.listen(0, host);
     });
     if (!isBadPort(port)) return port;
     await new Promise((done) => server.close(done));
@@ -71,19 +71,20 @@ export function respondLater(res, delayMs, body) {
   return timer;
 }
 
-// Loopback HTTP fixture that records the requests it received.
-export function fixture(handler) {
+// Loopback HTTP fixture that records the requests it received. `host` selects
+// the loopback literal; the URL keeps IPv6 in brackets.
+export function fixture(handler, host = '127.0.0.1') {
   const seen = [];
   const server = http.createServer((req, res) => {
     seen.push({ method: req.method, url: req.url, authorization: req.headers.authorization ?? null });
     handler(req, res);
   });
   return (async () => {
-    const port = await listenLoopback(server);
+    const port = await listenLoopback(server, host);
     return {
       port,
       seen,
-      url: `http://127.0.0.1:${port}`,
+      url: `http://${host === '::1' ? '[::1]' : host}:${port}`,
       close: () => new Promise((done) => server.close(done)),
     };
   })();

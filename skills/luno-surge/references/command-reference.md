@@ -293,7 +293,7 @@ External Controller 是以 CRLF 分隔的命令和结果流：
 | 3842 | 2026-09-15 | 同上 5.22.0 / Protocol 25 | 复测认证和只读命令；`restart-engine` 未复测 |
 | 3852 | 2026-09-27 | Controller 内部版本 5.102.0 | `scripts/acceptance.sh --controller` 和 `--network` 两档只读验收全部通过（握手与能力、`status`、`summary`、`dump performance`、`rule match`、`rule temp list`、`feature list`、`module list`、`watch speed` 首帧、Prometheus metrics、官方校验服务上传合成的无秘密 profile、`dns lookup`），全程没改 Surge 设置；变更类操作（`restart-engine`、切换 profile）未复测，仍按 3830/3822 |
 
-Protocol 25 仍兼容旧的 JSON `argv` 请求，但本客户端已对齐正式版 Surge Mac 6.9.0 build 12250 的文本编码。
+本桥当前按 `scripts/surge_cli.py` 的文本协议实现：先发密码 + CRLF，读一行 welcome JSON 并核对 `result` 为 `Welcome to Surge CLI`；随后每次只发一行文本命令（动词裸写、其余参数逐个加双引号）+ CRLF，再逐行读回，能解析为 JSON 的按对象处理，不能解析的原文按文本结果返回。本桥不发送 JSON `argv` 请求，也不据此推定服务端对其他形态的兼容性。
 <!-- END platform-compatibility -->
 
 <a id="branch-diagnostics"></a>

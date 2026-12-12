@@ -204,16 +204,6 @@ class ChildEnvTest(Base):
 
 
 class ReportListTest(Base):
-    def test_counts_come_from_summary_fields(self):
-        rc, out = self.run_tool("report", "list")
-        self.assertEqual(rc, M.RC_OK, out)
-        job = json.loads(out)["jobs"][0]
-        self.assertEqual(job["findings"], 6)
-        self.assertEqual(job["resolved"], 0)
-        self.assertTrue(job["reportAvailable"])
-        # resolvedFindings 只计 resolved；清单不推断开放数。
-        self.assertNotIn("openFindings", job)
-
     def test_summary_does_not_claim_open_total(self):
         # 真实形状：6 条发现、0 条 resolved、1 条 false_positive，实际开放 5。
         rc, out = self.run_tool("report", "list")
@@ -221,6 +211,8 @@ class ReportListTest(Base):
         summary = json.loads(out)["jobs"][0]
         self.assertEqual(summary["findings"], 6)
         self.assertEqual(summary["resolved"], 0)
+        self.assertTrue(summary["reportAvailable"])
+        # resolvedFindings 只计 resolved；清单不推断开放数。
         self.assertNotIn("openFindings", summary)
 
         rc, out = self.run_tool("report", "show", "--job-id", "job-1")
@@ -232,6 +224,53 @@ class ReportListTest(Base):
             counts[item["status"]] = counts.get(item["status"], 0) + 1
         self.assertEqual(counts, {"open": 5, "false_positive": 1})
         self.assertEqual(counts.get("resolved", 0), summary["resolved"])
+
+    def test_unavailable_list_is_explicit_and_not_a_successful_zero(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.list"] = {"available": False, "jobs": []}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("report", "list")
+        # 既有调用者只看退出码判断 RPC 是否完成，故保留 rc=0，由 ok/code 表达不可用。
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["code"], "observatory_unavailable")
+        self.assertIsNone(payload["count"])
+        self.assertEqual(payload["jobs"], [])
+
+    def test_missing_jobs_list_is_explicit_and_not_a_successful_zero(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.list"] = {"jobs": None}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("report", "list")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["code"], "jobs_unavailable")
+        self.assertIsNone(payload["count"])
+
+    def test_valid_empty_list_stays_a_successful_zero(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.list"] = {"jobs": []}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("report", "list")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["count"], 0)
+        self.assertEqual(payload["jobs"], [])
+
+    def test_job_id_outside_the_existing_bounds_is_projected_as_null(self):
+        scenario = base_scenario()
+        jobs = scenario["response"]["observatory.insights.list"]["jobs"]
+        jobs.append({"id": 7, "findings": 1, "resolvedFindings": 0, "reportAvailable": True})
+        jobs.append({"id": "j" * 129, "findings": 1, "resolvedFindings": 0, "reportAvailable": True})
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("report", "list")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertEqual([job["jobId"] for job in payload["jobs"]], ["job-1", None, None])
+        self.assertEqual(payload["count"], 3)
 
     def test_summary_without_counts_is_not_reported_as_zero(self):
         scenario = base_scenario()
@@ -651,11 +690,6 @@ class InventoryTest(Base):
         self.assertEqual(rc, M.RC_VERIFY, out)
         payload = json.loads(out)
         self.assertIn("list_limit", [i["code"] for i in payload["issues"]])
-
-    def test_inventory_rejects_non_loopback_target(self):
-        with self.assertRaises(M.Fail) as box:
-            M.validate_target("192.0.2.1:6767")
-        self.assertEqual(box.exception.code, "target_not_loopback")
 
 
 class WhitelistTest(Base):

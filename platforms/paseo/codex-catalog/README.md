@@ -20,7 +20,7 @@ Codex 允许 provider 用 `model_catalog_url` 拉取模型清单，但要求条�
 - 只接受 `GET` 和精确匹配的已配置路径；其余请求在发出任何出站请求前就返回 401/404/405。
 - 必须有调用方 `Bearer`；该令牌只转发给**该路由**配置的上游。令牌不记录、不落盘、不回显。
 - 不使用调用方提供的任何目的地址、查询值或额外头。客户端带来的查询参数（如 `client_version`）不会转发。
-- 所有上游调用都 `redirect: 'error'`（拒绝跟随重定向），并有单项超时；响应体有长度上限。
+- 所有上游调用都 `redirect: 'error'`（拒绝跟随重定向），响应体有长度上限；主 upstream、匿名 metadata 和 supplement 共用一个请求截止时间（`totalBudgetMs`），每跳同时受自身超时和剩余预算约束，合法配置的较大单项超时也不会让请求越过总预算。
 - 配置里的 URL 不得内嵌用户名或密码（`userinfo`），也不得带 `#fragment`；凭据只有调用方 `Bearer` 一个来源。
 - 需要同一个 `Bearer` 的补充目录必须与主目录**同源**；匿名元数据允许跨源，因为它不带凭据。
 
@@ -36,9 +36,9 @@ Codex 允许 provider 用 `model_catalog_url` 拉取模型清单，但要求条�
 | `listen.port` | 否 | 默认 `18923`；`0` 表示由系统分配（仅测试用） |
 | `baseCatalog` | 否 | 上游 Codex `models.json` 的路径，作为官方模板来源 |
 | `limits.*` | 否 | 各超时与长度上限，见下表 |
-| `routes.<path>` | 是 | 路由键就是客户端请求路径，必须精确匹配且以 `/` 开头 |
+| `routes.<path>` | 是 | 路由键就是客户端请求路径，必须精确匹配且以 `/` 开头；含 `?` 或 `#` 的路由键启动即拒绝 |
 | `routes.<path>.gatewayLabel` | 是 | 出现在未知模型的描述里，例如 `Listed by the <label> gateway.` |
-| `routes.<path>.upstream` | 是 | 主目录固定 URL；`https`，或指向回环的 `http` |
+| `routes.<path>.upstream` | 是 | 主目录固定 URL；`https`，或指向回环 `127.0.0.1`/`[::1]` 的 `http` |
 | `routes.<path>.inheritBaseTiers` | 否 | 默认 `false`：不从 `baseCatalog` 继承 `service_tiers` 等速度字段 |
 | `routes.<path>.metadata.url` | 否 | 匿名公共元数据 URL，只补充数值，不增删模型 |
 | `routes.<path>.metadata.timeoutMs` | 否 | 覆盖 `limits.metadataTimeoutMs` |
@@ -50,7 +50,7 @@ Codex 允许 provider 用 `model_catalog_url` 拉取模型清单，但要求条�
 
 `limits` 默认值：`upstreamTimeoutMs` 4000、`metadataTimeoutMs` 1200、`supplementTimeoutMs` 2500、`totalBudgetMs` 4500、`maxBodyBytes` 524288、`maxMetadataBytes` 131072、`maxModels` 200。
 
-Codex 用 5 秒预算刷新目录，所以主请求超时取 4 秒，`totalBudgetMs` 封顶 4.5 秒。补充与元数据请求与主请求**并行**发出，不累加延迟；超出预算即放弃该跳，主列表照常返回。
+Codex 用 5 秒预算刷新目录，所以主请求超时取 4 秒，`totalBudgetMs` 封顶 4.5 秒。补充与元数据请求与主请求**并行**发出，不累加延迟；超出预算即放弃该跳，主列表照常返回，metadata 缺席时按无 vendor metadata 降级。主请求自身失败时不再等待这两个可选跳。
 
 固定 query 必须写在 `supplement.url` 里，例如 `https://gateway.example.invalid/v1/models?api_type=openai`。服务不会自己拼接 `?`；单独写 `supplement.query` 会启动失败，以免出现「URL 已带 query 再拼一次」的歧义。
 

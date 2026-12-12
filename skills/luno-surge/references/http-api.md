@@ -74,7 +74,7 @@ python3 <技能根>/scripts/surge_ios.py metrics
 
 ## 错误与恢复
 
-POST 超时、EOF 或写后核验失败时，按「可能已经写入」处理，不盲目重投，也不自动回滚。固定 token 和退出码：读取解码 `E_READ_DECODE`/4，写后核验 `E_VERIFY_FAILED`/5，写请求 `E_REJECTED`/4 或 `E_WRITE_UNKNOWN`/5（含传输层协议异常，不重试）；argv 形状不合格或 stdin 不合规只回 `E_INPUT`/2，不回显 argv；普通的 `request POST` 命中分节路由时，在解析 JSON、取密和联网之前就被拒绝。
+POST 超时、EOF 或写后核验失败时，按「可能已经写入」处理，不盲目重投，也不自动回滚。固定 token 和退出码按请求阶段区分：输入、确认、配置、备份目录或联网前门禁失败为 2（`E_INPUT`、`E_CONFIRM`、`E_BASE`、`E_KEY`、`E_TLS_REQUIRED`、`E_BACKUP_DIR`；argv 形状不合格或 stdin 不合规只回 `E_INPUT`，不回显 argv）；写前 GET 的传输失败为 `E_READ_FAILED`/4、解码失败为 `E_READ_DECODE`/4，原稿或 revision 不符为 `E_ORIGINAL_CHANGED`/3、`E_REVISION_CHANGED`/3；写前 GET 之后、POST 之前备份写失败为 `E_BACKUP_WRITE`/2，不改远端；POST 被明确拒绝为 `E_REJECTED`/4，写后结果不明为 `E_WRITE_UNKNOWN`/5，写后 GET 失败、解码失败或内容不符为 `E_VERIFY_FAILED`/5。普通 `request POST` 命中分节路由时，在解析 JSON、取密和联网之前就以 `E_SECTION_WRITE_REQUIRES_SAFE_ENTRY`/2 拒绝。
 
 恢复：先核对是同一个实例和 profile、当前的单节不含秘密；当前内容仍等于本次写入的内容、且没有后续编辑时，用当前的 revision 和当前原稿经同一入口写回备份的原文，再 GET 验证。有新改动或绑定不明就停，不能强制覆盖。恢复同样需要授权和再次确认；备份撤销不了 reload 的副作用和云同步。
 

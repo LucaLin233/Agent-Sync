@@ -27,6 +27,9 @@ credential-env-inheritance 对应）：
 - inventory 是显式只读全量清点：先用 list/history 返回的已知 ID 定位，再逐条读取
   当前可读报告与已完成建议；单次 RPC 受 --timeout，全批受 --batch-timeout。个别
   已列对象后续不可用会带 jobId 记入 issues 并标记 complete=false，不以零代替。
+- report list 在清单自报 available:false 或缺少 jobs 数组时输出 ok:false 与对应
+  code、count=null，不以成功零条表示不可用；合法空清单仍为 ok:true/count=0。
+  为兼容只按退出码判断 RPC 是否完成的调用者，这两种不可用仍返回 0。
 - dry-run 只发读调用，零写；close 由显式动作、条目与目标状态表达意图，回执不明时
   先回读、不重写。
 - 版本不作静态门禁：CLI 只核官方包身份、其自带 SDK 包与入口；连接后按 server_info 的
@@ -585,22 +588,32 @@ def cmd_report_list(args, ctx):
                          [("observatory.insights.list", {"agentId": args.agent_id} if args.agent_id else {})],
                          ctx["allow_password"], ctx["timeout"], ctx["node"])
     data = expect_read(payload, 0)
-    jobs = data.get("jobs") if isinstance(data.get("jobs"), list) else []
+    base = {"command": "report list", "serverId": payload.get("serverId")}
+    # 清单自报不可用或结构不完整时不能输出成功零条：沿用 inventory 的不可用语义，
+    # 明确失败但仍保留 rc=0，避免破坏只按退出码判断 RPC 是否完成的既有调用者。
+    if data.get("available") is False:
+        emit({**base, "ok": False, "code": "observatory_unavailable",
+              "count": None, "jobs": []})
+        return RC_OK
+    if not isinstance(data.get("jobs"), list):
+        emit({**base, "ok": False, "code": "jobs_unavailable",
+              "count": None, "jobs": []})
+        return RC_OK
     rows = []
-    for job in jobs:
+    for job in data["jobs"]:
         if not isinstance(job, dict):
             continue
         findings = _count(job.get("findings"))
         resolved = _count(job.get("resolvedFindings"))
         available = job.get("reportAvailable")
         available = available if isinstance(available, bool) else None
-        rows.append({"jobId": job.get("id"),
+        job_id = job.get("id")
+        rows.append({"jobId": job_id if _valid_job_id(job_id) else None,
                      "agentId": job.get("agentId") if isinstance(job.get("agentId"), str) else None,
                      "createdAt": job.get("createdAt") if isinstance(job.get("createdAt"), str) else None,
                      "findings": findings, "resolved": resolved,
                      "reportAvailable": available})
-    emit({"ok": True, "command": "report list", "serverId": payload.get("serverId"),
-          "count": len(rows), "jobs": rows})
+    emit({**base, "ok": True, "count": len(rows), "jobs": rows})
     return RC_OK
 
 

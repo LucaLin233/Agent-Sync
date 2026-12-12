@@ -118,6 +118,13 @@ const WORKSPACE_TTL_MS = 2_000;
  */
 const WORKSPACE_CACHE_MAX = 64;
 const PATH_CACHE_MAX = 512;
+/**
+ * Per-file incremental reader state has no TTL: a rollout can stay quiet for a
+ * long time and still continue from its offset. Bound it by recency instead so
+ * a daemon that has seen many sessions does not retain one state per path
+ * forever. 512 matches the path cache and covers the 200-agent request cap.
+ */
+const FILE_CACHE_MAX = 512;
 
 class BoundedTtlCache<K, V> {
   private readonly entries = new Map<K, { at: number; value: V }>();
@@ -181,6 +188,46 @@ class BoundedTtlCache<K, V> {
   }
 }
 
+class BoundedLruCache<K, V> {
+  private readonly entries = new Map<K, V>();
+  private readonly maxEntries: number;
+
+  constructor(maxEntries: number) {
+    this.maxEntries = maxEntries;
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get(key: K): V | undefined {
+    if (!this.entries.has(key)) return undefined;
+    const value = this.entries.get(key) as V;
+    // Refresh recency: Map preserves insertion order, so reinsert on hit.
+    this.entries.delete(key);
+    this.entries.set(key, value);
+    return value;
+  }
+
+  set(key: K, value: V): void {
+    if (this.entries.has(key)) this.entries.delete(key);
+    while (this.entries.size >= this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+    this.entries.set(key, value);
+  }
+
+  delete(key: K): boolean {
+    return this.entries.delete(key);
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
 function isToken(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
@@ -215,14 +262,21 @@ function emptyProjection(): ProjectedEvent {
 }
 
 const pathCache = new BoundedTtlCache<string, SessionFile | null>(PATH_TTL_MS, PATH_CACHE_MAX);
-const fileCache = new Map<string, FileState>();
+const fileCache = new BoundedLruCache<string, FileState>(FILE_CACHE_MAX);
 const inflight = new Map<string, Promise<SessionRead | null>>();
 const workspaceCache = new BoundedTtlCache<string, RpcOutput<typeof cumulativeUsageRpc>>(WORKSPACE_TTL_MS, WORKSPACE_CACHE_MAX);
 const workspaceInflight = new Map<string, Promise<RpcOutput<typeof cumulativeUsageRpc>>>();
 let cacheGeneration = 0;
 
-/** Test seam: the caches and TTLs are module state, otherwise reachable only through full reads. */
-export const __test = { pathCache, workspaceCache, PATH_TTL_MS, WORKSPACE_TTL_MS };
+/**
+ * Test seam: the caches and TTLs are module state, otherwise reachable only
+ * through full reads. Getters keep it usable before the Claude caches below.
+ */
+export const __test = {
+  pathCache, workspaceCache, PATH_TTL_MS, WORKSPACE_TTL_MS, FILE_CACHE_MAX,
+  get fileCache() { return fileCache; },
+  get claudeFileCache() { return claudeFileCache; },
+};
 
 export function clearCumulativeCaches() {
   cacheGeneration += 1;
@@ -902,7 +956,7 @@ interface ClaudeProjection {
 }
 
 const CLAUDE_SEEN_LIMIT = 512;
-const claudeFileCache = new Map<string, ClaudeFileState>();
+const claudeFileCache = new BoundedLruCache<string, ClaudeFileState>(FILE_CACHE_MAX);
 const claudeInflight = new Map<string, Promise<ClaudeRead | null>>();
 
 function projectClaudeUsage(raw: string, index: number, out: ClaudeProjection): number {

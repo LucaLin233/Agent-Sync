@@ -26,7 +26,10 @@ const GENERIC_INSTRUCTIONS =
 
 // Codex rejects a catalog whose ids are not printable ASCII without spaces.
 const ID_RE = /^[\x21-\x7E]{1,200}$/;
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1']);
+const LOOPBACK_LISTEN_HOSTS = new Set(['127.0.0.1', '::1']);
+// WHATWG URL keeps the brackets on an IPv6 hostname, so the upstream check
+// needs the bracketed form that the listen check must not use.
+const LOOPBACK_UPSTREAM_HOSTS = new Set(['127.0.0.1', '[::1]']);
 
 const DEFAULTS = {
   listen: { host: '127.0.0.1', port: 18923 },
@@ -68,7 +71,7 @@ function checkUpstream(url, label) {
   // the fixed path or query.
   if (parsed.hash !== '') fatal(`${label}: fragments are not allowed`);
   if (parsed.protocol === 'https:') return parsed.toString();
-  if (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname)) return parsed.toString();
+  if (parsed.protocol === 'http:' && LOOPBACK_UPSTREAM_HOSTS.has(parsed.hostname)) return parsed.toString();
   fatal(`${label}: only https, or http towards loopback, is allowed`);
 }
 
@@ -147,6 +150,12 @@ function normalizeModelOverride(raw, label) {
 
 function normalizeRoute(path, raw, limits) {
   if (path[0] !== '/') fatal(`route ${path}: path must start with /`);
+  // The route key is matched against req.url's path only, so a query or
+  // fragment in the key could never match. Refuse it instead of serving a
+  // route that silently never responds.
+  if (path.includes('?') || path.includes('#')) {
+    fatal(`route ${path}: route key must not contain ? or #`);
+  }
   if (!raw || typeof raw !== 'object') fatal(`route ${path}: expected an object`);
   checkKeys(raw, ['gatewayLabel', 'upstream', 'inheritBaseTiers', 'models', 'metadata', 'supplement'],
     `route ${path}`);
@@ -296,7 +305,7 @@ function loadConfig(configPath) {
     checkKeys(raw.listen, ['host', 'port'], 'listen');
   }
   const listenHost = raw.listen?.host ?? DEFAULTS.listen.host;
-  if (!LOOPBACK_HOSTS.has(listenHost)) {
+  if (!LOOPBACK_LISTEN_HOSTS.has(listenHost)) {
     fatal('listen.host must be a loopback address; remote listening is not supported');
   }
   const listenPort = raw.listen?.port ?? DEFAULTS.listen.port;
@@ -450,43 +459,69 @@ async function readLimited(response, limit) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-// Anonymous, credential-free metadata. Never adds or removes models: it only
-// supplies vendor figures for ids the primary catalog already returned.
-async function fetchMetadata(metadata) {
-  try {
-    const response = await fetch(metadata.url, {
-      method: 'GET',
-      headers: { accept: 'application/json' },
-      redirect: 'error',
-      signal: AbortSignal.timeout(metadata.timeoutMs),
-    });
-    if (!response.ok) {
-      try {
-        await response.body?.cancel();
-      } catch {}
+// Every outbound hop of one request shares the caller's single deadline, even
+// when a configured per-hop timeout is larger than the remaining budget.
+function hopTimeout(configuredMs, deadline) {
+  const left = deadline - Date.now();
+  return Math.max(1, Math.min(configuredMs, left));
+}
+
+// Optional metadata runs beside the primary call but never extends the
+// request: once the shared deadline passes it is abandoned and the catalog is
+// published without vendor figures.
+function startMetadata(metadata, deadline) {
+  const controller = new AbortController();
+  const promise = (async () => {
+    try {
+      const left = deadline - Date.now();
+      if (left <= 0) return new Map();
+      const response = await fetch(metadata.url, {
+        method: 'GET',
+        headers: { accept: 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(Math.min(metadata.timeoutMs, left))]),
+      });
+      if (!response.ok) {
+        try {
+          await response.body?.cancel();
+        } catch {}
+        return new Map();
+      }
+      const parsed = JSON.parse(await readLimited(response, CONFIG.limits.maxMetadataBytes));
+      const list = Array.isArray(parsed?.models)
+        ? parsed.models
+        : Array.isArray(parsed?.data?.models)
+          ? parsed.data.models
+          : null;
+      if (!list) return new Map();
+      const map = new Map();
+      for (const item of list) {
+        const name = item && typeof item.modelName === 'string' ? item.modelName.trim() : '';
+        if (!name || !ID_RE.test(name)) continue;
+        const meta = {};
+        if (Number.isInteger(item.maxInputTokens) && item.maxInputTokens > 0) meta.maxInputTokens = item.maxInputTokens;
+        if (Number.isInteger(item.maxOutputTokens) && item.maxOutputTokens > 0) meta.maxOutputTokens = item.maxOutputTokens;
+        if (typeof item.supportsReasoning === 'boolean') meta.supportsReasoning = item.supportsReasoning;
+        if (Object.keys(meta).length) map.set(name, meta);
+      }
+      return map;
+    } catch {
       return new Map();
     }
-    const parsed = JSON.parse(await readLimited(response, CONFIG.limits.maxMetadataBytes));
-    const list = Array.isArray(parsed?.models)
-      ? parsed.models
-      : Array.isArray(parsed?.data?.models)
-        ? parsed.data.models
-        : null;
-    if (!list) return new Map();
-    const map = new Map();
-    for (const item of list) {
-      const name = item && typeof item.modelName === 'string' ? item.modelName.trim() : '';
-      if (!name || !ID_RE.test(name)) continue;
-      const meta = {};
-      if (Number.isInteger(item.maxInputTokens) && item.maxInputTokens > 0) meta.maxInputTokens = item.maxInputTokens;
-      if (Number.isInteger(item.maxOutputTokens) && item.maxOutputTokens > 0) meta.maxOutputTokens = item.maxOutputTokens;
-      if (typeof item.supportsReasoning === 'boolean') meta.supportsReasoning = item.supportsReasoning;
-      if (Object.keys(meta).length) map.set(name, meta);
-    }
-    return map;
-  } catch {
-    return new Map();
-  }
+  })();
+  return {
+    abort: () => controller.abort(),
+    async within() {
+      let timer;
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), Math.max(0, deadline - Date.now()));
+      });
+      const result = await Promise.race([promise, timeout]);
+      clearTimeout(timer);
+      if (result === null) controller.abort();
+      return result || new Map();
+    },
+  };
 }
 
 function extractIds(payload) {
@@ -513,15 +548,18 @@ function extractIds(payload) {
 // Optional second catalog for a route. Runs beside the primary call and is
 // allowed to contribute only the exact ids on its allowlist; any failure,
 // wrong status, redirect or unusable body simply yields nothing.
-function startSupplement(route, token) {
+function startSupplement(route, token, deadline) {
   const controller = new AbortController();
   const promise = (async () => {
     try {
+      const left = deadline - Date.now();
+      if (left <= 0) return [];
       const response = await fetch(route.supplement.url, {
         method: 'GET',
         headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
         redirect: 'error',
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(route.supplement.timeoutMs)]),
+        signal: AbortSignal.any([controller.signal,
+          AbortSignal.timeout(Math.min(route.supplement.timeoutMs, left))]),
       });
       if (!response.ok) {
         try {
@@ -539,7 +577,7 @@ function startSupplement(route, token) {
   return {
     abort: () => controller.abort(),
     // Never wait past the caller's shared deadline; abandon the hop instead.
-    async within(deadline) {
+    async within() {
       const left = deadline - Date.now();
       if (left <= 0) {
         controller.abort();
@@ -575,10 +613,17 @@ const server = http.createServer(async (req, res) => {
   }
   const token = match[1];
   const startedAt = Date.now();
-  // Both optional hops start only after authentication, so a rejected request
-  // never produces an outbound call.
-  const metadataP = route.metadata ? fetchMetadata(route.metadata) : Promise.resolve(new Map());
-  const supplement = route.supplement ? startSupplement(route, token) : null;
+  // One deadline for the primary upstream, metadata and supplement. Optional
+  // hops start only after authentication, so a rejected request never produces
+  // an outbound call.
+  const deadline = startedAt + CONFIG.limits.totalBudgetMs;
+  const metadata = route.metadata ? startMetadata(route.metadata, deadline) : null;
+  const supplement = route.supplement ? startSupplement(route, token, deadline) : null;
+  // A failed primary needs no metadata: drop that hop instead of waiting for it.
+  const abandonOptional = () => {
+    supplement?.abort();
+    metadata?.abort();
+  };
 
   let upstream;
   try {
@@ -586,21 +631,19 @@ const server = http.createServer(async (req, res) => {
       method: 'GET',
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
       redirect: 'error',
-      signal: AbortSignal.timeout(CONFIG.limits.upstreamTimeoutMs),
+      signal: AbortSignal.timeout(hopTimeout(CONFIG.limits.upstreamTimeoutMs, deadline)),
     });
   } catch {
-    supplement?.abort();
-    await metadataP;
+    abandonOptional();
     send(res, 502, { error: 'upstream_unavailable' });
     return log(502, 0, null, route);
   }
   if (!upstream.ok) {
-    supplement?.abort();
+    abandonOptional();
     const status = upstream.status === 401 || upstream.status === 403 ? upstream.status : 502;
     try {
       await upstream.body?.cancel();
     } catch {}
-    await metadataP;
     send(res, status, { error: status === 401 ? 'unauthorized' : 'upstream_error' });
     return log(status, 0, null, route);
   }
@@ -608,15 +651,13 @@ const server = http.createServer(async (req, res) => {
   try {
     payload = await readLimited(upstream, CONFIG.limits.maxBodyBytes);
   } catch {
-    supplement?.abort();
-    await metadataP;
+    abandonOptional();
     send(res, 502, { error: 'upstream_error' });
     return log(502, 0, null, route);
   }
   const ids = extractIds(payload);
   if (!ids) {
-    supplement?.abort();
-    await metadataP;
+    abandonOptional();
     send(res, 502, { error: 'upstream_invalid' });
     return log(502, 0, null, route);
   }
@@ -624,7 +665,7 @@ const server = http.createServer(async (req, res) => {
   let allIds = ids;
   let extras = 0;
   if (supplement) {
-    for (const id of await supplement.within(startedAt + CONFIG.limits.totalBudgetMs)) {
+    for (const id of await supplement.within()) {
       if (allIds.length >= CONFIG.limits.maxModels) break;
       if (!allIds.includes(id)) {
         allIds = [...allIds, id];
@@ -633,7 +674,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  const meta = await metadataP;
+  const meta = metadata ? await metadata.within() : new Map();
   const models = allIds.map((id) => descriptor(id, meta.get(id), route));
   const enriched = models.filter((_, index) => meta.has(allIds[index])).length;
   send(res, 200, { models });
