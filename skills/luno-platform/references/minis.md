@@ -48,7 +48,7 @@ Minis 自身的目录、挂载、CLI、`minis-config` 字段、报错、deeplink
 ## 子代理与模型
 
 - roster 的 `builtin.general` 对应 `subagents.general.instructions`；字段与各条目上限按 `minis-config topic-help subagents`，不在条目间外推。
-- 子代理的工具和上下文能力按当前手册和实际运行面核对，不外推到两端；派发按 `luno-core/references/review.md`〔分支 delegation〕，身份和采纳按 `luno-core/references/review.md`〔分支 review〕。
+- 子代理的工具和上下文能力按当前手册和实际运行面核对，不外推到两端；派发前完整读取 `luno-core/references/review.md`〔分支 delegation〕 和 `luno-core/references/review.md`〔分支 delegation-lead〕，身份和采纳按 `luno-core/references/review.md`〔分支 review〕。
 - **生效窗口**由分组的 `contextLimitTokens` 决定，**分组优先于模型条目**的 `contextWindowOverride`/`contextWindowTokens`；关掉「Limit Context Window」会回落到条目值，再打开后**要回读当前分组的生效值**，不用历史观测代替。
 - 模型不可用时，按分组的解析结果和报错判断，分清「配置已保存」「分组已绑定」「调用实际成功」三件事。
 

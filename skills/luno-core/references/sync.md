@@ -78,7 +78,7 @@
 
 - **只用 squash 合并**：用户已就本仓库明确授权，批准合并即包含删除该 PR 的源分支，所以用 `gh pr merge --squash --delete-branch` 收口，不需另行确认；删除只限该 PR 自己的源分支，用户声明保留的照办，失败如实记录，不扩大清理范围。合并后用 `gh api` 回读 merged 状态、main 上的提交（应为单父、Committer 是 GitHub web-flow 且已签名）和源分支已删除。远端再次前进就重新核对差分，不盲目重投。
 - **squash 提交说明**（合并时填写的标题和正文，会随合并落库）：固定已核的 PR 原始提交范围及 head，从每个提交的 Author 和合法 `Co-authored-by` 生成按原始 Name/email 对去重的完整预期身份集合，逐项写入 squash 正文的 `Co-authored-by: 名 <邮箱>`。身份取自 `git cat-file commit` 的原始字节，不按平台显示名改写。合并前核对实际传给合并入口的正文与预期集合完全一致，提交范围或 head 变化就重新生成；合并后回读已落库提交，再核其 trailer 集合无缺项、增项或改写。检查器通过或事后 PR 评论不能代替这两次完整性核对。
-- **身份判定**：署名身份见 `luno-core/references/review.md`〔分支 delegation〕〈Git 提交署名〉。普通提交的编写身份按 Author 和合法的 `Co-authored-by` 的并集去重判定：同一身份写了多行、或多个提交属于同一人，只算一次，不判违规；但普通提交的尾行与 Author 相同仍判违规。只有 squash 提交允许尾行与 Author 相同；不依赖平台如何选择 squash Author 的未经核实断言。平台自动生成的合并和 squash 提交不要求、也不另加作者行。
+- **身份判定**：判定署名身份前完整读取 `luno-core/references/review.md`〔分支 git-signing〕。普通提交的编写身份按 Author 和合法的 `Co-authored-by` 的并集去重判定：同一身份写了多行、或多个提交属于同一人，只算一次，不判违规；但普通提交的尾行与 Author 相同仍判违规。只有 squash 提交允许尾行与 Author 相同；不依赖平台如何选择 squash Author 的未经核实断言。平台自动生成的合并和 squash 提交不要求、也不另加作者行。
 - **机械检查**：提交后、推送前，必须运行 `python3 -B tools/check-commit-identities.py --base <已核的基线提交> --head HEAD` 并通过，CI 再按 PR 的 base..head 复核。push 到 main 时，检查器放行「单父、Committer 是 GitHub web-flow 且签名经 `tools/github-web-flow.gpg` 验证通过」的提交，同时要求它的 `Co-authored-by` 非空且逐条合规；空范围、缺行或不实署名都判违规，不因为是 squash 就豁免。
 - 只从确认已合并的版本取变化对象部署；仓库合并不等于线上同步成功，没部署或部分成功都要如实记录。共享集成副本只由收口者在干净状态下快进更新，其他会话不写。开 PR、合并和实际部署分别核对既有授权，校验脚本不会自动执行这些写入。
 
