@@ -42,7 +42,7 @@
 
 ## 记忆入口
 
-- 私人追加提示词的唯一真源是经用户指定的主力 Paseo daemon 的 `daemon.appendSystemPrompt`，由用户维护，只向该 daemon 启动的会话分发；AI 不自行改写该字段或跨端同步，只有当次授权覆盖确切字段时才写入。字段保存字节与加载时 `trim()` 后的运行时正文分开核对，接收端覆盖该 daemon 的全部 agent。历史安装器布局读取自己的本机私人输入（相对布局 `<安装根>/.luno/memory/GLOBAL.md`），不要求从 Minis 复制；单端显式选择 `--codex-global-source paseo-append-system-prompt` 时表示私人正文归该 daemon 字段所有，生成件不含它、不再另设宿主文件副本，原生 CLI 也不经 daemon 获得它。角色 home 的 `AGENTS.md` 仍仅角色正文。维护、冲突、提示词重新生成、字段字节核对、切换、回读、全部接收端验收、旧会话留存、恢复与授权按 `luno-core/references/sync.md`〔分支 sync-host〕。
+- 私人追加提示词由用户在指定的主力 Paseo daemon 的 `daemon.appendSystemPrompt` 维护，这是唯一真源，只向该 daemon 启动的全部 agent 分发。AI 不自行改写或跨端同步；仅当次授权覆盖确切字段才可写。保存原字节与加载时 `trim()` 后的正文分验。历史安装器的本机私人输入独立于该字段；显式选用字段时不另设宿主副本，独立原生 CLI 不经 daemon 接收。维护、切换、回读、验收和恢复按 `luno-core/references/sync.md`〔分支 sync-host〕。
 - 宿主端经验日志的检索、写入、启用开关、共用与异常恢复，以及对它们的规划或审查，另完整读取 `references/runtime-host.md`〔分支 host-memory〕。
 - Codex 的 memories 与 Claude Code 的自动记忆都不作为 LUNO 记忆：不往里写，也不据此采用经验。
 
