@@ -46,8 +46,8 @@ HELP = """CCHP 会话复用工具：核对 provider key 的 session.reuse_enable
 用法（python3 cchp-session-reuse.py [模式]）：
   （无参数）    只读核对；退出码 0=全部一致，1=有不一致或需人工，3=异常
   --dry-run     只读核对 + 打印将要发送的写请求（不发送）
-  --apply       只改“本级不符”的项，逐项回读
-  --self-test   离线判定逻辑自检（不联网、不写）
+  --apply       重新查询，只写需写项的本级值，逐项回读本级和生效值
+  --self-test   离线判定与子进程环境自检（不联网、不写）
   -h, --help    显示本帮助（无需环境变量）
 
 环境变量：CCHP_GATEWAY_URL、CCHP_TOKEN
@@ -56,7 +56,12 @@ HELP = """CCHP 会话复用工具：核对 provider key 的 session.reuse_enable
   在仓库根目录按仓库相对路径运行：python3 tools/cchp-session-reuse.py [模式]
   上列两项环境变量由受信父进程按名注入，并以显式白名单环境启动（只给 PATH、HOME
   和这两项，不复制整份环境）；本工具只按名读取，不要把值写进命令行——任何形式的
-  命令参数都会进入 argv 和进程列表。
+  命令参数都会进入 argv 和进程列表。仅在 CLI 子进程中将 CCHP_GATEWAY_URL 映射为
+  CCHP_BASE_URL，固定 CCHP_CREDENTIAL_STORE=file 跳过钥匙串探测。
+
+范围：无参、--dry-run 和 --apply 都查询全部可见 key，不支持单供应商或单 key 授权。
+  当次授权须覆盖全部读取；--apply 还须覆盖所有可能写入，先另行记录可恢复的前态
+  （含版本）并排除并发变更。预览不限定写入范围。
 
 约定：优先级 1–9，以及 ≥10 且个位为 0 或 1 的 key 本级开启 session.reuse_enabled（true），其余 key 本级关闭（false）；
 两类都写明确布尔值，不移除覆盖。写入走 saveSystemConfig 的 values，须用户明确授权；
@@ -79,6 +84,7 @@ def make_env():
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", "/root"),
         "LC_ALL": "C.UTF-8",
+        "CCHP_CREDENTIAL_STORE": "file",
         "CCHP_BASE_URL": os.environ["CCHP_GATEWAY_URL"],
         "CCHP_TOKEN": os.environ["CCHP_TOKEN"],
     }
@@ -355,6 +361,14 @@ def self_test():
         if not ok:
             fail += 1
         print(("OK " if ok else "FAIL ") + label + ((" " + detail) if not ok and detail else ""))
+
+    from unittest.mock import patch
+    fixture = {"CCHP_GATEWAY_URL": "https://example.invalid", "CCHP_TOKEN": "synthetic",
+               "CCHP_CREDENTIAL_STORE": "keychain", "CCHP_TOKEN_FILE": "unused"}
+    with patch.object(os, "environ", fixture):
+        child = make_env()
+    check("CLI 固定 file 跳过钥匙串探测且不继承令牌文件",
+          child.get("CCHP_CREDENTIAL_STORE") == "file" and "CCHP_TOKEN_FILE" not in child)
 
     truth = [
         (-5, False), (0, False), (1, True), (9, True), (10, True), (11, True),
