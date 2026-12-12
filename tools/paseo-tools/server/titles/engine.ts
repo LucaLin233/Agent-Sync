@@ -74,6 +74,13 @@ const MAX_SESSION_ATTEMPTS = 2;
  */
 const SESSION_NAMING_BUDGET_MS = 20_000;
 const SESSION_MODEL_TIMEOUT_MS = 15_000;
+/**
+ * Applying a confirmed preview is one synchronous RPC with no model call. It
+ * still runs two reads, two writes and their verification, so it gets its own
+ * bound well inside the daemon's 30 s RPC transport; the independent preview
+ * generation and the manual background job keep their longer budgets.
+ */
+const APPLY_PREVIEW_BUDGET_MS = 25_000;
 /** Below this the CLI rename plus its verification cannot finish in budget. */
 const RENAME_MIN_BUDGET_MS = 3_000;
 /** Keep enough of the rename budget for the post-write refresh. */
@@ -365,11 +372,13 @@ export class ChineseTitlesEngine {
       title: input.title,
       claims: this.processingWorkspaces,
       agentClaims: this.processingAgents,
-      deadlineAt: Date.now() + MANUAL_GENERATION_DEADLINE_MS,
+      deadlineAt: Date.now() + APPLY_PREVIEW_BUDGET_MS,
       isCancelled: () => this.disposed,
       diagnostics,
+      // The engine's one substitutable rename (defaults to the official CLI),
+      // so the synchronous apply path is exercisable without a daemon.
       renameSession: async (sessionId, title, timeoutMs) => {
-        const renamed = await renameAgentViaCli(settings, sessionId, title, timeoutMs);
+        const renamed = await this.renameAgent(settings, sessionId, title, timeoutMs);
         return renamed.ok ? { ok: true } : { ok: false, failure: renamed.failure ?? "failed" };
       },
     });
@@ -826,6 +835,9 @@ export class ChineseTitlesEngine {
       if (!eligible) return;
       this.state.workspaces[workspace.id] = { status: "generating", at: now(), previousTitle: workspace.title ?? null };
       await saveState(this.state);
+      // The first-task naming shares the hook's bounded budget: an explicit
+      // model timeout and one absolute deadline keep a slow model from leaving
+      // the workspace in `generating` past the transport timeout.
       workspaceResult = await generateTitle(paseo, settings, {
         kind: "workspace",
         prompt: workspacePrompt,
@@ -833,6 +845,9 @@ export class ChineseTitlesEngine {
         baseName: workspace.name,
         projectId: workspace.projectId,
         maxChars: settings.titleMaxChars,
+      }, {
+        timeoutMs: SESSION_MODEL_TIMEOUT_MS,
+        deadlineAt: Date.now() + SESSION_NAMING_BUDGET_MS,
       });
       // Re-read the original override. Only one final write; no placeholder.
       const current = await paseo.workspaces.ref(workspace.id).refresh();
