@@ -176,6 +176,123 @@ describe('primary list and optional supplement error semantics', () => {
     }
   });
 
+  test('metadata is dropped at the shared deadline even when its own timeout is longer', async () => {
+    // The route's metadata hop allows 5s and the fixture answers after 4s, but
+    // the request budget is 600ms: the catalog must be published without the
+    // vendor figures instead of waiting for the hop.
+    const slowMetadata = await fixture((req, res) =>
+      respondLater(res, 4000, { models: [{ modelName: 'gpt-example-large', maxInputTokens: 999 }] }));
+    try {
+      const server = await startServer({
+        listen: { host: '127.0.0.1', port: 0 },
+        limits: { totalBudgetMs: 600 },
+        routes: {
+          '/alpha/v1/models': {
+            gatewayLabel: 'Alpha',
+            upstream: `${gateway.url}/alpha/primary`,
+            metadata: { url: `${slowMetadata.url}/api/models`, timeoutMs: 5000 },
+          },
+        },
+      });
+      try {
+        const started = Date.now();
+        const result = await get(server.url);
+        const elapsed = Date.now() - started;
+        assert.equal(result.status, 200);
+        assert.ok(elapsed < 2000, `metadata must not extend the request (took ${elapsed}ms)`);
+        const large = result.body.models.find((model) => model.slug === 'gpt-example-large');
+        assert.equal(large.description, 'Listed by the Alpha gateway. No vendor metadata available.');
+        assert.equal(slowMetadata.seen.length, 1);
+      } finally {
+        await server.stop();
+      }
+    } finally {
+      await slowMetadata.close();
+    }
+  });
+
+  test('the primary hop is bounded by the remaining budget, not only upstreamTimeoutMs', async () => {
+    const slow = await fixture((req, res) =>
+      respondLater(res, 1500, { data: SUCCESS.map((id) => ({ id })) }));
+    try {
+      const server = await startServer({
+        listen: { host: '127.0.0.1', port: 0 },
+        limits: { totalBudgetMs: 500, upstreamTimeoutMs: 5000 },
+        routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${slow.url}/v1/models` } },
+      });
+      try {
+        const started = Date.now();
+        const result = await get(server.url);
+        const elapsed = Date.now() - started;
+        assert.equal(result.status, 502);
+        assert.deepEqual(result.body, { error: 'upstream_unavailable' });
+        assert.ok(elapsed < 1200, `the primary hop must not outlive the budget (took ${elapsed}ms)`);
+      } finally {
+        await server.stop();
+      }
+    } finally {
+      await slow.close();
+    }
+  });
+
+  test('metadata still enriches the catalog inside the shared deadline', async () => {
+    const metadata = await fixture((req, res) =>
+      respondLater(res, 50, { models: [{ modelName: 'gpt-example-large', maxInputTokens: 64000 }] }));
+    try {
+      const server = await startServer({
+        listen: { host: '127.0.0.1', port: 0 },
+        limits: { totalBudgetMs: 2000 },
+        routes: {
+          '/alpha/v1/models': {
+            gatewayLabel: 'Alpha',
+            upstream: `${gateway.url}/alpha/primary`,
+            metadata: { url: `${metadata.url}/api/models`, timeoutMs: 5000 },
+          },
+        },
+      });
+      try {
+        const result = await get(server.url);
+        const large = result.body.models.find((model) => model.slug === 'gpt-example-large');
+        assert.equal(large.description,
+          'Listed by the Alpha gateway. Vendor metadata: maxInputTokens=64000.');
+      } finally {
+        await server.stop();
+      }
+    } finally {
+      await metadata.close();
+    }
+  });
+
+  test('a failing primary returns without waiting for a slow metadata hop', async () => {
+    const slowMetadata = await fixture((req, res) =>
+      respondLater(res, 4000, { models: [] }));
+    try {
+      const server = await startServer({
+        listen: { host: '127.0.0.1', port: 0 },
+        limits: { totalBudgetMs: 3000 },
+        routes: {
+          '/alpha/v1/models': {
+            gatewayLabel: 'Alpha',
+            upstream: `${gateway.url}/alpha/primary-500`,
+            metadata: { url: `${slowMetadata.url}/api/models`, timeoutMs: 5000 },
+          },
+        },
+      });
+      try {
+        const started = Date.now();
+        const result = await get(server.url);
+        const elapsed = Date.now() - started;
+        assert.equal(result.status, 502);
+        assert.deepEqual(result.body, { error: 'upstream_error' });
+        assert.ok(elapsed < 1500, `a failed primary must not await metadata (took ${elapsed}ms)`);
+      } finally {
+        await server.stop();
+      }
+    } finally {
+      await slowMetadata.close();
+    }
+  });
+
   test('upstream 401 propagates as 401 rather than 502', async () => {
     const server = await boot('/alpha/primary-401', null);
     try {

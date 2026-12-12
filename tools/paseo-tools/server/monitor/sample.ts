@@ -55,9 +55,11 @@ const PRIME_MS = 250;
 /** The forked plugin worker's parent is the daemon; pin it once, never re-derive it. */
 const DAEMON_PID = process.ppid > 0 ? process.ppid : null;
 
+/** The loop's monotonic clock; tests substitute a controlled one. */
+let clock: () => number = () => performance.now();
 /** Monotonic milliseconds; wall-clock jumps must not distort the deltas. */
 function monotonicMs(): number {
-  return performance.now();
+  return clock();
 }
 
 interface ProcessBaseline {
@@ -104,8 +106,14 @@ let history: HistoryPoint[] = [];
 let diskState: DiskState | null = null;
 let loopTimer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
+/** A loop pass or a direct RPC read owns the sampler; they never overlap. */
 let ticking = false;
+/** Bumped on every start/stop so a pass from an older chain never re-arms. */
+let loopGeneration = 0;
 let lastDemandMono = 0;
+/** The pass used by the loop and direct reads; tests substitute a controlled one. */
+type SamplePass = () => Promise<HostResources | null>;
+let samplePass: SamplePass = tick;
 
 async function readCpu(): Promise<{ source: "proc" | "os"; times: CpuTimes } | null> {
   if (process.platform === "linux") {
@@ -196,10 +204,10 @@ async function tick(): Promise<HostResources | null> {
   const disks = await refreshDisks(startedMono);
 
   const record = (previous: CounterBaseline | null, cpu: typeof firstCpu, daemon: typeof firstProcess): HostResources | null => {
-    const nowMono = monotonicMs();
+    const atMono = monotonicMs();
     // A resumed loop after an idle stop would otherwise show a many-minute
     // average as "now". Anything past a few sample intervals is a gap.
-    const { withinCadence, windowMs: elapsed } = deltaWindow(previous?.atMono ?? null, nowMono, maxDeltaMs());
+    const { withinCadence, windowMs: elapsed } = deltaWindow(previous?.atMono ?? null, atMono, maxDeltaMs());
     const comparable = withinCadence && previous !== null && cpu !== null && previous.source === cpu.source;
     const hostTicks = comparable && previous !== null ? cpu.times.total - previous.times.total : 0;
     // The RPC contract types these windows as whole milliseconds; the
@@ -364,40 +372,53 @@ async function tick(): Promise<HostResources | null> {
 function ensureLoop(): void {
   if (running) return;
   running = true;
-  scheduleNext();
+  loopGeneration += 1;
+  scheduleNext(loopGeneration);
 }
 
-/** Re-arm the single timer on the current cadence; chained, never overlapping. */
-function scheduleNext(): void {
-  const schedule = () => {
-    if (!running) return;
-    loopTimer = setTimeout(async () => {
-      loopTimer = null;
-      if (!running) return;
-      // A timer left over from a cadence change must not start a second chain:
-      // the tick already in flight re-arms the one chain when it finishes.
-      if (ticking) return;
-      ticking = true;
-      try {
-        const value = await tick();
-        // A sampler stopped while this pass ran must not resurrect the payload.
-        if (value && running) {
-          latest = value;
-          latestMono = monotonicMs();
-        }
-      } catch {
-        // A failed pass keeps the last good payload; the next tick retries.
-      } finally {
-        ticking = false;
-      }
+/**
+ * Re-arm the single timer on the current cadence; chained, never overlapping.
+ * A timer that fires while the sampler is busy (a direct read or a pass left
+ * over from a stopped chain) skips that beat but keeps its own chain alive.
+ * A pass from an older generation only releases the sampler: the current
+ * chain's pending timer picks up on the next beat.
+ */
+function scheduleNext(generation: number): void {
+  if (!running || generation !== loopGeneration) return;
+  // Only one pending timer per chain, even if a caller re-arms early.
+  if (loopTimer) clearTimeout(loopTimer);
+  loopTimer = setTimeout(async () => {
+    loopTimer = null;
+    if (!running || generation !== loopGeneration) return;
+    if (ticking) {
       if (monotonicMs() - lastDemandMono >= IDLE_STOP_MS) {
         stopLoop();
         return;
       }
-      schedule();
-    }, intervalMs);
-  };
-  schedule();
+      scheduleNext(generation);
+      return;
+    }
+    ticking = true;
+    try {
+      const value = await samplePass();
+      // A sampler stopped or restarted while this pass ran must not resurrect
+      // the payload, and its chain must not arm a second timer.
+      if (value && running && generation === loopGeneration) {
+        latest = value;
+        latestMono = monotonicMs();
+      }
+    } catch {
+      // A failed pass keeps the last good payload; the next tick retries.
+    } finally {
+      ticking = false;
+    }
+    if (!running || generation !== loopGeneration) return;
+    if (monotonicMs() - lastDemandMono >= IDLE_STOP_MS) {
+      stopLoop();
+      return;
+    }
+    scheduleNext(generation);
+  }, intervalMs);
 }
 
 /**
@@ -415,7 +436,7 @@ export function applySettings(next: Partial<MonitorSettings>): void {
   if (loopTimer) {
     clearTimeout(loopTimer);
     loopTimer = null;
-    scheduleNext();
+    scheduleNext(loopGeneration);
   }
 }
 
@@ -425,6 +446,7 @@ export function currentIntervalMs(): number {
 
 function stopLoop(): void {
   running = false;
+  loopGeneration += 1;
   if (loopTimer) clearTimeout(loopTimer);
   loopTimer = null;
 }
@@ -446,13 +468,15 @@ export async function readHostResources(_input: unknown, _context: PluginHandler
   // stale, so the caller waits for a fresh pass instead of seeing old numbers.
   if (latest && monotonicMs() - latestMono <= maxDeltaMs()) return latest;
   // First caller waits for the initial pass instead of inventing an empty one.
+  // Only a caller that actually waited may reuse that pass's payload: a stale
+  // payload left by an idle stop must fall through to a fresh pass.
   if (ticking) {
     while (ticking) await new Promise((resolve) => setTimeout(resolve, 50));
     if (latest) return latest;
   }
   ticking = true;
   try {
-    const value = await tick();
+    const value = await samplePass();
     if (value) {
       latest = value;
       latestMono = monotonicMs();
@@ -492,4 +516,19 @@ export function emptyReading(): HostResources {
 }
 
 /** Tests only: deterministic single pass without the background loop. */
-export const __test = { tick, clampPercent };
+export const __test = {
+  tick,
+  clampPercent,
+  /** Substitute the pass used by the loop and direct reads; `null` restores. */
+  setSampler(pass: SamplePass | null): void {
+    samplePass = pass ?? tick;
+  },
+  /** Substitute the loop's monotonic clock; `null` restores `performance.now`. */
+  setClock(next: (() => number) | null): void {
+    clock = next ?? (() => performance.now());
+  },
+  /** The loop's observable state, without touching the daemon or the host. */
+  loop(): { running: boolean; timer: boolean } {
+    return { running, timer: loopTimer !== null };
+  },
+};

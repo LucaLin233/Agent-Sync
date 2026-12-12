@@ -1087,6 +1087,48 @@ test("path cache keeps at most 512 distinct lookups and evicts the earliest", as
   assert.equal(readdirs, 0, "the newest path entry is still served from the 30s cache");
 });
 
+test("file state cache keeps at most 512 sessions and still continues incrementally", async (t) => {
+  clearCumulativeCaches();
+  const root = await makeRoot(t);
+  const total = __test.FILE_CACHE_MAX + 1;
+  for (let i = 0; i < total; i += 1) {
+    await writeSession(root, uuid(2000 + i), [token(100 + i, 50)]);
+  }
+  const runOne = (i) => run(root, [snapshot(`agent-${i}`, uuid(2000 + i))]);
+  for (let i = 0; i < total; i += 1) await runOne(i);
+  assert.equal(__test.fileCache.size, __test.FILE_CACHE_MAX);
+
+  // The oldest entry was evicted; reading it again must still return the same
+  // counts, so the bound never changes what a session reports.
+  const oldest = await runOne(0);
+  assert.equal(oldest.inputTokens, 100);
+  assert.equal(oldest.covered, 1);
+
+  // The newest entry is still cached and an append continues from its offset
+  // instead of replaying the whole rollout.
+  const newest = total - 1;
+  await fs.appendFile(sessionFile(root, uuid(2000 + newest)), token(999, 77) + "\n");
+  clearCumulativeRequestCache();
+  const appended = await runOne(newest);
+  assert.equal(appended.inputTokens, 999);
+  assert.equal(appended.cachedInputTokens, 77);
+});
+
+test("Claude file state cache is bounded the same way", async (t) => {
+  clearCumulativeCaches();
+  const root = await makeClaudeRoot(t);
+  const total = __test.FILE_CACHE_MAX + 1;
+  for (let i = 0; i < total; i += 1) {
+    await writeClaude(root, "-p", uuid(3000 + i), [claudeAssistant("msg_1", 0, 0, 10)]);
+  }
+  const snaps = Array.from({ length: total }, (_, i) => claudeSnapshot(`agent-c${i}`, uuid(3000 + i)));
+  for (const snap of snaps) await runClaude(root, [snap]);
+  assert.equal(__test.claudeFileCache.size, __test.FILE_CACHE_MAX);
+  const oldest = await runClaude(root, [snaps[0]]);
+  assert.equal(oldest.covered, 1);
+  assert.equal(oldest.cachedInputTokens, 10);
+});
+
 test("an invalid cache snapshot keeps the last valid sample", async (t) => {
   clearCumulativeCaches();
   const root = await makeRoot(t);

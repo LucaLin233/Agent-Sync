@@ -103,18 +103,34 @@ export async function loadState(): Promise<ChineseTitlesState> {
 }
 
 let writeChain: Promise<void> = Promise.resolve();
+let tempSequence = 0;
 
+/**
+ * Queue one atomic snapshot write behind the previous one. Each call still
+ * snapshots immediately, so the writes keep the order they were requested in.
+ * A failed write rejects only its own caller: the chain continues with the next
+ * snapshot instead of staying rejected forever, and the temp file this write
+ * created is removed before its real error is rethrown.
+ */
 export function saveState(state: ChineseTitlesState): Promise<void> {
   const snapshot = JSON.stringify(state, null, 2);
-  writeChain = writeChain.then(async () => {
+  const run = writeChain.then(async () => {
     const dir = pluginDataDir();
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     const file = safePluginPath("state.json");
-    const temp = safePluginPath(`.state-${process.pid}-${Date.now()}.tmp`);
-    await fs.writeFile(temp, snapshot, { encoding: "utf8", mode: 0o600 });
-    await fs.rename(temp, file);
+    tempSequence += 1;
+    const temp = safePluginPath(`.state-${process.pid}-${Date.now()}-${tempSequence}.tmp`);
+    try {
+      await fs.writeFile(temp, snapshot, { encoding: "utf8", mode: 0o600 });
+      await fs.rename(temp, file);
+    } catch (error) {
+      await fs.rm(temp, { force: true }).catch(() => undefined);
+      throw error;
+    }
   });
-  return writeChain;
+  // The chain must survive this write's failure; the caller still sees it.
+  writeChain = run.catch(() => undefined);
+  return run;
 }
 
 export function markBaseline(
