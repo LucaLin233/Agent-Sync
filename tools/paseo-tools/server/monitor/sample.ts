@@ -106,11 +106,8 @@ let history: HistoryPoint[] = [];
 let diskState: DiskState | null = null;
 let loopTimer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
-/** In-flight loop passes; each one deletes its own id when it settles. */
-const loopPasses = new Set<number>();
-let passSequence = 0;
-/** A direct RPC read owns the sampler while it waits for or runs its own pass. */
-let directTicking = false;
+/** A loop pass or a direct RPC read owns the sampler; they never overlap. */
+let ticking = false;
 /** Bumped on every start/stop so a pass from an older chain never re-arms. */
 let loopGeneration = 0;
 let lastDemandMono = 0;
@@ -381,9 +378,10 @@ function ensureLoop(): void {
 
 /**
  * Re-arm the single timer on the current cadence; chained, never overlapping.
- * A timer that fires while a direct read owns the sampler skips that beat but
- * keeps the chain alive, and a pass from a stopped or replaced chain never
- * starts a second timer.
+ * A timer that fires while the sampler is busy (a direct read or a pass left
+ * over from a stopped chain) skips that beat but keeps its own chain alive.
+ * A pass from an older generation only releases the sampler: the current
+ * chain's pending timer picks up on the next beat.
  */
 function scheduleNext(generation: number): void {
   if (!running || generation !== loopGeneration) return;
@@ -392,10 +390,7 @@ function scheduleNext(generation: number): void {
   loopTimer = setTimeout(async () => {
     loopTimer = null;
     if (!running || generation !== loopGeneration) return;
-    // The direct read finishes on its own and serves the caller; a pass left
-    // over from a stopped chain also owns the sampler. Neither may overlap, but
-    // this chain must still sample on the next beat.
-    if (loopPasses.size > 0 || directTicking) {
+    if (ticking) {
       if (monotonicMs() - lastDemandMono >= IDLE_STOP_MS) {
         stopLoop();
         return;
@@ -403,8 +398,7 @@ function scheduleNext(generation: number): void {
       scheduleNext(generation);
       return;
     }
-    const passId = ++passSequence;
-    loopPasses.add(passId);
+    ticking = true;
     try {
       const value = await samplePass();
       // A sampler stopped or restarted while this pass ran must not resurrect
@@ -416,7 +410,7 @@ function scheduleNext(generation: number): void {
     } catch {
       // A failed pass keeps the last good payload; the next tick retries.
     } finally {
-      loopPasses.delete(passId);
+      ticking = false;
     }
     if (!running || generation !== loopGeneration) return;
     if (monotonicMs() - lastDemandMono >= IDLE_STOP_MS) {
@@ -474,12 +468,9 @@ export async function readHostResources(_input: unknown, _context: PluginHandler
   // stale, so the caller waits for a fresh pass instead of seeing old numbers.
   if (latest && monotonicMs() - latestMono <= maxDeltaMs()) return latest;
   // First caller waits for the initial pass instead of inventing an empty one.
-  const busy = () => loopPasses.size > 0 || directTicking;
-  if (busy()) {
-    while (busy()) await new Promise((resolve) => setTimeout(resolve, 50));
-    if (latest) return latest;
-  }
-  directTicking = true;
+  while (ticking) await new Promise((resolve) => setTimeout(resolve, 50));
+  if (latest) return latest;
+  ticking = true;
   try {
     const value = await samplePass();
     if (value) {
@@ -487,7 +478,7 @@ export async function readHostResources(_input: unknown, _context: PluginHandler
       latestMono = monotonicMs();
     }
   } finally {
-    directTicking = false;
+    ticking = false;
   }
   return latest ?? emptyReading();
 }
@@ -533,7 +524,7 @@ export const __test = {
     clock = next ?? (() => performance.now());
   },
   /** The loop's observable state, without touching the daemon or the host. */
-  loop(): { running: boolean; timer: boolean; ticking: boolean; direct: boolean } {
-    return { running, timer: loopTimer !== null, ticking: loopPasses.size > 0, direct: directTicking };
+  loop(): { running: boolean; timer: boolean } {
+    return { running, timer: loopTimer !== null };
   },
 };

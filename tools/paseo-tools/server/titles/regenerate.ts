@@ -712,16 +712,25 @@ export async function applyTitlePreview(options: ApplyPreviewOptions): Promise<R
       } else if (cancelled()) {
         reason ??= "cancelled";
       } else {
-        const renameBudget = Math.max(1_000, deadlineAt - now() - 1_000);
-        let renamed: SessionRenameResult = { ok: false, failure: "failed" };
-        try {
-          renamed = await options.renameSession(preview.agentId, title, renameBudget);
-        } catch {
-          renamed = { ok: false, failure: "failed" };
+        // The re-read above already spent time. Only a positive remainder may
+        // start the CLI: the old 1 s floor could launch a write after the
+        // deadline and leave a late rename outside this RPC's bound. The
+        // reserve still covers the post-write verification.
+        const remainingForRename = deadlineAt - 1_000 - now();
+        if (remainingForRename <= 0) {
+          reason ??= "timeout";
+        } else {
+          const renameBudget = remainingForRename;
+          let renamed: SessionRenameResult = { ok: false, failure: "failed" };
+          try {
+            renamed = await options.renameSession(preview.agentId, title, renameBudget);
+          } catch {
+            renamed = { ok: false, failure: "failed" };
+          }
+          const verified = await paseo.agents.ref(preview.agentId).refresh().catch(() => null);
+          if (verified?.agent && normalizedTitle(verified.agent.title) === title) sessionUpdated = true;
+          else reason ??= renamed.ok ? "session_verification_failed" : renamed.failure === "timeout" ? "timeout" : "session_write_failed";
         }
-        const verified = await paseo.agents.ref(preview.agentId).refresh().catch(() => null);
-        if (verified?.agent && normalizedTitle(verified.agent.title) === title) sessionUpdated = true;
-        else reason ??= renamed.ok ? "session_verification_failed" : renamed.failure === "timeout" ? "timeout" : "session_write_failed";
       }
     }
 

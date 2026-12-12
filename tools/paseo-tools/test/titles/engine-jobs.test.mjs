@@ -322,3 +322,71 @@ test("applying a preview uses a 25 s RPC budget and hands the rename at most 24 
     await engine.dispose();
   }
 });
+
+test("applyPreview starts no CLI rename once the last re-read used the remaining budget", async () => {
+  const { ChineseTitlesEngine } = await import("../../server/titles/engine.ts");
+  const { state, settings, paseo } = makeEngineHarness();
+  const renames = [];
+  const engine = new ChineseTitlesEngine(settings, {
+    renameAgent: async (_settings, agentId, title) => {
+      renames.push({ agentId, title });
+      return { ok: true };
+    },
+  });
+  const realNow = Date.now;
+  let offset = 0;
+  // The last agent refresh is the one right before the CLI. Let it consume the
+  // whole 25 s apply budget; the old 1 s floor would still launch the rename.
+  let agentReads = 0;
+  const originalAgentsRef = paseo.agents.ref;
+  paseo.agents.ref = (id) => {
+    const handle = originalAgentsRef(id);
+    return {
+      ...handle,
+      refresh: async () => {
+        agentReads += 1;
+        if (agentReads >= 2) offset = 26_000;
+        return handle.refresh();
+      },
+    };
+  };
+  try {
+    await engine.usePaseo(paseo);
+    Date.now = () => realNow() + offset;
+    const sessionOnly = await engine.applyPreview(paseo, {
+      workspaceId: "w1",
+      agentId: "a1",
+      scope: "session",
+      workspaceOriginal: state.workspace.title,
+      sessionOriginal: state.agents[0].title,
+      title: "排查标题超时问题",
+    });
+    assert.deepEqual(renames, [], "an exhausted budget never starts the CLI");
+    assert.equal(sessionOnly.status, "error");
+    assert.equal(sessionOnly.reason, "timeout");
+    assert.equal(sessionOnly.sessionUpdated, false);
+
+    // Same crossing with both targets: the workspace write already happened,
+    // so the run is an honest partial rather than a late session rename.
+    agentReads = 0;
+    offset = 0;
+    const before = state.workspaceWrites.length;
+    const both = await engine.applyPreview(paseo, {
+      workspaceId: "w1",
+      agentId: "a1",
+      scope: "both",
+      workspaceOriginal: state.workspace.title,
+      sessionOriginal: state.agents[0].title,
+      title: "排查标题超时并改为后台生成",
+    });
+    assert.deepEqual(renames, [], "still no CLI rename");
+    assert.equal(state.workspaceWrites.length, before + 1, "the verified workspace write is kept");
+    assert.equal(both.status, "partial", JSON.stringify(both));
+    assert.equal(both.workspaceUpdated, true);
+    assert.equal(both.sessionUpdated, false);
+    assert.equal(both.reason, "timeout");
+  } finally {
+    Date.now = realNow;
+    await engine.dispose();
+  }
+});

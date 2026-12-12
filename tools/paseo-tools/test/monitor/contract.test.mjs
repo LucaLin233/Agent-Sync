@@ -53,10 +53,8 @@ function fake() {
   let now = 1_000_000;
   let passes = 0;
   let pending = [];
-  const started = [];
   const sampler = () => {
     passes += 1;
-    started.push(passes);
     return new Promise((resolve) => pending.push(() => resolve(sample(`s${passes}`))));
   };
   return {
@@ -64,7 +62,6 @@ function fake() {
     clock: () => now,
     advance: (ms) => { now += ms; },
     get passes() { return passes; },
-    get started() { return started; },
     settleAll() {
       const current = pending;
       pending = [];
