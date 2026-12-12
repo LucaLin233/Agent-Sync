@@ -468,8 +468,12 @@ export async function readHostResources(_input: unknown, _context: PluginHandler
   // stale, so the caller waits for a fresh pass instead of seeing old numbers.
   if (latest && monotonicMs() - latestMono <= maxDeltaMs()) return latest;
   // First caller waits for the initial pass instead of inventing an empty one.
-  while (ticking) await new Promise((resolve) => setTimeout(resolve, 50));
-  if (latest) return latest;
+  // Only a caller that actually waited may reuse that pass's payload: a stale
+  // payload left by an idle stop must fall through to a fresh pass.
+  if (ticking) {
+    while (ticking) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (latest) return latest;
+  }
   ticking = true;
   try {
     const value = await samplePass();

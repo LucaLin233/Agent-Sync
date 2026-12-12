@@ -189,6 +189,18 @@ test("an idle stop still ends the loop after the grace window", async () => {
       }
       assert.equal(loop().running, false, "the loop stops without demand");
       assert.equal(loop().timer, false, "and leaves no pending timer");
+
+      // The idle stop keeps the last payload. Once it is older than the
+      // freshness window, the next caller must get a fresh pass, not that
+      // stale reading.
+      const before = control.passes;
+      control.advance(7_000);
+      const refresh = readHostResources({}, {});
+      await flush();
+      assert.equal(control.passes, before + 1, "a stale payload forces a fresh pass");
+      control.settleAll();
+      const value = await refresh;
+      assert.equal(value.sampledAt, `s${before + 1}`, "the caller gets the new sample");
     });
   } finally {
     mock.timers.reset();
