@@ -8,7 +8,7 @@ import { TYPE, type ToolboxColors, withAlpha } from "./toolbox";
  * the Chinese-titles, workspace-usage and host-resource panels cannot drift.
  */
 
-export function PanelHeader({ title, entry, status, actions, colors, compact }: {
+export function PanelHeader({ title, entry, status, actions, colors, compact, wrap = false }: {
   /** Omitted when the host already titles the surface, as a compact sheet does. */
   title?: string;
   entry: string;
@@ -20,11 +20,15 @@ export function PanelHeader({ title, entry, status, actions, colors, compact }: 
   badgeTone?: string;
   colors: ToolboxColors;
   compact: boolean;
+  /** Opt-in for panels whose header carries a wide status and an action: at
+   *  large type the trailing cluster moves to its own row instead of squeezing
+   *  the title or overflowing the edge. */
+  wrap?: boolean;
 }) {
   // The artboard header is a title, an entry line and a status pill — no icon
   // plate, so the three panels share one plain functional header.
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
+    <View style={{ flexDirection: "row", flexWrap: wrap ? "wrap" : "nowrap", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
       <View style={{ flexShrink: 1, minWidth: 0, gap: 2 }}>
         {title ? (
           <Text style={{ color: colors.foreground, fontSize: compact ? 18 : TYPE.title, lineHeight: compact ? 26 : 24, fontWeight: "600" }}>
@@ -33,7 +37,7 @@ export function PanelHeader({ title, entry, status, actions, colors, compact }: 
         ) : null}
         <Text style={{ color: colors.foregroundMuted, fontSize: TYPE.xs, lineHeight: 18 }}>{entry}</Text>
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0, marginLeft: wrap ? "auto" : 0 }}>
         {status ? (
           <StatusPill
             label={status.label}
