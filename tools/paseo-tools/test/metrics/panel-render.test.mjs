@@ -198,3 +198,60 @@ test("a closed Codex session explains its missing sample and marks a roll-out re
   assert.match(panel, /source === "rollout"/);
   assert.match(panel, /记录<\/Text>/);
 });
+
+test("the cache coverage figure takes its content height, not a column percentage", () => {
+  // 会话覆盖 is a plain figure stacked in the card column. A percentage
+  // flexBasis there resolves against the column main axis as a height and
+  // leaves the tall blank seen between the figure and the 口径 footnote on a
+  // phone. The width constraint belongs to the pair, which sits in a row.
+  const figure = panel.slice(panel.indexOf("const Figure = ("), panel.indexOf("const PairFigure = ("));
+  assert.ok(figure.length > 0, "Figure is defined before PairFigure");
+  const figureStyle = figure.match(/<View style=\{\{([^}]*)\}\}>/)?.[1] ?? "";
+  assert.ok(figureStyle.length > 0, "Figure draws one container");
+  assert.doesNotMatch(figureStyle, /flexBasis/);
+  assert.match(figureStyle, /flexGrow: 0/);
+  const pair = panel.slice(panel.indexOf("const PairFigure = ("), panel.indexOf("const CacheHalf = ("));
+  assert.ok(pair.length > 0, "PairFigure is defined before CacheHalf");
+  assert.match(pair, /flexBasis: "46%"/);
+});
+
+test("the phone sheet scrolls its own body inside the bounded canvas", () => {
+  // Paseo 0.21.1 gives a plugin popover a raw bounded canvas
+  // (PluginPopoverSurface scrollable=false), so a plain View here clips
+  // 输出表现 and 会话 with no wheel or gesture to reach them. The sheet body is
+  // one SDK ScrollView, the sheet-gesture-aware scroller.
+  assert.match(panel, /import \{ ScrollView \} from "@getpaseo\/plugin\/client\/ui";/);
+  // Bound the slice to the sheet block: the desktop ScrollView below is a
+  // separate branch and must not satisfy these checks.
+  const sheetStart = panel.indexOf("if (sheet)");
+  const sheetEnd = panel.indexOf("</ScrollView>", sheetStart);
+  assert.ok(sheetStart > 0 && sheetEnd > sheetStart, "the sheet branch closes on its own ScrollView");
+  const sheetReturn = panel.slice(sheetStart, sheetEnd);
+  assert.match(sheetReturn, /return \(\s*<ScrollView/);
+  // It shrinks inside the host height cap instead of growing past it.
+  assert.match(sheetReturn, /flexShrink: 1/);
+  assert.match(sheetReturn, /minHeight: 0/);
+  // The 12 DP inset stays on the top and sides, and the content keeps extra
+  // tail room: at the 80% sheet cap the last session otherwise ends inside the
+  // bottom edge, so scrolling to the end must lift it clear.
+  assert.match(sheetReturn, /contentContainerStyle=\{\{ gap: 14, paddingTop: 12, paddingHorizontal: 12, paddingBottom: 52 \}\}/);
+  // The desktop panel keeps its own responsive inset.
+  assert.match(panel, /paddingHorizontal: compact \? 14 : 32/);
+});
+
+test("the compact usage header can wrap its status and refresh under a long title", () => {
+  const parts = readFileSync(new URL("../../client/ui/parts.tsx", import.meta.url), "utf8");
+  const header = parts.slice(parts.indexOf("export function PanelHeader"), parts.indexOf("export function StatusPill"));
+  assert.ok(header.length > 0, "PanelHeader is defined before StatusPill");
+  // Wrapping is an opt-in: at large type the usage sheet lets the title keep a
+  // readable width and moves the status/refresh cluster to its own row. Other
+  // panels keep their single row.
+  assert.match(header, /wrap\?: boolean/);
+  assert.match(header, /flexWrap: wrap \? "wrap" : "nowrap"/);
+  assert.match(header, /marginLeft: wrap \? "auto" : 0/);
+  assert.match(panel, /<PanelHeader\s[\s\S]{0,200}?wrap=\{compact\}/);
+  const monitor = readFileSync(new URL("../../client/monitor/monitor.tsx", import.meta.url), "utf8");
+  const titles = readFileSync(new URL("../../client/titles/regenerate.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(monitor, /wrap=/);
+  assert.doesNotMatch(titles, /wrap=/);
+});

@@ -9,7 +9,8 @@ import {
 } from "@getpaseo/plugin/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { Pressable, Text, View, useWindowDimensions } from "react-native";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
 import {
   averageFirstTokenMs,
   cacheReadingFor,
@@ -620,10 +621,11 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
 
   /** A labelled figure inside a card: label above, 20 px value below. */
   const Figure = ({ label, value, muted }: { label: string; value: string; muted: string }) => (
-    // Content height, not a stretched column cell: the old basis 140 + grow
-    // left ~100 DP of blank under the two cache cards. 46% keeps two columns
-    // for a 9-digit grouped count and still wraps at very narrow widths.
-    <View style={{ flexGrow: 0, flexShrink: 1, flexBasis: "46%", minWidth: 0, gap: 2 }}>
+    // Content height only: this figure is a direct child of the card column,
+    // so a percentage flexBasis would resolve against the column main axis as
+    // a height and leave the tall blank seen before the 口径 footnote on a
+    // phone. The 46% width constraint belongs to PairFigure, which is in a row.
+    <View style={{ flexGrow: 0, flexShrink: 1, minWidth: 0, gap: 2 }}>
       <Text style={{ color: muted, fontSize: 12, lineHeight: 18 }}>{label}</Text>
       <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: 20, lineHeight: 26, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
         {value}
@@ -883,6 +885,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
         entry={workspaceTitle ? workspaceTitle + " · 当前工作区" : "当前工作区"}
         colors={colors}
         compact={compact}
+        wrap={compact}
         status={
           // The pill reports the recent pass over visible sessions. A full pass
           // is blue and a partial one orange, never a false "all covered": a
@@ -986,8 +989,23 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
     </>
   );
 
-  // Paseo's sheet already scrolls the content. A nested ScrollView can hide lower sections.
-  if (sheet) return <View style={{ gap: 14 }}>{content}</View>;
+  // Paseo hands a plugin popover a raw bounded canvas with no host scroll
+  // (PluginPopoverSurface scrollable=false), so the sheet body owns the one
+  // scroller: the SDK ScrollView, which takes the sheet drag gestures. It
+  // shrinks inside the host height cap. The 12 DP inset stays on the top and
+  // sides, and the content keeps 52 DP of tail room: at the sheet height cap
+  // the last session otherwise ends inside the bottom edge even at full
+  // scroll, so the extra space lets it lift clear of the screen edge.
+  if (sheet) {
+    return (
+      <ScrollView
+        style={{ width: "100%", flexGrow: 0, flexShrink: 1, minHeight: 0 }}
+        contentContainerStyle={{ gap: 14, paddingTop: 12, paddingHorizontal: 12, paddingBottom: 52 }}
+      >
+        {content}
+      </ScrollView>
+    );
+  }
 
   return (
     <ScrollView
