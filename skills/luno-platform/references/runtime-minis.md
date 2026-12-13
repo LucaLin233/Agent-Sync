@@ -54,6 +54,8 @@
 
 规则仓库 `LucaLin233/Agent-Sync` 的 Minis 工作副本是 `/var/minis/shared/agent-sync`。任务候选保留独立 clone，放在 `/var/minis/shared/agent-sync-candidates/<会话标识>/`，不使用共享 `.git` 的 worktree。
 
+其他仓库在 Minis 本端按 `/var/minis/shared/repos/<Git 主机>/<所有者>/<仓库名>` 复用开发检出，修改确需且获准时才首次克隆；按实际任务目录执行和派发，不套用 Paseo 登记。
+
 ## 远端工作目录
 
 - **Minis 端登录的所有主机**：过程产物（脚本草稿和被测副本、夹具、日志、克隆副本、样本、临时快照）统一放在 `/root/workdir/minis/<项目>/`，根目录不存在就 `install -d -m 700 /root/workdir/minis`。**项目目录按任务对象命名，同一对象始终复用，不在 `/root` 顶层散落文件。**目录 700、文件 600；保留结论性产物。
