@@ -65,22 +65,53 @@ class EnvPreflightTest(unittest.TestCase):
             self.skipTest("git unavailable")
         sub = self.repo / "nested" / "dir"
         sub.mkdir(parents=True)
-        rc, payload, err = self.run_tool("--repo", str(sub), "--tool-path", "git=" + GIT)
+        rc, payload, err = self.run_tool("--repo", str(sub))
         self.assertEqual((rc, err), (0, ""))
         self.assertTrue(payload["repo"]["ok"])
         self.assertEqual(payload["repo"]["gitRoot"], str(self.repo))
+        self.assertEqual(payload["repo"]["git"]["source"], "system")
 
-        rc, payload, _ = self.run_tool("--repo", ".", "--tool-path", "git=" + GIT, cwd=self.tmp)
+        rc, payload, _ = self.run_tool("--repo", ".", cwd=self.tmp)
         self.assertEqual(rc, 1)
         self.assertEqual(payload["repo"]["code"], "not_a_git_repo")
 
+        # 最小 PATH（含空 PATH）仍用固定系统 Git 入口核对真实根。
         rc, payload, _ = self.run_tool("--repo", str(self.repo), path="")
+        self.assertEqual(rc, 0)
+        self.assertTrue(payload["repo"]["ok"])
+        self.assertEqual(payload["repo"]["gitRoot"], str(self.repo))
+
+    def test_tool_path_git_is_read_only_and_cannot_select_executed_git(self):
+        if not GIT:
+            self.skipTest("git unavailable")
+        fake_git = self.tmp / "fake-git"
+        marker = self.tmp / "fake-git-ran"
+        _write(fake_git, "#!/bin/sh\nprintf ran > '%s'\n" % marker, 0o755)
+        # 负控：该假程序若被当作 Git 执行，必须真的能产出 marker。
+        subprocess.run([str(fake_git)], check=True, timeout=5)
+        self.assertTrue(marker.exists())
+        marker.unlink()
+        rc, payload, _ = self.run_tool(
+            "--repo", str(self.repo), "--tool-path", "git=" + str(fake_git),
+        )
+        self.assertEqual(rc, 0)
+        self.assertFalse(marker.exists())
+        self.assertEqual(payload["repo"]["git"]["source"], "system")
+        self.assertEqual(payload["repo"]["gitRoot"], str(self.repo))
+        self.assertEqual(payload["repo"]["gitOverride"]["path"], str(fake_git))
+        self.assertTrue(payload["repo"]["gitOverride"]["ok"])
+
+        rc, payload, _ = self.run_tool(
+            "--repo", str(self.repo), "--tool-path", "git=" + str(self.tmp / "missing-git"),
+        )
         self.assertEqual(rc, 1)
-        self.assertEqual(payload["repo"]["code"], "git_not_found_in_path")
+        self.assertTrue(payload["repo"]["ok"])
+        self.assertEqual(payload["repo"]["git"]["source"], "system")
+        self.assertEqual(payload["repo"]["gitOverride"]["code"], "explicit_path_missing")
 
     def test_minimal_path_and_explicit_tool_path(self):
         rc, payload, _ = self.run_tool(
-            "--repo", str(self.repo), "--tool-path", "git=" + GIT,
+            "--repo", str(self.repo),
             "--tool", "node", "--tool", "rg", "--tool", "paseo",
             path=str(self.empty_bin),
         )
@@ -89,7 +120,7 @@ class EnvPreflightTest(unittest.TestCase):
         self.assertTrue(all(t["path"] is None for t in payload["tools"]))
 
         rc, payload, _ = self.run_tool(
-            "--repo", str(self.repo), "--tool-path", "git=" + GIT,
+            "--repo", str(self.repo),
             "--tool", "node", "--tool-path", "node=" + str(self.fake_node),
         )
         self.assertEqual(rc, 0)
@@ -98,7 +129,7 @@ class EnvPreflightTest(unittest.TestCase):
                          ("explicit", str(self.fake_node), True))
 
         rc, payload, _ = self.run_tool(
-            "--repo", str(self.repo), "--tool-path", "git=" + GIT,
+            "--repo", str(self.repo),
             "--tool", "node", "--tool-path", "node=" + str(self.tmp / "*" / "node"),
         )
         self.assertEqual(rc, 1)
@@ -115,7 +146,7 @@ class EnvPreflightTest(unittest.TestCase):
         for name, shebang, want_rc, want_code, want_ok in cases:
             path = self.script(name, shebang)
             rc, payload, _ = self.run_tool(
-                "--repo", str(self.repo), "--tool-path", "git=" + GIT, "--script", str(path),
+                "--repo", str(self.repo), "--script", str(path),
             )
             self.assertEqual(rc, want_rc, name)
             item = payload["scripts"][0]
@@ -130,7 +161,7 @@ class EnvPreflightTest(unittest.TestCase):
             self.skipTest("git unavailable")
         missing = self.script("missing_env.py", "#!/nonexistent/env python3")
         rc, payload, _ = self.run_tool(
-            "--repo", str(self.repo), "--tool-path", "git=" + GIT, "--script", str(missing),
+            "--repo", str(self.repo), "--script", str(missing),
         )
         self.assertEqual(rc, 1)
         self.assertEqual(payload["scripts"][0]["code"], "env_missing")
@@ -139,7 +170,7 @@ class EnvPreflightTest(unittest.TestCase):
         _write(env_file, "#!/bin/sh\n", 0o644)
         not_exec = self.script("not_exec_env.py", "#!" + str(env_file) + " python3")
         rc, payload, _ = self.run_tool(
-            "--repo", str(self.repo), "--tool-path", "git=" + GIT, "--script", str(not_exec),
+            "--repo", str(self.repo), "--script", str(not_exec),
         )
         self.assertEqual(rc, 1)
         self.assertEqual(payload["scripts"][0]["code"], "env_not_executable")
@@ -149,7 +180,7 @@ class EnvPreflightTest(unittest.TestCase):
             self.skipTest("git unavailable")
         path = self.script("single.py", "#!/usr/bin/env python3")
         rc, payload, _ = self.run_tool(
-            "--repo", str(self.repo), "--tool-path", "git=" + GIT,
+            "--repo", str(self.repo),
             "--tool-path", "python3=" + str(self.python),
             "--script", str(path),
             path="",
@@ -162,7 +193,7 @@ class EnvPreflightTest(unittest.TestCase):
         })
 
         rc, payload, _ = self.run_tool(
-            "--repo", str(self.repo), "--tool-path", "git=" + GIT,
+            "--repo", str(self.repo),
             "--tool", "python3", "--tool-path", "python3=" + str(self.python),
         )
         self.assertEqual(rc, 0)
@@ -179,7 +210,7 @@ class EnvPreflightTest(unittest.TestCase):
             path.write_bytes((shebang + "\necho hi\n").encode("utf-8"))
             path.chmod(0o755)
             rc, payload, _ = self.run_tool(
-                "--repo", str(self.repo), "--tool-path", "git=" + GIT, "--script", str(path),
+                "--repo", str(self.repo), "--script", str(path),
             )
             self.assertEqual(rc, 1, name)
             self.assertEqual(payload["scripts"][0]["code"], "shebang_unsupported", name)
@@ -194,7 +225,7 @@ class EnvPreflightTest(unittest.TestCase):
         ):
             path = self.script(name, shebang)
             rc, payload, _ = self.run_tool(
-                "--repo", str(self.repo), "--tool-path", "git=" + GIT, "--script", str(path),
+                "--repo", str(self.repo), "--script", str(path),
             )
             self.assertEqual(rc, 1, name)
             self.assertEqual(payload["scripts"][0]["code"], "env_shebang_unsupported", name)
