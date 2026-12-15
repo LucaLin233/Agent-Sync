@@ -17,6 +17,7 @@
 #   固定认证读取 → auth
 #   CCHP 会话复用工具或自检 → cchp
 #   观测台窄入口工具或测试 → observatory
+#   Paseo 环境预检工具或测试 → preflight
 #   结构守卫或边登记 → gate
 #   正文契约测试与实现直测 → body
 #   Surge 包内文件、登记或包态测试 → surge 包态
@@ -39,6 +40,7 @@
 #   运行器、选路表或 CI 测试 workflow → minis-verify 消费者
 #   运行器、选路表或 CI 测试 workflow → cchp 消费者
 #   运行器、选路表或 CI 测试 workflow → observatory 消费者
+#   运行器、选路表或 CI 测试 workflow → preflight 消费者
 #   运行器、选路表或 CI 测试 workflow → catalog 消费者
 #   运行器、选路表或 CI 测试 workflow → 插件（agent-setup）消费者
 #   运行器、选路表或 CI 测试 workflow → 插件（tools）消费者
@@ -62,6 +64,7 @@ CASES='
 test-auth-call.py|auth|cd tests && python3 -B -m unittest -v test-auth-call|0
 cchp-session-reuse.py|cchp|python3 -B tools/cchp-session-reuse.py --self-test|0
 test-paseo-observatory.py|observatory|cd tests && python3 -B -m unittest -v test-paseo-observatory|0
+test-paseo-env-preflight.py|preflight|cd tests && python3 -B -m unittest -v test-paseo-env-preflight|0
 check-rules.py|smoke|python3 -B tools/check-rules.py|1
 test-check-rules.sh|gate|sh tests/test-check-rules.sh|1
 test-runner.sh|runner|sh tests/test-runner.sh|1
