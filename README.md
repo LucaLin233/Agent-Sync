@@ -46,19 +46,23 @@ python3 -B tools/paseo-observatory.py --paseo-cli <@getpaseo/cli 包根> \
   --target 127.0.0.1:<port> --server-id <已核 serverId> report list
 python3 -B tools/paseo-observatory.py --paseo-cli <@getpaseo/cli 包根> \
   --target 127.0.0.1:<port> --server-id <已核 serverId> inventory [--agent-id ID]
+python3 -B tools/paseo-observatory.py --paseo-cli <@getpaseo/cli 包根> \
+  --target 127.0.0.1:<port> --server-id <已核 serverId> suggestion list
+python3 -B tools/paseo-observatory.py --paseo-cli <@getpaseo/cli 包根> \
+  --target 127.0.0.1:<port> --server-id <已核 serverId> suggestion show --job-id JOB [--details]
 ```
 
-动作固定为 `report list|show`、`inventory`、`finding dry-run|close|verify`、`suggestion dry-run|close|verify`，RPC 方法另有白名单；finding 与建议的状态枚举各自校验，不混用。`report list` 只原样投影清单接口自己的 `findings`、`resolvedFindings`、`reportAvailable`，清单不含报告正文，字段缺失时输出 `null` 而不是 0；清单明示 `available:false` 或缺少 `jobs` 数组时输出 `ok:false` 和对应 `code`（`observatory_unavailable`/`jobs_unavailable`）、`count:null`，不冒充成功零条，退出码仍为 0 以兼容只按退出码判断 RPC 是否完成的既有调用者；合法的空 `jobs` 数组仍是成功零条。`jobId` 不是字符串或超过既有 128 字符上限时投影为 `null`；`resolvedFindings` 只计 `resolved`，不含 `false_positive`，因此清单不推断开放总数，完整清点须按 `report show` 的实际条目分别统计 `resolved` 与 `false_positive`；`report show` 直接用 `jobId` 调 `observatory.insights.report`。有效 job 的报告正文缺失或不是对象时，`report show` 与 finding 路径以 `report_unavailable` 停止，不把不可用当成零发现；只含 `findings: []` 的有效报告仍成功。条目无反馈按 `open` 计。`dry-run` 只发读调用；`close` 由显式动作、条目与目标状态表达意图，写入后按原 ID 回读并输出 `verified`，回执不明也只回读不重写；回读与写入回执的 `job.id` 必须精确等于请求的 `jobId`，缺失或不符即停且不写。已是目标状态时按幂等成功且不写。
+动作固定为 `report list|show`、`inventory`、`finding dry-run|close|verify`、`suggestion list|show|dry-run|close|verify`，RPC 方法另有白名单；finding 与建议的状态枚举各自校验，不混用。`report show` 与 `suggestion show` 默认只投影 ID 和状态；只有显式传 `--details` 才附加有限明细：公开枚举（finding 的 `severity`/`category`，建议的 `scope`/`impact`/`effort`）、经插件在生成源头脱敏的有界标题/处置要点（标题 160 字符、正文 240 字符、步骤最多 3 条各 160 字符）和可定位的引用 ID（finding 明细为最多 6 个原始引用 ID；建议明细按 `job.evidence` 映射为最多 6 个 `{ref,jobId,findingId}`，缺映射或非法值略过）。明细不转发 raw、原始证据、日志、异常文本、instruction/task 或任意未知字段，不改变凭据传递边界，且仍只发读调用、零写。`report list` 只原样投影清单接口自己的 `findings`、`resolvedFindings`、`reportAvailable`，清单不含报告正文，字段缺失时输出 `null` 而不是 0；清单明示 `available:false` 或缺少 `jobs` 数组时输出 `ok:false` 和对应 `code`（`observatory_unavailable`/`jobs_unavailable`）、`count:null`，不冒充成功零条，退出码仍为 0 以兼容只按退出码判断 RPC 是否完成的既有调用者；合法的空 `jobs` 数组仍是成功零条。`jobId` 不是字符串或超过既有 128 字符上限时投影为 `null`；`resolvedFindings` 只计 `resolved`，不含 `false_positive`，因此清单不推断开放总数，完整清点须按 `report show` 的实际条目分别统计 `resolved` 与 `false_positive`；`report show` 直接用 `jobId` 调 `observatory.insights.report`。`suggestion list` 用 `observatory.insights.suggestions({})` 投影历史清单的 `jobId`、`status`、`trigger`、`createdAt`、`updatedAt`、`actions`、`openActions`，缺 `history` 时输出 `ok:false`、`code:history_unavailable`、`count:null`（退出码仍为 0）；`suggestion show` 用 `{jobId}` 调同一方法，报告正文缺失时以 `report_unavailable` 停止。有效 job 的报告正文缺失或不是对象时，`report show` 与 finding 路径以 `report_unavailable` 停止，不把不可用当成零发现；只含 `findings: []` 的有效报告仍成功。条目无反馈按 `open` 计。`dry-run` 只发读调用；`close` 由显式动作、条目与目标状态表达意图，写入后按原 ID 回读并输出 `verified`，回执不明也只回读不重写；回读与写入回执的 `job.id` 必须精确等于请求的 `jobId`，缺失或不符即停且不写。已是目标状态时按幂等成功且不写。
 
 `inventory` 是显式只读的全量清点（`--agent-id` 只过滤发现报告，建议无 agent 过滤）：先取 `report list` 与 `suggestion` 列表/历史的已知 `jobId`，再逐条读取当前可读报告与已完成建议（首次 `suggestion` 调用已附的默认完成报告直接复用，同一对象本轮不重取，其余每份只读一次），按公开状态分别计数，并输出尚未处理的发现 `findingId`（无反馈计 `open`）和建议 `actionId`（`open`、`adopted` 计未处理）。它不写反馈，只复用既有桥与投影，输出不含正文、证据或异常原文。`--timeout` 管单次 RPC（默认 30 秒），`--batch-timeout` 管全批（默认 90 秒，上限 600 秒）；清单明示不可读的报告只计入 `unavailable`、不当零也不读取；清单标为可读但后续读取失败或全批超时的对象会以 `issues` 带 `jobId` 定位，`complete` 为 `false` 且退出码 5。报告清单达到 140 条上限或建议历史达到 20 条上限时同样标不完整，因为无法证明没有更早对象。
 
 门禁：目标只接受显式回环 IP `127.0.0.1` 或 `[::1]` 加端口；不接受 `localhost`，因为宿主可能把它解析到非回环地址；从 `--paseo-cli` 解析并核 `@getpaseo/cli` 与 `@getpaseo/client` 的包名、客户端包版本字段存在及 `dist/node/index.js` 入口，版本管理器转发 shim 不算包根。CLI 与 SDK 的 release 号不作静态准入，正常升级不需改工具；兼容性在连接后按 daemon 自报能力判定。连接后先核 `serverId` 等于 `--server-id`，再要求 `server_info.features.plugins` 为真，任一不符即在该步停止、不发出任何 RPC。Paseo/SDK 0.17.4 为既有实测记录；0.17.5 仅核对了包元数据、`./node` 导出与源码中的能力位，本批未连接认证、未实测 RPC。`version` 是可选的观测字段，不拿来比对。
 
-凭据只按名从环境取 `PASEO_PASSWORD`，只在通过上述入口校验后，作为连接参数交给已核 loopback 目标的官方 SDK；身份与能力在连接后、首次 RPC 前核验；子进程环境由零重建、仅含 `PATH` 与该变量，不继承父环境，值不进 argv；请求经 stdin 传给桥接进程。输出为一行 JSON，只含 ID、状态、时间、公开枚举和计数，不回显报告正文、证据、配置、连接或 SDK 错误原文。
+凭据只按名从环境取 `PASEO_PASSWORD`，只在通过上述入口校验后，作为连接参数交给已核 loopback 目标的官方 SDK；身份与能力在连接后、首次 RPC 前核验；子进程环境由零重建、仅含 `PATH` 与该变量，不继承父环境，值不进 argv；请求经 stdin 传给桥接进程。输出为一行 JSON；默认只含 ID、状态、时间、公开枚举和计数，显式 `--details` 另含上述有界脱敏文本和引用 ID，不回显报告正文、原始证据、日志、配置、连接或 SDK 错误原文。
 
 退出码：`0` 成功且已核实、`1` 输入不合法、`2` 环境（CLI/SDK/Node/方法白名单/daemon 能力）不合格、`3` 需认证或认证失败、`4` daemon 身份不符、`5` 写入后回读不符或不明或清点不完整。回退：删除该工具与测试、`tests/test_paths.py` 与 `tests/run-tests.sh` 的登记行即可，不影响其它入口。
 
-专项：`sh tests/run-tests.sh case test-paseo-observatory.py`（离线合成夹具，默认不进 full；含 `inventory` 成功、缺报告与全批超时的零写验证）。实际 daemon 读写仍须按当次授权在现场验收，工具通过不代表观测台条目已核。
+专项：`sh tests/run-tests.sh case test-paseo-observatory.py`（离线合成夹具，默认不进 full；含 `inventory` 成功、缺报告与全批超时的零写验证，以及 `suggestion list/show` 与显式 `--details` 的字段、长度、禁止字段和零写验证）。实际 daemon 读写仍须按当次授权在现场验收，工具通过不代表观测台条目已核。
 
 ## Minis 本端只读验收
 

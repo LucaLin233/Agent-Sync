@@ -325,6 +325,229 @@ class ReportShowTest(Base):
         self.assertEqual(json.loads(out)["code"], "job_id_mismatch")
 
 
+class SuggestionReadTest(Base):
+    def test_suggestion_list_projects_summary_without_body(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.suggestions"]["history"] = [
+            {"id": "job-9", "status": "completed", "trigger": "manual",
+             "createdAt": "2026-11-26T00:00:00Z", "updatedAt": "2026-11-26T01:00:00Z",
+             "actions": 1, "openActions": 1, "headline": "raw-headline-marker",
+             "themes": 2, "runnerLabel": "raw-runner-marker", "error": "raw-error-marker"},
+            {"id": "job-10", "status": "failed", "trigger": "auto",
+             "openActions": 0, "error": "raw-error-marker"},
+            {"id": "j" * 129, "status": "completed", "actions": 1, "openActions": 1}]
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("suggestion", "list")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["command"], "suggestion list")
+        self.assertEqual(payload["count"], 3)
+        self.assertEqual([row["jobId"] for row in payload["jobs"]], ["job-9", "job-10", None])
+        self.assertEqual(payload["jobs"][0], {
+            "jobId": "job-9", "status": "completed", "trigger": "manual",
+            "createdAt": "2026-11-26T00:00:00Z", "updatedAt": "2026-11-26T01:00:00Z",
+            "actions": 1, "openActions": 1})
+        self.assertEqual(payload["jobs"][1]["status"], "failed")
+        self.assertIsNone(payload["jobs"][1]["actions"])
+        for marker in ("raw-headline-marker", "raw-runner-marker", "raw-error-marker"):
+            self.assertNotIn(marker, out)
+        self.assertEqual([c["method"] for c in self.calls()],
+                         ["observatory.insights.suggestions"])
+
+    def test_suggestion_list_valid_empty_history_is_a_successful_zero(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.suggestions"] = {"history": []}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("suggestion", "list")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["count"], 0)
+        self.assertEqual(payload["jobs"], [])
+
+    def test_suggestion_list_missing_history_is_explicit_and_zero_write(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.suggestions"] = {"job": None}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("suggestion", "list")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["code"], "history_unavailable")
+        self.assertIsNone(payload["count"])
+        self.assertEqual(payload["jobs"], [])
+        self.assertEqual([c["method"] for c in self.calls()],
+                         ["observatory.insights.suggestions"])
+        self.assertTrue(all(M.METHODS[c["method"]] == "read" for c in self.calls()))
+
+    def test_suggestion_show_default_projection_is_id_and_status_only(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.suggestions"]["job"] = {
+            "id": "job-9", "status": "completed",
+            "report": {"actions": [{
+                "id": "a-1", "title": "raw-title-marker", "why": "raw-why-marker",
+                "scope": "workflow", "impact": "high", "effort": "small",
+                "steps": ["raw-step-marker"], "evidence": ["R1#f1"],
+                "instruction": "raw-instruction-marker", "task": "raw-task-marker",
+                "raw": "raw-field-marker"}]},
+            "feedback": {}, "error": "raw-error-marker"}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("suggestion", "show", "--job-id", "job-9")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["command"], "suggestion show")
+        self.assertEqual(payload["actions"], [{"actionId": "a-1", "status": "open"}])
+        for marker in ("raw-title-marker", "raw-why-marker", "raw-step-marker",
+                       "raw-instruction-marker", "raw-task-marker",
+                       "raw-field-marker", "raw-error-marker"):
+            self.assertNotIn(marker, out)
+        self.assertEqual([c["method"] for c in self.calls()],
+                         ["observatory.insights.suggestions"])
+        self.assertTrue(all(M.METHODS[c["method"]] == "read" for c in self.calls()))
+
+    def test_suggestion_show_details_are_bounded_and_public(self):
+        scenario = base_scenario()
+        long_text = "x" * 500
+        scenario["response"]["observatory.insights.suggestions"]["job"] = {
+            "id": "job-9", "status": "completed",
+            "report": {"actions": [{
+                "id": "a-1", "title": "safe-title",
+                "why": long_text, "scope": "workflow", "impact": "high",
+                "effort": "small",
+                "steps": ["s1", "s2", "s3", "s4", "s5"],
+                "evidence": ["R1#f1", "R2", "R3", "R4", "R5", "R6", "R7",
+                             "bad ref with spaces", {"raw": "raw-evidence-object"}],
+                "instruction": "raw-instruction-marker", "task": "raw-task-marker",
+                "raw": "raw-field-marker", "error": "raw-error-marker",
+                "unknownField": "raw-unknown-marker"}]},
+            "feedback": {"a-1": {"status": "adopted"}},
+            "error": "raw-job-error-marker", "stage": "raw-stage-marker",
+            "evidence": {
+                "R1#f1": {"jobId": "job-1", "findingId": "f-1", "agentId": "raw-agent-marker",
+                          "agentTitle": "raw-agent-title", "projectName": "raw-project",
+                          "title": "raw-evidence-title", "severity": "high",
+                          "category": "failure"},
+                "R2": {"jobId": "job-2", "findingId": None, "title": "raw-evidence-title"},
+                "R3": {"jobId": "job-3", "findingId": "f-3", "agentTitle": "raw-agent-title"},
+                "R4": {"jobId": "job-4", "findingId": "f-4"},
+                "R5": {"jobId": "job-5", "findingId": "f-5"},
+                "R6": {"jobId": "job-6", "findingId": "f-6"},
+                "R7": {"jobId": "job-7", "findingId": "f-7"},
+                "bad ref with spaces": {"jobId": "job-bad", "findingId": "f-bad"}}}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("suggestion", "show", "--job-id", "job-9", "--details")
+        self.assertEqual(rc, M.RC_OK, out)
+        action = json.loads(out)["actions"][0]
+        self.assertEqual(action["actionId"], "a-1")
+        self.assertEqual(action["status"], "adopted")
+        self.assertEqual(action["scope"], "workflow")
+        self.assertEqual(action["impact"], "high")
+        self.assertEqual(action["effort"], "small")
+        self.assertEqual(action["title"], "safe-title")
+        self.assertEqual(len(action["why"]), M.DETAIL_TEXT_MAX)
+        self.assertEqual(action["steps"], ["s1", "s2", "s3"])
+        self.assertEqual(action["evidenceRefs"], [
+            {"ref": "R1#f1", "jobId": "job-1", "findingId": "f-1"},
+            {"ref": "R2", "jobId": "job-2", "findingId": None},
+            {"ref": "R3", "jobId": "job-3", "findingId": "f-3"},
+            {"ref": "R4", "jobId": "job-4", "findingId": "f-4"},
+            {"ref": "R5", "jobId": "job-5", "findingId": "f-5"},
+            {"ref": "R6", "jobId": "job-6", "findingId": "f-6"}])
+        for ref in action["evidenceRefs"]:
+            self.assertEqual(set(ref), {"ref", "jobId", "findingId"})
+            self.assertLessEqual(len(ref["jobId"]), M.JOB_ID_MAX)
+            self.assertTrue(ref["findingId"] is None or len(ref["findingId"]) <= M.ENTRY_ID_MAX)
+        self.assertTrue(all(len(step) <= M.DETAIL_STEP_MAX for step in action["steps"]))
+        self.assertEqual(set(action), {
+            "actionId", "status", "scope", "impact", "effort", "title", "why",
+            "steps", "evidenceRefs"})
+        for marker in ("raw-instruction-marker", "raw-task-marker", "raw-field-marker",
+                       "raw-error-marker", "raw-unknown-marker", "raw-job-error-marker",
+                       "raw-stage-marker", "raw-evidence-object", "raw-evidence-title",
+                       "raw-agent-marker", "raw-agent-title", "raw-project", "job-bad",
+                       "f-bad", "R7", "bad ref with spaces"):
+            self.assertNotIn(marker, out)
+
+    def test_suggestion_show_details_skips_unmapped_or_invalid_refs(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.suggestions"]["job"] = {
+            "id": "job-9", "status": "completed",
+            "report": {"actions": [{
+                "id": "a-1", "title": "safe-title", "why": "safe-why",
+                "scope": "workflow", "impact": "medium", "effort": "small",
+                "steps": ["s1"],
+                "evidence": ["R1#f1", "R2", "R3", "R4", "R5", "R6"]}]},
+            "feedback": {},
+            "evidence": {
+                "R1#f1": {"jobId": "job-1", "findingId": "f-1", "title": "raw-evidence-title"},
+                "R2": {"jobId": "j" * 129, "findingId": "f-2"},
+                "R3": {"jobId": "job-3", "findingId": "f" * 81},
+                "R4": {"jobId": "", "findingId": "f-4"},
+                "R5": "raw-evidence-string"}}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("suggestion", "show", "--job-id", "job-9", "--details")
+        self.assertEqual(rc, M.RC_OK, out)
+        action = json.loads(out)["actions"][0]
+        self.assertEqual(action["evidenceRefs"], [
+            {"ref": "R1#f1", "jobId": "job-1", "findingId": "f-1"}])
+        for marker in ("raw-evidence-title", "raw-evidence-string", "R2", "R3", "R4",
+                       "R5", "R6"):
+            self.assertNotIn(marker, out)
+
+    def test_report_show_details_bounded_and_default_unchanged(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.report"]["job"]["report"]["findings"][0] = {
+            "id": "f-1", "severity": "high", "category": "failure",
+            "title": "t" * 300, "detail": "raw-detail-marker",
+            "recommendation": "r" * 300,
+            "evidence": ["R1#f1", "bad ref", "R2", "R3", "R4", "R5", "R6", "R7"],
+            "raw": "raw-field-marker", "error": "raw-error-marker"}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("report", "show", "--job-id", "job-1")
+        self.assertEqual(rc, M.RC_OK, out)
+        self.assertEqual(json.loads(out)["findings"][0],
+                         {"findingId": "f-1", "status": "open"})
+        rc, out = self.run_tool("report", "show", "--job-id", "job-1", "--details")
+        self.assertEqual(rc, M.RC_OK, out)
+        finding = json.loads(out)["findings"][0]
+        self.assertEqual(finding["severity"], "high")
+        self.assertEqual(finding["category"], "failure")
+        self.assertEqual(len(finding["title"]), M.DETAIL_TITLE_MAX)
+        self.assertEqual(len(finding["recommendation"]), M.DETAIL_TEXT_MAX)
+        self.assertEqual(finding["evidenceRefs"], ["R1#f1", "R2", "R3", "R4", "R5", "R6"])
+        self.assertTrue(all(len(ref) <= M.DETAIL_REF_MAX for ref in finding["evidenceRefs"]))
+        for marker in ("raw-detail-marker", "raw-field-marker", "raw-error-marker", "bad ref"):
+            self.assertNotIn(marker, out)
+        self.assertEqual([c["method"] for c in self.calls()],
+                         ["observatory.insights.report", "observatory.insights.report"])
+        self.assertTrue(all(M.METHODS[c["method"]] == "read" for c in self.calls()))
+
+    def test_suggestion_show_missing_report_is_input_error_and_zero_write(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.suggestions"]["job"] = {
+            "id": "job-9", "status": "completed", "report": None}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("suggestion", "show", "--job-id", "job-9", "--details")
+        self.assertEqual(rc, M.RC_INPUT, out)
+        self.assertEqual(json.loads(out)["code"], "report_unavailable")
+        self.assertEqual([c["method"] for c in self.calls()],
+                         ["observatory.insights.suggestions"])
+
+    def test_suggestion_show_job_mismatch_stops(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.suggestions"].pop("job")
+        scenario["response"]["observatory.insights.suggestions"]["jobsById"] = {
+            "job-9": {"id": "job-other", "status": "completed",
+                      "report": {"actions": [{"id": "a-1"}]}}}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("suggestion", "show", "--job-id", "job-9")
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        self.assertEqual(json.loads(out)["code"], "job_id_mismatch")
+        self.assertEqual([c["method"] for c in self.calls()],
+                         ["observatory.insights.suggestions"])
+
+
 class DryRunTest(Base):
     def test_dry_run_sends_no_write(self):
         rc, out = self.run_tool("finding", "dry-run", "--job-id", "job-1",

@@ -7,7 +7,9 @@ finding 状态写一次反馈并回读，或对改进建议做同样的按 actio
 
 用法：
   paseo-observatory.py report list   --server-id ID [--agent-id ID]
-  paseo-observatory.py report show   --server-id ID --job-id JOB
+  paseo-observatory.py report show   --server-id ID --job-id JOB [--details]
+  paseo-observatory.py suggestion list
+  paseo-observatory.py suggestion show --job-id JOB [--details]
   paseo-observatory.py finding dry-run   --server-id ID --job-id JOB --finding-id F --status S
   paseo-observatory.py finding close     --server-id ID --job-id JOB --finding-id F --status S
   paseo-observatory.py finding verify    --server-id ID --job-id JOB --finding-id F
@@ -22,8 +24,9 @@ credential-env-inheritance 对应）：
 - 目标只接受显式回环 IP（127.0.0.1 或 [::1]）加端口；连接后必须核 serverId 等于
   --server-id，不符即停。不解析 localhost，避免宿主解析到非回环地址。
 - 子进程环境从零重建，只给 PATH 与按名获准注入的 PASEO_PASSWORD；不继承父环境。
-- 只输出稳定 JSON 一行，字段仅 ID、状态、时间、公开枚举和计数；不回显报告正文、
-  证据、配置、连接信息或 SDK 错误原文。
+- 默认只输出稳定 JSON 一行，字段仅 ID、状态、时间、公开枚举和计数；显式 `--details`
+  只追加有界脱敏文本和可定位引用 ID；不回显报告正文、原始证据、日志、配置、连接
+  信息或 SDK 错误原文。
 - inventory 是显式只读全量清点：先用 list/history 返回的已知 ID 定位，再逐条读取
   当前可读报告与已完成建议；单次 RPC 受 --timeout，全批受 --batch-timeout。个别
   已列对象后续不可用会带 jobId 记入 issues 并标记 complete=false，不以零代替。
@@ -32,6 +35,9 @@ credential-env-inheritance 对应）：
   为兼容只按退出码判断 RPC 是否完成的调用者，这两种不可用仍返回 0。
 - dry-run 只发读调用，零写；close 由显式动作、条目与目标状态表达意图，回执不明时
   先回读、不重写。
+- 明细只在显式 `--details` 时附加：固定字段与长度上限，只含公开枚举、经插件生成
+  源头脱敏后截断的标题/处置要点和可定位引用 ID；不转发 raw、原始证据、日志、异常
+  文本或任意字段，也不改变凭据传递边界。
 - 版本不作静态门禁：CLI 只核官方包身份、其自带 SDK 包与入口；连接后按 server_info 的
   serverId 与 features.plugins 能力位判定，缺失在首次 RPC 前停止。
 - 退出码：0 成功且已核实；1 参数/输入不合法；2 环境（CLI/SDK/Node/daemon 能力）不合格；
@@ -48,6 +54,16 @@ import time
 
 FINDING_STATUSES = ("open", "resolved", "false_positive")
 SUGGESTION_STATUSES = ("open", "adopted", "done", "dismissed")
+FINDING_SEVERITIES = ("high", "medium", "low")
+FINDING_CATEGORIES = ("failure", "loop", "efficiency", "coordination", "quality")
+SUGGESTION_SCOPES = ("instructions", "workflow", "profile", "project", "code", "tooling")
+SUGGESTION_IMPACTS = FINDING_SEVERITIES
+SUGGESTION_EFFORTS = ("small", "medium", "large")
+SUGGESTION_JOB_STATUSES = ("queued", "collecting", "analyzing", "completed", "failed", "canceled", "skipped")
+SUGGESTION_TRIGGERS = ("manual", "auto")
+DETAIL_TITLE_MAX, DETAIL_TEXT_MAX, DETAIL_STEP_MAX = 160, 240, 160
+DETAIL_STEPS_MAX, DETAIL_REFS_MAX, DETAIL_REF_MAX = 3, 6, 160
+REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:#/@-]{0,159}")
 RPC_PLUGIN = "agent-observatory"
 REQUIRED_DAEMON_FEATURE = "plugins"
 # 固定方法白名单：run_bridge 只放行这里登记的方法，读/写分类供调用方核对。
@@ -250,8 +266,105 @@ def _feedback_status(feedback, entry_id):
     return status if isinstance(status, str) and status else "open"
 
 
-def project_report(job):
-    """只投影已确认非秘密字段。"""
+def _enum(value, allowed):
+    return value if isinstance(value, str) and value in allowed else None
+
+
+def _clip_text(value, limit):
+    """只接受字符串，去掉控制字符和首尾空白后按字符数截断。"""
+    if not isinstance(value, str):
+        return None
+    text = "".join(
+        " " if ch in "\r\n\t" else ch
+        for ch in value
+        if ch in "\r\n\t" or 32 <= ord(ch) != 127
+    ).strip()
+    return text[:limit]
+
+
+def _refs(value):
+    """只保留有界、可定位的引用 ID，不转发原始证据。"""
+    if not isinstance(value, list):
+        return []
+    refs = []
+    for item in value:
+        if isinstance(item, str) and REF_RE.fullmatch(item) and item not in refs:
+            refs.append(item)
+            if len(refs) >= DETAIL_REFS_MAX:
+                break
+    return refs
+
+
+def _text_list(value, max_items, limit):
+    if not isinstance(value, list):
+        return []
+    out = []
+    for item in value:
+        if isinstance(item, str):
+            clipped = _clip_text(item, limit)
+            if clipped:
+                out.append(clipped)
+                if len(out) >= max_items:
+                    break
+    return out
+
+
+def _finding_details(finding):
+    """finding 有限明细：公开枚举、标题/处置要点、引用 ID；不含 detail 或原始证据。"""
+    return {
+        "severity": _enum(finding.get("severity"), FINDING_SEVERITIES),
+        "category": _enum(finding.get("category"), FINDING_CATEGORIES),
+        "title": _clip_text(finding.get("title"), DETAIL_TITLE_MAX),
+        "recommendation": _clip_text(finding.get("recommendation"), DETAIL_TEXT_MAX),
+        "evidenceRefs": _refs(finding.get("evidence")),
+    }
+
+
+def _valid_id(value, limit):
+    return isinstance(value, str) and 0 < len(value) <= limit
+
+
+def _suggestion_refs(value, evidence_map):
+    """建议引用只投影映射中的 {ref,jobId,findingId}，缺映射或非法值略过。"""
+    if not isinstance(value, list):
+        return []
+    mapping = evidence_map if isinstance(evidence_map, dict) else {}
+    refs = []
+    seen = set()
+    for item in value:
+        if not isinstance(item, str) or not REF_RE.fullmatch(item) or item in seen:
+            continue
+        seen.add(item)
+        mapped = mapping.get(item)
+        if not isinstance(mapped, dict):
+            continue
+        job_id = mapped.get("jobId")
+        finding_id = mapped.get("findingId")
+        if not _valid_id(job_id, JOB_ID_MAX):
+            continue
+        if finding_id is not None and not _valid_id(finding_id, ENTRY_ID_MAX):
+            continue
+        refs.append({"ref": item, "jobId": job_id, "findingId": finding_id})
+        if len(refs) >= DETAIL_REFS_MAX:
+            break
+    return refs
+
+
+def _action_details(action, evidence_map):
+    """建议条目有限明细：公开枚举、标题/处置要点、映射后的引用；不含 instruction/task。"""
+    return {
+        "scope": _enum(action.get("scope"), SUGGESTION_SCOPES),
+        "impact": _enum(action.get("impact"), SUGGESTION_IMPACTS),
+        "effort": _enum(action.get("effort"), SUGGESTION_EFFORTS),
+        "title": _clip_text(action.get("title"), DETAIL_TITLE_MAX),
+        "why": _clip_text(action.get("why"), DETAIL_TEXT_MAX),
+        "steps": _text_list(action.get("steps"), DETAIL_STEPS_MAX, DETAIL_STEP_MAX),
+        "evidenceRefs": _suggestion_refs(action.get("evidence"), evidence_map),
+    }
+
+
+def project_report(job, details=False):
+    """只投影已确认非秘密字段；details 为显式有限明细，默认投影不变。"""
     report = job.get("report")
     if not isinstance(report, dict):
         raise Fail(RC_INPUT, "report_unavailable")
@@ -263,11 +376,14 @@ def project_report(job):
         fid = finding.get("id")
         if not isinstance(fid, str):
             continue
-        items.append({"findingId": fid, "status": _feedback_status(feedback, fid)})
+        item = {"findingId": fid, "status": _feedback_status(feedback, fid)}
+        if details:
+            item.update(_finding_details(finding))
+        items.append(item)
     return {"jobId": job.get("id"), "findings": items}
 
 
-def project_suggestions(job):
+def project_suggestions(job, details=False):
     report = job.get("report") if isinstance(job.get("report"), dict) else {}
     feedback = job.get("feedback") if isinstance(job.get("feedback"), dict) else {}
     items = []
@@ -277,12 +393,15 @@ def project_suggestions(job):
         aid = action.get("id")
         if not isinstance(aid, str):
             continue
-        items.append({"actionId": aid, "status": _feedback_status(feedback, aid)})
+        item = {"actionId": aid, "status": _feedback_status(feedback, aid)}
+        if details:
+            item.update(_action_details(action, job.get("evidence")))
+        items.append(item)
     return {"jobId": job.get("id"), "actions": items}
 
 
 def _check_id(value, limit):
-    if not isinstance(value, str) or not value or len(value) > limit:
+    if not _valid_id(value, limit):
         raise Fail(RC_INPUT, "identifier_invalid")
 
 
@@ -307,7 +426,7 @@ def emit(payload):
     sys.stdout.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
 
 
-def project_report_strict(job):
+def project_report_strict(job, details=False):
     """清点专用：报告或条目结构不完整时明确失败，不静默丢条目当零。"""
     report = job.get("report")
     if not isinstance(report, dict) or not isinstance(report.get("findings"), list):
@@ -315,10 +434,10 @@ def project_report_strict(job):
     for finding in report.get("findings"):
         if not isinstance(finding, dict) or not isinstance(finding.get("id"), str) or not finding.get("id"):
             raise Fail(RC_INPUT, "report_entry_invalid")
-    return project_report(job)
+    return project_report(job, details=details)
 
 
-def project_suggestions_strict(job):
+def project_suggestions_strict(job, details=False):
     """清点专用：已完成建议缺报告或条目结构不完整时明确失败。"""
     report = job.get("report")
     if not isinstance(report, dict) or not isinstance(report.get("actions"), list):
@@ -326,7 +445,7 @@ def project_suggestions_strict(job):
     for action in report.get("actions"):
         if not isinstance(action, dict) or not isinstance(action.get("id"), str) or not action.get("id"):
             raise Fail(RC_INPUT, "report_entry_invalid")
-    return project_suggestions(job)
+    return project_suggestions(job, details=details)
 
 
 def _status_counts(items, entry_key, valid):
@@ -624,7 +743,48 @@ def cmd_report_show(args, ctx):
                          ctx["allow_password"], ctx["timeout"], ctx["node"])
     job = _job_from(expect_read(payload, 0), args.job_id)
     emit({"ok": True, "command": "report show", "serverId": payload.get("serverId"),
-          **project_report(job)})
+          **project_report(job, details=args.details)})
+    return RC_OK
+
+
+def cmd_suggestion_list(args, ctx):
+    payload = run_bridge(ctx["cli"], ctx["target"], args.server_id,
+                         [("observatory.insights.suggestions", {})],
+                         ctx["allow_password"], ctx["timeout"], ctx["node"])
+    data = expect_read(payload, 0)
+    base = {"command": "suggestion list", "serverId": payload.get("serverId")}
+    history = data.get("history") if isinstance(data, dict) else None
+    if not isinstance(history, list):
+        emit({**base, "ok": False, "code": "history_unavailable",
+              "count": None, "jobs": []})
+        return RC_OK
+    rows = []
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        job_id = item.get("id")
+        rows.append({
+            "jobId": job_id if _valid_job_id(job_id) else None,
+            "status": _enum(item.get("status"), SUGGESTION_JOB_STATUSES),
+            "trigger": _enum(item.get("trigger"), SUGGESTION_TRIGGERS),
+            "createdAt": _clip_text(item.get("createdAt"), 64),
+            "updatedAt": _clip_text(item.get("updatedAt"), 64),
+            "actions": _count(item.get("actions")),
+            "openActions": _count(item.get("openActions")),
+        })
+    emit({**base, "ok": True, "count": len(rows), "jobs": rows})
+    return RC_OK
+
+
+def cmd_suggestion_show(args, ctx):
+    _check_id(args.job_id, JOB_ID_MAX)
+    payload = run_bridge(ctx["cli"], ctx["target"], args.server_id,
+                         [("observatory.insights.suggestions", {"jobId": args.job_id})],
+                         ctx["allow_password"], ctx["timeout"], ctx["node"])
+    job = _job_from(expect_read(payload, 0), args.job_id)
+    view = project_suggestions_strict(job, details=args.details)
+    emit({"ok": True, "command": "suggestion show",
+          "serverId": payload.get("serverId"), **view})
     return RC_OK
 
 
@@ -749,14 +909,26 @@ def build_parser():
                     cmd.add_argument("--agent-id")
                 else:
                     cmd.add_argument("--job-id", required=True)
+                    cmd.add_argument("--details", action="store_true",
+                                     help="显式附加有限明细（有界文本、公开枚举、引用 ID）")
+        elif name == "suggestion":
+            for action in ("list", "show", "dry-run", "close", "verify"):
+                cmd = actions.add_parser(action)
+                if action == "list":
+                    continue
+                cmd.add_argument("--job-id", required=True)
+                if action == "show":
+                    cmd.add_argument("--details", action="store_true",
+                                     help="显式附加有限明细（有界文本、公开枚举、引用 ID）")
+                    continue
+                cmd.add_argument("--action-id", required=True)
+                if action != "verify":
+                    cmd.add_argument("--status", required=True)
         else:
             for action in ("dry-run", "close", "verify"):
                 cmd = actions.add_parser(action)
                 cmd.add_argument("--job-id", required=True)
-                if name == "finding":
-                    cmd.add_argument("--finding-id", required=True)
-                else:
-                    cmd.add_argument("--action-id", required=True)
+                cmd.add_argument("--finding-id", required=True)
                 if action != "verify":
                     cmd.add_argument("--status", required=True)
     return parser
@@ -776,6 +948,8 @@ def main(argv=None):
             return cmd_inventory(args, ctx)
         if args.command == "report":
             return cmd_report_list(args, ctx) if args.action == "list" else cmd_report_show(args, ctx)
+        if args.command == "suggestion" and args.action in ("list", "show"):
+            return cmd_suggestion_list(args, ctx) if args.action == "list" else cmd_suggestion_show(args, ctx)
         kind = "finding" if args.command == "finding" else "suggestion"
         return cmd_entry(args, ctx, kind, args.action)
     except Fail as exc:
