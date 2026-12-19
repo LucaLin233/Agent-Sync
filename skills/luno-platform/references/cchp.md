@@ -4,12 +4,12 @@ CCHP 任务先完整核读下列来源的官方技能入口和命中资源。官
 
 ## 现查资料
 
-- 官方技能原文先用当前环境的 `cchp version` 核 CLI 与内置规范版本，再查 `cchp skill show --help`。支持时用 `cchp skill show` 完整读取内置入口，按入口的相对路径以 `cchp skill show --file <相对路径>` 读取命中资源。具体命令与参数查该子命令的 `--help`，本机内置操作契约查 `cchp schema <operationId>`。读取原文不安装技能。
+- 官方技能原文先用当前环境的 `cchp version` 核 CLI 与内置规范标识；`spec.tag` 为空时，记录 `spec.commit`，结合匹配发行的官方说明核定规范来源，不据空标签判定规范缺失或推断服务端版本。再查 `cchp skill show --help`，支持时用 `cchp skill show` 完整读取内置入口，按入口的相对路径以 `cchp skill show --file <相对路径>` 读取命中资源。具体命令与参数查该子命令的 `--help`，本机内置操作契约查 `cchp schema <operationId>`。读取原文不安装技能；已核发行的具体标识与文件比对记录见仓库 skills-sources.md〈cchp〉。
 - CLI 缺失、版本无法核实、子命令不支持、原文不全或不能安全执行时，已核本机 CLI 版本的，从 [CCHP 官方 CLI 发行页](https://github.com/CCH-HQ/cchp-cli/releases) 定位匹配发行，核对标签对应的提交后读取该提交的官方技能入口及命中资源。无可核本机 CLI 版本时，直接完整读取 [v0.2.5 固定提交的官方技能入口](https://raw.githubusercontent.com/CCH-HQ/cchp-cli/4279ea17d41017841b656562a7de4b2be5ab38fd/skills/cchp/SKILL.md)，并沿该入口的相对链接读取同一提交的命中资源。远端原文仅作官方资料，本机命令、内置契约和实例状态须分别核实。所需原文仍不可得时，只停依赖项。
 - 产品行为查[官网文档](https://cch-plus.com/zh-CN/docs/cli)与[发布说明](https://cch-plus.com/zh-CN/release-notes)。在本端安全和缓存写入授权允许时，可用 `cchp docs` 检索或阅读，引用公开原文。其他情形直读官网。只向官方公开站点发送公开术语或已知公开 URL，不得外发秘密、实例地址、内部 ID、内部字段值或请求内容。公开查询不运行 `status` 或 `login`。
 - CLI 资料查询从最外层使用无凭据的最小白名单，不读保存登录态。对有启动探测的版本，显式设 `CCHP_CREDENTIAL_STORE=file` 以跳过钥匙串探测。2026-11-23 在 Linux amd64 实测，不提供 `HOME` 或 `XDG_*` 时，显式设 `CCHP_CONFIG_DIR=/dev/null`、`CCHP_CACHE_DIR=/dev/null` 后，v0.2.0 与 v0.2.1 的 `version`、`schema` 均成功，v0.2.1 缺前两项会启动即报找不到配置或缓存目录。v0.2.1 的纯帮助、`skill show` 及 5 个引用文件也已在无凭据模式核对。2026-11-27 同法核对了 v0.2.2 的 `version`、`schema`、纯帮助、`skill show` 及 5 个引用文件；2026-12-04 同法核对了 v0.2.5 的同一组命令，内置规范为 v1.0.18。只对已确认无需真实目录的离线命令使用 `/dev/null`，`docs`、`cache` 和实际更新按各自目录、写入及授权要求处理。
 - `update --check --json` 只做公开版本检查，实际执行更新仍需授权。v0.2.1 在本机 direct 安装、2026-11-23 Linux amd64 实测退出 0，`check_only` 为 true、`updated` 为 false；`install_method` 为 `direct` 仅是该安装端的识别结果，不外推到其他安装方式。
-- CLI v0.2.4 起普通身份查询走 `getAccountWhoami`（`GET /api/account/whoami`），仅该请求返回 404 时回退旧服的 `getWhoami`；401/403 不回退，按认证或权限问题处理。v0.2.6 的内置规范标签为 `1.0.19`（不带 `v`），其官方技能入口与五份引用仍与 v0.2.5 逐字节相同，固定回退继续用 v0.2.5；新命令和契约按本机实际 CLI 版本的 `--help` 与 `cchp schema` 核对。
+- CLI v0.2.4 起普通身份查询走 `getAccountWhoami`（`GET /api/account/whoami`），仅该请求返回 404 时回退旧服的 `getWhoami`；401/403 不回退，按认证或权限问题处理。
 - 实例版本、权限、生效值及其来源，只能在当次授权范围内取证；官网、发布说明和本机 schema 均不证明实例状态。
 
 ## 管理入口
@@ -27,6 +27,10 @@ CCHP 任务先完整核读下列来源的官方技能入口和命中资源。官
 CLI v0.2.5 起，对 v1.0.18+ 的个人 LLM key，`cchp llm-tokens rotate` 只返回需要浏览器重新登录的用法错误，轮换改在浏览器完成；成员 key 轮换仍按〈安全与认证〉的授权与一次性秘密边界执行。
 
 CLI/spec 与服务端版本不同或未知不单独禁止操作；每个动作仍须取得可用的当前契约，不支持或契约不明就停止该项。管理 API 直连只用于已有具体 CLI 契约的同实例 HTTP 编排，须落实同等安全、权限及结果核验，不绕过人工或浏览器要求。
+
+`cchp admin sync-blocked-email-domains` 是 POST 写操作，CLI 按 destructive 分类，需 `--allow-write --confirm syncRegistrationBlockedEmailDomains`。请求体支持 `merge` 与 `replace`，执行前明确获准模式并核对现有完整名单；不得因命令名为同步就当作只读，或未经确认用 replace 覆盖自定义域名。数组恢复与并发核对按〈恢复与链路〉执行。
+
+`cchp admin run-cron-jobs` 是 POST 写操作，需 `--allow-write`，会按所给 jobIds 顺序提交立即运行请求，不修改调度。执行前核对获准的 jobIds、任务归属和副作用，不把调度查询或修改调度的授权视为立即运行授权。提交后逐项核对返回的 outcome（started、queued、skipped 或 failed），不得将提交成功或 started 视为任务已完成；需要报告任务完成时，须在授权范围内核对对应运行记录及其最终状态，无法核实时明确报告完成状态未验证。
 
 ## 部署与升级
 
@@ -56,7 +60,7 @@ Docker Compose 部署按[官方说明](https://cch-plus.com/zh-CN/docs/installat
 - **名称与优先级**：key 名称用 `厂家-服务商`，不带数字；优先级 = 用户确定的名次 × 10 + 厂家位（DeepSeek=1、OpenAI=2、Claude=3、Gemini=4，名次从 1 开始）。增减服务商导致名次变化时，在授权内整体重排。这不证明调度行为。
 - **倍率**：新建 provider 的 `cost_multiplier_ppm` 设为 1000000（1.0），不回改已有 provider；人工倍率只在 key 层调整。固定 key 手设倍率时保留现行 `upstream_probe.ratio.key_denylist` 防覆盖策略；其他方式及名单优先关系按当次契约核实，不推定唯一办法。
 - **会话复用**：按实时优先级，优先级 1–9，以及 ≥10 且个位为 0 或 1 的 key（10、11、20、21……），在 `provider_key` 作用域显式设本级 `session.reuse_enabled=true`；其余 key（含 0、负数、12–19、22 等）显式设本级 `false`。停用但未撤销的 key 同样按上述优先级规则处理，不因停用一律关闭；撤销的 key 跳过。两类都写明确布尔值，不移除覆盖，不把无本级覆盖当作已关闭。写后回读本级值与生效值：两项均正确即一致；本级被上级阻断而任一项不符，或本级已正确但生效值不符，则报告人工处理，不强行改写；先核 provider × key 的组合，不假定下级 true 能抵消上级 false。
-- **密钥管理入口**：控制台在供应商密钥的新增/编辑对话框设置会话复用（新增时展开 **更多设置** → **会话复用**，编辑时在 **会话复用** 分区，可选 **开启 / 关闭 / 继承上层** [v1.0.16+]），见[供应商密钥](https://cch-plus.com/zh-CN/docs/providers/keys#manage)。CLI 0.2.5（内置规范 v1.0.18）与 0.2.6（内置规范 1.0.19）的 `updateProviderKey` 请求体仍无会话复用字段；该项用 `getConfigM2Page` 核对、`saveSystemConfig` 写入（scope=`provider_key:<id>`，body 的 `values` 写明确布尔），动手前按当次 `cchp schema` 复核 `saveSystemConfig` 与 `getConfigM2Page` 契约。
+- **密钥管理入口**：控制台在供应商密钥的新增/编辑对话框设置会话复用（新增时展开 **更多设置** → **会话复用**，编辑时在 **会话复用** 分区，可选 **开启 / 关闭 / 继承上层** [v1.0.16+]），见[供应商密钥](https://cch-plus.com/zh-CN/docs/providers/keys#manage)。CLI 写入前按当次 `cchp schema updateProviderKey` 核对请求体；未提供会话复用字段时，用 `getConfigM2Page` 核对、`saveSystemConfig` 写入（scope=`provider_key:<id>`，body 的 `values` 写明确布尔），并复核这两个操作的当次契约。
   - 批量核对会话复用可用已审可信的 Agent-Sync 仓库中的 `tools/cchp-session-reuse.py`。无参只读；`--dry-run` 仍查询实例，但只预览写请求。两者和 `--apply` 都遍历列出的所有可见 key，不支持限定供应商或 key；当次授权须覆盖全部读取，单对象授权不得使用。另按当次 `cchp schema` 核 `listProviderKeyPage`，单页不完整或未就绪即停。
   - 获准的可信父进程按名用白名单注入 `CCHP_GATEWAY_URL` 和 `CCHP_TOKEN`；脚本仅在 CLI 子进程中将前者映射为 `CCHP_BASE_URL`，固定 `CCHP_CREDENTIAL_STORE=file` 跳过钥匙串探测。
   - `--apply` 重新查询，不受预览结果约束。仅当当次授权覆盖所有可能写入，且已另按〈恢复与链路〉逐项记录前态、确认可恢复并排除并发变更时才可用；脚本不记录版本，逐项写前只复查草稿。仅写判为需写的本级值，逐项回读本级和生效值；上级阻断导致不符的项交人工处理。上述契约、安全与回读要求不变。
@@ -66,6 +70,8 @@ Docker Compose 部署按[官方说明](https://cch-plus.com/zh-CN/docs/installat
 ## 用量与配额
 
 用量报告同时给出原始 units 和按官方用量流程换算的 credit；查询限定组织、时间窗和条数，核时区，显式指定起止。写配额前核输入单位、精度及零/空值语义，不把 credit 直接填入 units；货币关系另核实例。
+
+套餐扣费排障先核 LLM key 的扣费方式、持有套餐的适用范围、有效期、叠加或固定模式及限流回落，再关联请求与财务记录核对实际套餐和余额扣费，不能仅凭持有套餐或总费用判断来源。核对额度时分别确认单期总上限、自然日/周/月上限及其刷新时区和边界，不把请求时间窗、套餐有效期与额度刷新周期混为一项。v1.0.19.150/.168 的相关变化及套餐优先扣费修复见[官方发布说明](https://cch-plus.com/zh-CN/release-notes/1.0.19)，升级后仍以实例实际记录为准。
 
 ## 创作与成本查询
 
@@ -83,6 +89,7 @@ Docker Compose 部署按[官方说明](https://cch-plus.com/zh-CN/docs/installat
 ## 本端经验边界
 
 - 请求排障不能只筛 failed：还要覆盖网关拒绝。429 本身不能区分额度/策略、上游限流或鉴权，缺尝试链也不证明本地拒绝。
+- 首延迟排障先核当前展示采用 TTFB 还是 TTFT，并结合请求详情的耗时分解判断。v1.0.19.168 的两者均从路由结束起算，TTFB 默认展示且排除纯 keepalive 空帧；比较客户端首响应耗时或升级前后数据时，须注明计时起点与指标，不能直接等同。见[官方发布说明](https://cch-plus.com/zh-CN/release-notes/1.0.19#build-168)。
 - 占位 key 只用用户明确要求的可辨认非秘密串；创建后立即 disable 并回读，披露创建到停用间可能被调度。真实秘密替换完成前不启用、不测活、不验证链路。
 - **托管搜索与抓取取证**：核验网关托管的搜索或抓取时，用当次 requestId 取请求用量概览，只看 `overview.webSearchHandling`、`overview.webSearchProviders[].type`（期望类型按被测目标确定）、`overview.webSearchCount`、`overview.webFetchCount` 等最小非秘密字段，核对实际提供商和次数；再按协议返回的工具结果确认调用方确实拿到了搜索内容或正文。HTTP 200 或出现工具调用项不单独证明链路已按预期完成。官方说明见[web-search](https://cch-plus.com/zh-CN/docs/providers/web-search)和 [Keenable MCP](https://docs.keenable.ai/mcp-server)，文档不代替现场证据。
 - 请求覆写只改自有规则，不把继承规则复制成本级或绕过上级锁。CLI 0.1.3 历史样本允许不存在 ID 通过 validate，当前未复测；验证成功不能证明 ID 存在或锁行为正确。历史修订恢复是写入新版本，不是回退指针，须另核授权。
