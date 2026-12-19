@@ -24,7 +24,7 @@ Claude Code 的自动记忆（`autoMemoryDirectory` 所指目录）只保存用�
 
 ## MCP 与工具
 
-Paseo 提供给 Claude 的内建 Paseo 工具由 Claude Agent SDK 在进程内交付，旧版 Claude Code 也可用，无需额外配置。Paseo 注入的第三方 HTTP/stdio MCP（包括自定义或插件 MCP）要求 Claude Code >= 2.1.326；旧版会在会话中警告并跳过这些外部服务，但内建 Paseo 工具和 Claude Code 自身 `.mcp.json` 仍可用。排查工具缺失时先分清内建工具、Paseo 注入的外部 MCP 与 Claude Code 自身 MCP，并核对实际 Claude Code 版本和会话警告。
+Paseo 提供给 Claude 的内建 Paseo 工具由 Claude Agent SDK 在进程内交付，旧版 Claude Code 也可用，无需额外配置。Paseo 注入的第三方 HTTP/stdio MCP（包括自定义或插件 MCP）要求 Claude Code >= 2.1.326。旧版会在会话中警告并跳过这些外部服务，但内建 Paseo 工具和 Claude Code 自身 `.mcp.json` 仍可用。排查工具缺失时先分清内建工具、Paseo 注入的外部 MCP 与 Claude Code 自身 MCP，并核对实际 Claude Code 版本和会话警告。
 
 ## 截断与压缩
 
