@@ -22,6 +22,10 @@ Claude Code 的自动记忆（`autoMemoryDirectory` 所指目录）只保存用�
 
 本端的委派按 `references/runtime-paseo.md`〔分支 paseo-dispatch〕使用已核验的 Paseo 通道；独立 Claude Code 使用 Paseo CLI 前须有明确获准的目标（同 `references/runtime-codex.md`〈派发通道〉），无已核验通道时只停依赖派发的步骤并报告。Claude 角色按 Paseo 的〈Profile 参数与权限〉或〈SDK 角色入口〉核实创建时的角色来源和实际加载。首条角色行只用于缺少创建声明的兼容入口。正式采纳须取得 Claude 线程的等效运行证据。
 
+## MCP 与工具
+
+Paseo 提供给 Claude 的内建 Paseo 工具由 Claude Agent SDK 在进程内交付，旧版 Claude Code 也可用，无需额外配置。Paseo 注入的第三方 HTTP/stdio MCP（包括自定义或插件 MCP）要求 Claude Code >= 2.1.326；旧版会在会话中警告并跳过这些外部服务，但内建 Paseo 工具和 Claude Code 自身 `.mcp.json` 仍可用。排查工具缺失时先分清内建工具、Paseo 注入的外部 MCP 与 Claude Code 自身 MCP，并核对实际 Claude Code 版本和会话警告。
+
 ## 截断与压缩
 
 上下文接近上限时 Claude Code 自动压缩；压缩后按 `luno-core/references/handoff.md`〈恢复时〉重读必要规则原文，不以摘要代替。批次间收口时可提示用户执行 `/compact`；是否压缩由用户决定，不自动执行，不改自动压缩设置。
