@@ -17,12 +17,16 @@ finding 状态写一次反馈并回读，或对改进建议做同样的按 actio
   paseo-observatory.py suggestion close   --server-id ID --job-id JOB --action-id A --status S
   paseo-observatory.py suggestion verify  --server-id ID --job-id JOB --action-id A
   paseo-observatory.py inventory [--agent-id ID] [--batch-timeout S]
+  paseo-observatory.py feedback dry-run --item '{"kind":"finding","jobId":J,"entryId":E,"status":S}' [...]
+  paseo-observatory.py feedback apply   --item '{"kind":"finding","jobId":J,"entryId":E,"status":S}' [...]
 
 设计约束（与报告 closeout-channel-friction、inline-rpc-repetition、
 credential-env-inheritance 对应）：
 - 固定动作与固定 RPC 方法名；无任意 URL、命令、方法名或表达式入口。
-- 目标只接受显式回环 IP（127.0.0.1 或 [::1]）加端口；连接后必须核 serverId 等于
-  --server-id，不符即停。不解析 localhost，避免宿主解析到非回环地址。
+- 目标只接受显式回环 IP（127.0.0.1 或 [::1]）加端口，或显式本机 owner socket
+  绝对路径（由 --owner-socket 传入，来源为已核同一 daemon 的官方 ownerEndpoint）；
+  连接后必须核 serverId 等于 --server-id，不符即停。不解析 localhost，避免宿主解析
+  到非回环地址。owner socket 不读取也不传递 PASEO_PASSWORD。
 - 子进程环境从零重建，只给 PATH 与按名获准注入的 PASEO_PASSWORD；不继承父环境。
 - 默认只输出稳定 JSON 一行，字段仅 ID、状态、时间、公开枚举和计数；显式 `--details`
   只追加有界脱敏文本和可定位引用 ID；不回显报告正文、原始证据、日志、配置、连接
@@ -34,7 +38,10 @@ credential-env-inheritance 对应）：
   code、count=null，不以成功零条表示不可用；合法空清单仍为 ok:true/count=0。
   为兼容只按退出码判断 RPC 是否完成的调用者，这两种不可用仍返回 0。
 - dry-run 只发读调用，零写；close 由显式动作、条目与目标状态表达意图，回执不明时
-  先回读、不重写。
+  先回读、不重写。feedback 按报告分组：dry-run 每组只读一次；apply 写前每组只读
+  一次，逐项调用官方反馈 RPC，成功或回执不明后每个受影响报告只回读一次并核所有
+  原 ID；部分失败不盲重投。现版反馈回包是 job 本身，旧版是 {job}，均须精确匹配
+  jobId；回执不明按原报告回读，不重写。
 - 明细只在显式 `--details` 时附加：固定字段与长度上限，只含公开枚举、经插件生成
   源头脱敏后截断的标题/处置要点和可定位引用 ID；不转发 raw、原始证据、日志、异常
   文本或任意字段，也不改变凭据传递边界。
@@ -91,7 +98,7 @@ const { createHostClient } = require(path.join(clientPkg, 'dist', 'node', 'index
     connectTimeoutMs: req.timeoutMs,
     reconnect: { enabled: false },
   };
-  if (process.env.PASEO_PASSWORD) config.password = process.env.PASEO_PASSWORD;
+  if (req.usePassword && process.env.PASEO_PASSWORD) config.password = process.env.PASEO_PASSWORD;
   const client = createHostClient(req.target, config);
   const out = { stage: 'connect' };
   try {
@@ -166,6 +173,15 @@ def validate_target(target):
     return target
 
 
+def validate_owner_socket(path):
+    """只接受已核 daemon 官方 ownerEndpoint 的绝对本机 socket 路径。"""
+    if not isinstance(path, str) or not path or "\x00" in path or not os.path.isabs(path):
+        raise Fail(RC_INPUT, "owner_socket_invalid")
+    if len(path.encode("utf-8")) > 107:
+        raise Fail(RC_INPUT, "owner_socket_invalid")
+    return path
+
+
 def _read_manifest(cli_root):
     try:
         with open(os.path.join(cli_root, "package.json"), "rb") as handle:
@@ -214,6 +230,7 @@ def run_bridge(cli_root, target, server_id, calls, allow_password, timeout_s, no
         "cliRoot": cli_root, "target": target, "serverId": server_id,
         "plugin": RPC_PLUGIN, "timeoutMs": min(timeout_s, 30) * 1000,
         "requiredFeature": REQUIRED_DAEMON_FEATURE,
+        "usePassword": bool(allow_password),
         "allowedMethods": sorted(METHODS),
         "calls": [{"method": m, "input": i} for m, i in calls],
     })
@@ -413,6 +430,26 @@ def _job_from(data, job_id):
     if job.get("id") != job_id:
         raise Fail(RC_VERIFY, "job_id_mismatch")
     return job
+
+
+def _feedback_receipt_state(data, job_id):
+    """反馈 RPC 回包兼容现版直接 job 与旧版 {job}，始终核 exact jobId。"""
+    if not isinstance(data, dict):
+        return "unclear", None
+    if "job" in data:
+        job = data.get("job")
+        if not isinstance(job, dict):
+            return "unclear", None
+    elif "id" in data:
+        job = data
+    else:
+        return "unclear", None
+    rid = job.get("id")
+    if rid is None:
+        return "unclear", None
+    if rid != job_id:
+        raise Fail(RC_VERIFY, "job_id_mismatch")
+    return "sent", job
 
 
 def _count(value):
@@ -788,12 +825,24 @@ def cmd_suggestion_show(args, ctx):
     return RC_OK
 
 
-def _read_entry(args, ctx, kind):
+def _read_job(ctx, kind, job_id):
     method = "observatory.insights.report" if kind == "finding" else "observatory.insights.suggestions"
-    payload = run_bridge(ctx["cli"], ctx["target"], args.server_id, [(method, {"jobId": args.job_id})],
+    payload = run_bridge(ctx["cli"], ctx["target"], ctx["server_id"], [(method, {"jobId": job_id})],
                          ctx["allow_password"], ctx["timeout"], ctx["node"])
-    job = _job_from(expect_read(payload, 0), args.job_id)
+    job = _job_from(expect_read(payload, 0), job_id)
     return payload, (project_report(job) if kind == "finding" else project_suggestions(job))
+
+
+def _read_entry(args, ctx, kind):
+    return _read_job(ctx, kind, args.job_id)
+
+
+def _feedback_call(kind, job_id, entry_id, status):
+    if kind == "finding":
+        return ("observatory.insights.feedback",
+                {"jobId": job_id, "findingId": entry_id, "status": status})
+    return ("observatory.insights.action-feedback",
+            {"jobId": job_id, "actionId": entry_id, "status": status})
 
 
 def _entry_key(kind):
@@ -839,19 +888,13 @@ def cmd_entry(args, ctx, kind, mode):
                     "idempotent": True, "afterStatus": args.status, "verified": True})
         emit(out)
         return RC_OK
-    if kind == "finding":
-        write_call = ("observatory.insights.feedback",
-                      {"jobId": args.job_id, "findingId": entry_id, "status": args.status})
-    else:
-        write_call = ("observatory.insights.action-feedback",
-                      {"jobId": args.job_id, "actionId": entry_id, "status": args.status})
+    write_call = _feedback_call(kind, args.job_id, entry_id, args.status)
     write_state = "sent"
     try:
         written = run_bridge(ctx["cli"], ctx["target"], args.server_id, [write_call],
                              ctx["allow_password"], ctx["timeout"], ctx["node"])
-        written_job = expect_read(written, 0)
-        if isinstance(written_job.get("id"), str) and written_job.get("id") != args.job_id:
-            raise Fail(RC_VERIFY, "job_id_mismatch")
+        written_data = expect_read(written, 0)
+        write_state, _ = _feedback_receipt_state(written_data, args.job_id)
     except Fail as exc:
         if exc.rc in (RC_AUTH, RC_IDENTITY):
             raise
@@ -879,6 +922,272 @@ def cmd_entry(args, ctx, kind, mode):
     return RC_OK if verified else RC_VERIFY
 
 
+
+def _parse_batch_items(raw_items):
+    items = []
+    seen = set()
+    for raw in raw_items:
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            raise Fail(RC_INPUT, "item_invalid")
+        if not isinstance(obj, dict) or set(obj) != {"kind", "jobId", "entryId", "status"}:
+            raise Fail(RC_INPUT, "item_invalid")
+        kind = obj["kind"]
+        if kind not in ("finding", "suggestion"):
+            raise Fail(RC_INPUT, "kind_invalid")
+        valid = FINDING_STATUSES if kind == "finding" else SUGGESTION_STATUSES
+        if obj["status"] not in valid:
+            raise Fail(RC_INPUT, "status_invalid")
+        _check_id(obj["jobId"], JOB_ID_MAX)
+        _check_id(obj["entryId"], ENTRY_ID_MAX)
+        key = (kind, obj["jobId"], obj["entryId"])
+        if key in seen:
+            raise Fail(RC_INPUT, "item_duplicate")
+        seen.add(key)
+        items.append({"kind": kind, "jobId": obj["jobId"],
+                      "entryId": obj["entryId"], "status": obj["status"]})
+    return items
+
+
+def _group_batch_items(items):
+    groups = []
+    index = {}
+    for item in items:
+        key = (item["kind"], item["jobId"])
+        if key not in index:
+            index[key] = len(groups)
+            groups.append({"kind": key[0], "jobId": key[1], "items": []})
+        groups[index[key]]["items"].append(item)
+    return groups
+
+
+def _batch_item_out(item):
+    return {
+        "kind": item["kind"], "jobId": item["jobId"], "entryId": item["entryId"],
+        "plannedStatus": item["status"], "beforeStatus": None, "afterStatus": None,
+        "write": False, "writeState": "not_sent", "verified": None, "status": "pending",
+    }
+
+
+def _mark_not_attempted(item, code="not_attempted"):
+    item.update({"verified": False, "status": "unverified", "write": False,
+                 "writeState": "not_sent", "code": code})
+
+
+def cmd_feedback(args, ctx):
+    """按报告分组的显式反馈：dry-run 只读；apply 逐项写并每组只回读一次。
+
+    任一项写入回执明确出现 job_id_mismatch 时停止后续写入，仍只回读原报告一次，
+    并保留该错误，不让匹配的回读掩盖它。批量 apply 在写前读取、写入或写后回读遇到
+    RC_AUTH/RC_IDENTITY 时也立即停止全部后续写入，保留原退出码与机器错误码，并输出
+    已完成组、当前组各条目及未尝试组的状态。
+    """
+    items = _parse_batch_items(args.item)
+    groups = _group_batch_items(items)
+    mode = args.action
+    write = mode == "apply"
+    out_items = []
+    group_outs = []
+    for group in groups:
+        gout = {"kind": group["kind"], "jobId": group["jobId"], "read": False,
+                "readbackCount": 0, "items": []}
+        for item in group["items"]:
+            oi = _batch_item_out(item)
+            out_items.append(oi)
+            gout["items"].append(oi)
+        group_outs.append(gout)
+    server_id = None
+    stopped = False
+    receipt_mismatch = False
+    stop_rc = None
+    stop_code = None
+
+    def record_stop(rc, code):
+        nonlocal stopped, stop_rc, stop_code
+        if stop_rc is None:
+            stop_rc, stop_code = rc, code
+        stopped = True
+
+    for group, gout in zip(groups, group_outs):
+        kind, job_id = group["kind"], group["jobId"]
+        group_items = gout["items"]
+        if stopped:
+            gout["skipped"] = True
+            skip_code = ("stopped_after_receipt_mismatch"
+                         if receipt_mismatch and stop_rc is None else "not_attempted")
+            gout["skipCode"] = skip_code
+            for oi in group_items:
+                _mark_not_attempted(oi, skip_code)
+            continue
+        try:
+            payload, view = _read_job(ctx, kind, job_id)
+            if isinstance(payload.get("serverId"), str):
+                server_id = payload.get("serverId")
+            gout["read"] = True
+        except Fail as exc:
+            if exc.rc in (RC_AUTH, RC_IDENTITY):
+                if not write:
+                    raise
+                gout["readState"] = exc.code
+                gout["stopCode"] = exc.code
+                record_stop(exc.rc, exc.code)
+                for oi in group_items:
+                    _mark_not_attempted(oi)
+                continue
+            gout["readState"] = exc.code
+            for oi in group_items:
+                oi.update({"verified": False, "status": "unverified", "code": exc.code})
+            continue
+        writable = []
+        for oi in group_items:
+            found = _lookup(view, kind, oi["entryId"])
+            if found is None:
+                oi.update({"verified": False, "status": "unverified",
+                           "code": "entry_not_found"})
+                continue
+            oi["beforeStatus"] = found.get("status")
+            if not write:
+                continue
+            if found.get("status") == oi["plannedStatus"]:
+                oi.update({"writeState": "idempotent", "afterStatus": oi["plannedStatus"],
+                           "verified": True, "status": "verified"})
+            else:
+                writable.append(oi)
+        if not write or not writable:
+            continue
+        for idx, oi in enumerate(writable):
+            if stopped:
+                _mark_not_attempted(oi)
+                continue
+            oi["write"] = True
+            try:
+                written = run_bridge(
+                    ctx["cli"], ctx["target"], ctx["server_id"],
+                    [_feedback_call(kind, job_id, oi["entryId"], oi["plannedStatus"])],
+                    ctx["allow_password"], ctx["timeout"], ctx["node"])
+                data = expect_read(written, 0)
+                state, _ = _feedback_receipt_state(data, job_id)
+                oi["writeState"] = state
+            except Fail as exc:
+                if exc.rc in (RC_AUTH, RC_IDENTITY):
+                    oi.update({"writeState": "unclear", "receiptCode": exc.code,
+                               "verified": False, "status": "unverified",
+                               "code": exc.code})
+                    gout["stopCode"] = exc.code
+                    record_stop(exc.rc, exc.code)
+                    for rest in writable[idx + 1:]:
+                        _mark_not_attempted(rest)
+                    break
+                if exc.code == "job_id_mismatch":
+                    oi.update({"writeState": "sent", "receiptCode": "job_id_mismatch",
+                               "receiptMismatch": True})
+                    stopped = True
+                    receipt_mismatch = True
+                    gout["receiptMismatch"] = True
+                    for rest in writable[idx + 1:]:
+                        rest.update({"verified": False, "status": "unverified",
+                                     "code": "stopped_after_receipt_mismatch"})
+                    break
+                oi["writeState"] = "unclear"
+                oi["receiptCode"] = exc.code
+        # 写前读取已失败时没有已发送项，不做回读；身份错误意味着目标身份不再可信，
+        # 不冒险回读；认证错误仍可对已发送的原报告只回读一次，失败如实保留。
+        if not gout["read"]:
+            continue
+        if stop_rc == RC_IDENTITY and not any(
+                oi.get("write") or oi.get("writeState") == "idempotent" for oi in group_items):
+            continue
+        if stop_rc == RC_IDENTITY:
+            gout["readbackState"] = "skipped_after_identity_error"
+            for oi in group_items:
+                if oi.get("writeState") == "idempotent":
+                    continue
+                if oi.get("verified") is None:
+                    oi.update({"verified": False, "status": "unverified"})
+                    if "code" not in oi:
+                        oi["code"] = stop_code
+            continue
+        gout["readbackCount"] = 1
+        try:
+            payload2, after_view = _read_job(ctx, kind, job_id)
+            if isinstance(payload2.get("serverId"), str):
+                server_id = payload2.get("serverId")
+            for oi in group_items:
+                if oi.get("code") in ("not_attempted", "stopped_after_receipt_mismatch"):
+                    oi["verified"] = False
+                    oi["status"] = "unverified"
+                    continue
+                after_item = _lookup(after_view, kind, oi["entryId"])
+                oi["afterStatus"] = after_item.get("status") if after_item else None
+                if oi.get("receiptMismatch"):
+                    oi["verified"] = False
+                    oi["status"] = "unverified"
+                    oi["code"] = "job_id_mismatch"
+                    continue
+                ok_item = after_item is not None and oi["afterStatus"] == oi["plannedStatus"]
+                oi["verified"] = ok_item
+                oi["status"] = "verified" if ok_item else "unverified"
+                if not ok_item and "code" not in oi:
+                    oi["code"] = "entry_not_found" if after_item is None else "status_mismatch"
+        except Fail as exc:
+            gout["readbackState"] = exc.code
+            if exc.rc in (RC_AUTH, RC_IDENTITY):
+                if not write:
+                    raise
+                gout["stopCode"] = stop_code or exc.code
+                record_stop(exc.rc, exc.code)
+                for oi in group_items:
+                    if oi.get("writeState") == "idempotent":
+                        continue
+                    oi["verified"] = False
+                    oi["status"] = "unverified"
+                    if "code" not in oi:
+                        oi["code"] = exc.code
+                continue
+            for oi in group_items:
+                if oi.get("writeState") == "idempotent":
+                    continue
+                oi.update({"verified": False, "status": "unverified"})
+                if "code" not in oi:
+                    oi["code"] = exc.code
+
+    total = len(out_items)
+    verified = sum(1 for i in out_items if i.get("verified") is True)
+    unverified = sum(1 for i in out_items if i.get("verified") is False)
+    pending = sum(1 for i in out_items if i.get("verified") is None)
+    if not write:
+        ok = unverified == 0 and total > 0
+        top_verified = None
+        rc = RC_OK if ok else RC_INPUT
+    else:
+        top_verified = total > 0 and verified == total and unverified == 0
+        if stop_rc in (RC_AUTH, RC_IDENTITY):
+            ok = False
+            rc = stop_rc
+        else:
+            ok = top_verified and not receipt_mismatch
+            rc = RC_OK if ok else RC_VERIFY
+    out = {
+        "ok": ok, "command": f"feedback {mode}", "mode": mode, "write": write,
+        "serverId": server_id or ctx["server_id"], "groups": group_outs,
+        "items": out_items,
+        "counts": {"total": total, "verified": verified,
+                   "unverified": unverified, "pending": pending},
+        "verified": top_verified,
+    }
+    if stop_rc in (RC_AUTH, RC_IDENTITY):
+        out.update({"stopped": True, "stopCode": stop_code, "stopRc": stop_rc,
+                    "code": stop_code})
+    elif receipt_mismatch:
+        out["receiptMismatch"] = True
+        out["code"] = "job_id_mismatch"
+    elif not ok:
+        out["code"] = "feedback_unverified" if write else "entry_not_found"
+    emit(out)
+    return rc
+
+
 class Parser(argparse.ArgumentParser):
     """参数错误只报固定类别，不回显原始参数值。"""
 
@@ -888,8 +1197,11 @@ class Parser(argparse.ArgumentParser):
 
 def build_parser():
     parser = Parser(prog="paseo-observatory.py", add_help=True)
-    parser.add_argument("--target", required=True,
-                        help="现场已核的本地 loopback daemon 地址，如 127.0.0.1:<port>")
+    target_group = parser.add_mutually_exclusive_group(required=True)
+    target_group.add_argument("--target",
+                              help="现场已核的本地 loopback daemon 地址，如 127.0.0.1:<port>")
+    target_group.add_argument("--owner-socket",
+                              help="已核同一 daemon 的官方 ownerEndpoint 绝对路径")
     parser.add_argument("--server-id", required=True, help="预期 daemon serverId")
     parser.add_argument("--paseo-cli", required=True,
                         help="已核的 @getpaseo/cli 包根或其 bin 文件路径")
@@ -899,6 +1211,12 @@ def build_parser():
     inventory.add_argument("--agent-id")
     inventory.add_argument("--batch-timeout", type=int, default=90,
                            help="全批期限秒，默认 90；单次 RPC 另受 --timeout 限制")
+    feedback = sub.add_parser("feedback")
+    feedback_actions = feedback.add_subparsers(dest="action", required=True)
+    for action in ("dry-run", "apply"):
+        cmd = feedback_actions.add_parser(action)
+        cmd.add_argument("--item", action="append", required=True,
+                         help="JSON 对象 {kind,jobId,entryId,status}，可重复")
     for name in ("report", "finding", "suggestion"):
         group = sub.add_parser(name)
         actions = group.add_subparsers(dest="action", required=True)
@@ -938,14 +1256,22 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        target = validate_target(args.target)
+        if args.owner_socket is not None:
+            owner_socket = validate_owner_socket(args.owner_socket)
+            target = "unix://" + owner_socket
+            allow_password = False
+        else:
+            target = validate_target(args.target)
+            allow_password = True
         ctx = {"cli": resolve_cli(args.paseo_cli), "target": target,
                "server_id": args.server_id,
                "timeout": max(1, min(args.timeout, 120)), "node": shutil.which("node"),
                "batch_timeout": max(1, min(getattr(args, "batch_timeout", 90), 600)),
-               "allow_password": True}
+               "allow_password": allow_password}
         if args.command == "inventory":
             return cmd_inventory(args, ctx)
+        if args.command == "feedback":
+            return cmd_feedback(args, ctx)
         if args.command == "report":
             return cmd_report_list(args, ctx) if args.action == "list" else cmd_report_show(args, ctx)
         if args.command == "suggestion" and args.action in ("list", "show"):
