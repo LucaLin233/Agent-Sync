@@ -1541,6 +1541,74 @@ class SourceStatusValidationTest(Base):
         self.assertEqual(rc, M.RC_OK, out)
         self.assertEqual(json.loads(out)["beforeStatus"], "open")
 
+    def test_missing_and_malformed_feedback_maps(self):
+        for view, kind, job_id, entries, key, entry_id, target in (
+                ("report", "finding", "job-1", "findings", "findingFeedback", "f-1", "resolved"),
+                ("suggestion", "suggestion", "job-9", "actions", "feedback", "a-1", "done")):
+            method = "observatory.insights." + ("report" if kind == "finding" else "suggestions")
+            for absent, invalid in ((True, None), (False, None), (False, ["fixture-marker"])):
+                with self.subTest(kind=kind, absent=absent, invalid=invalid):
+                    scenario = base_scenario(writeOutcome="apply")
+                    job = scenario["response"][method]["job"]
+                    if absent:
+                        del job[key]
+                    else:
+                        job[key] = invalid
+                    write_scenario(self.sdk, scenario)
+                    rc, out = self.run_tool(view, "show", "--job-id", job_id)
+                    self.assertEqual(rc, M.RC_OK, out)
+                    self.assertEqual(json.loads(out)[entries][0]["status"],
+                                     "open" if absent else None)
+                    self.assertNotIn("fixture-marker", out)
+                    if not absent:
+                        rc, out = self.run_tool("feedback", "apply", "--item",
+                                                self.item_json(kind, job_id, entry_id, target))
+                        self.assertEqual(rc, M.RC_VERIFY, out)
+                        self.assertEqual(json.loads(out)["items"][0]["code"], "source_status_invalid")
+                        self.assertNotIn("fixture-marker", out)
+                        self.assertEqual([c["method"] for c in self.calls()], [method, method])
+
+    def test_batch_readback_preserves_prewrite_rejections(self):
+        self.set_finding_feedback({"f-1": {"status": "bogus"}})
+        method = "observatory.insights.feedback"
+        original = M.run_bridge
+
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            payload = original(cli, target, server_id, rpc_calls, allow, timeout, node)
+            if rpc_calls[0][0] == method:
+                scenario = self.scenario()
+                job = scenario["response"]["observatory.insights.report"]["job"]
+                job["report"]["findings"].append({"id": "f-new"})
+                for entry_id in ("f-1", "f-new"):
+                    job["findingFeedback"][entry_id] = {"status": "resolved"}
+                write_scenario(self.sdk, scenario)
+            return payload
+
+        M.run_bridge = spy
+        try:
+            rc, out = self.run_tool(
+                "feedback", "apply",
+                "--item", self.item_json("finding", "job-1", "f-1", "resolved"),
+                "--item", self.item_json("finding", "job-1", "f-new", "resolved"),
+                "--item", self.item_json("finding", "job-1", "f-3", "resolved"))
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        invalid, missing, sent = payload["items"]
+        self.assertEqual(invalid["code"], "source_status_invalid")
+        self.assertEqual(missing["code"], "entry_not_found")
+        for item in (invalid, missing):
+            self.assertFalse(item["write"])
+            self.assertEqual(item["writeState"], "not_sent")
+            self.assertEqual(item["status"], "unverified")
+            self.assertIs(item["verified"], False)
+            self.assertIsNone(item["afterStatus"])
+        self.assertEqual(sent["status"], "verified")
+        self.assertEqual(payload["groups"][0]["readbackCount"], 1)
+        self.assertEqual([c["input"]["findingId"] for c in self.calls() if c["method"] == method],
+                         ["f-3"])
+
     def test_batch_skips_only_the_illegal_entry(self):
         self.set_finding_feedback({"f-1": {"status": "bogus"}})
         rc, out = self.run_tool(
@@ -1581,40 +1649,26 @@ class BatchGroupMismatchTest(Base):
                            "status": status}, separators=(",", ":"))
 
     def test_group_pre_read_mismatch_stops_before_any_write(self):
-        write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
-        original = M.run_bridge
-        reads = [0]
-
-        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
-            payload = original(cli, target, server_id, rpc_calls, allow, timeout, node)
-            if rpc_calls[0][0] == "observatory.insights.report":
-                reads[0] += 1
-                if reads[0] == 1:
-                    payload = json.loads(json.dumps(payload))
-                    payload["results"][0]["job"]["id"] = "job-other"
-            return payload
-
-        M.run_bridge = spy
-        try:
-            rc, out = self.run_tool(
-                "feedback", "apply",
-                "--item", self.item("finding", "job-1", "f-1", "resolved"),
-                "--item", self.item("suggestion", "job-9", "a-1", "done"))
-        finally:
-            M.run_bridge = original
-        self.assertEqual(rc, M.RC_VERIFY, out)
-        payload = json.loads(out)
-        self.assertTrue(payload["stopped"])
-        self.assertEqual(payload["stopCode"], "job_id_mismatch")
-        self.assertEqual(payload["code"], "job_id_mismatch")
-        self.assertEqual(payload["groups"][0]["readState"], "job_id_mismatch")
-        self.assertEqual(payload["items"][0]["code"], "job_id_mismatch")
-        self.assertTrue(payload["groups"][1]["skipped"])
-        self.assertEqual(payload["groups"][1]["readbackCount"], 0)
-        methods = [c["method"] for c in self.calls()]
-        self.assertNotIn("observatory.insights.feedback", methods)
-        self.assertNotIn("observatory.insights.action-feedback", methods)
-        self.assertEqual(methods.count("observatory.insights.report"), 1)
+        for mode in ("apply", "dry-run"):
+            with self.subTest(mode=mode):
+                scenario = base_scenario(writeOutcome="apply")
+                scenario["response"]["observatory.insights.report"]["job"]["id"] = "job-other"
+                write_scenario(self.sdk, scenario)
+                rc, out = self.run_tool(
+                    "feedback", mode,
+                    "--item", self.item("finding", "job-1", "f-1", "resolved"),
+                    "--item", self.item("suggestion", "job-9", "a-1", "done"))
+                self.assertEqual(rc, M.RC_VERIFY, out)
+                payload = json.loads(out)
+                self.assertTrue(payload["stopped"])
+                self.assertEqual(payload["stopRc"], M.RC_VERIFY)
+                self.assertEqual(payload["stopCode"], "job_id_mismatch")
+                self.assertEqual(payload["code"], "job_id_mismatch")
+                self.assertEqual(payload["groups"][0]["readState"], "job_id_mismatch")
+                self.assertEqual(payload["items"][0]["code"], "job_id_mismatch")
+                self.assertTrue(payload["groups"][1]["skipped"])
+                self.assertEqual(payload["groups"][1]["readbackCount"], 0)
+                self.assertEqual([c["method"] for c in self.calls()], ["observatory.insights.report"])
 
     def test_group_readback_mismatch_stops_without_retry_or_second_group_write(self):
         write_scenario(self.sdk, base_scenario(writeOutcome="apply"))

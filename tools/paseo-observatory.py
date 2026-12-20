@@ -290,7 +290,9 @@ LIST_JOBS_MAX, SUGGESTION_HISTORY_MAX = 140, 20
 
 
 def _feedback_status(feedback, entry_id, valid):
-    """仅反馈项不存在才按 open 计；有项但状态缺失或不在本类枚举内返回 None。"""
+    """反馈项不存在时按 open 计，非法反馈结构或状态返回 None。"""
+    if not isinstance(feedback, dict):
+        return None
     if entry_id not in feedback:
         return "open"
     current = feedback.get(entry_id)
@@ -400,7 +402,7 @@ def project_report(job, details=False):
     report = job.get("report")
     if not isinstance(report, dict):
         raise Fail(RC_INPUT, "report_unavailable")
-    feedback = job.get("findingFeedback") if isinstance(job.get("findingFeedback"), dict) else {}
+    feedback = job.get("findingFeedback", {})
     items = []
     for finding in report.get("findings") or []:
         if not isinstance(finding, dict):
@@ -417,7 +419,7 @@ def project_report(job, details=False):
 
 def project_suggestions(job, details=False):
     report = job.get("report") if isinstance(job.get("report"), dict) else {}
-    feedback = job.get("feedback") if isinstance(job.get("feedback"), dict) else {}
+    feedback = job.get("feedback", {})
     items = []
     for action in report.get("actions") or []:
         if not isinstance(action, dict):
@@ -1006,10 +1008,9 @@ def cmd_feedback(args, ctx):
     """按报告分组的显式反馈：dry-run 只读；apply 逐项写并每组只回读一次。
 
     任一项写入回执明确出现 job_id_mismatch 时停止后续写入，仍只回读原报告一次，
-    并保留该错误，不让匹配的回读掩盖它。批量 apply 在写前读取、写入或写后回读遇到
-    RC_AUTH/RC_IDENTITY，写前读取或写后回读响应 job_id_mismatch，以及写前共同环境
-    门禁（SHARED_ENV_GATES）时立即停止全部后续写入，保留原退出码与机器错误码，并
-    输出已完成组、当前组各条目及未尝试组的状态；单组 RPC 失败仍只阻塞该组。
+    并保留该错误。组读取遇到 job_id_mismatch 或写前共同环境门禁时，两种模式均停止
+    后续组；apply 在读取、写入或回读遇到 RC_AUTH/RC_IDENTITY 时也停批。保留原退出码
+    和机器错误码，输出已完成组、当前组和未尝试组的条目状态；单组 RPC 失败仅阻塞该组。
     """
     items = _parse_batch_items(args.item)
     groups = _group_batch_items(items)
@@ -1065,8 +1066,7 @@ def cmd_feedback(args, ctx):
                 for oi in group_items:
                     _mark_not_attempted(oi)
                 continue
-            if exc.code in SHARED_ENV_GATES or (
-                    write and exc.code == "job_id_mismatch"):
+            if exc.code in SHARED_ENV_GATES or exc.code == "job_id_mismatch":
                 gout["stopCode"] = exc.code
                 record_stop(exc.rc, exc.code)
                 for oi in group_items:
@@ -1086,7 +1086,7 @@ def cmd_feedback(args, ctx):
             source_status = found.get("status")
             oi["beforeStatus"] = source_status if source_status in (
                 FINDING_STATUSES if kind == "finding" else SUGGESTION_STATUSES) else None
-            # 来源反馈有项但状态缺失/不属本类枚举：拒绝该项，绝不拿非法来源状态去写。
+            # 来源反馈结构或状态非法时拒绝写入该项。
             if source_status is None:
                 oi.update({"verified": False, "status": "unverified",
                            "code": "source_status_invalid"})
@@ -1158,9 +1158,7 @@ def cmd_feedback(args, ctx):
             if isinstance(payload2.get("serverId"), str):
                 server_id = payload2.get("serverId")
             for oi in group_items:
-                if oi.get("code") in ("not_attempted", "stopped_after_receipt_mismatch"):
-                    oi["verified"] = False
-                    oi["status"] = "unverified"
+                if oi["writeState"] == "not_sent":
                     continue
                 after_item = _lookup(after_view, kind, oi["entryId"])
                 after_status = after_item.get("status") if after_item else None
