@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -1030,6 +1031,820 @@ class GateTest(Base):
         write_scenario(self.sdk, base_scenario(connectError="econnrefused"))
         rc, out = self.run_tool("report", "list")
         self.assertEqual(rc, M.RC_ENV, out)
+
+
+class OwnerSocketTest(Base):
+    def run_socket_tool(self, *argv):
+        import io
+        import contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = M.main(["--paseo-cli", self.cli,
+                         "--owner-socket", "/tmp/obs-test-owner.sock",
+                         "--server-id", "srv-synthetic", *argv])
+        return rc, out.getvalue()
+
+    def test_owner_socket_connects_without_password(self):
+        os.environ["PASEO_PASSWORD"] = "synthetic-pw"
+        rc, out = self.run_socket_tool("report", "list")
+        self.assertEqual(rc, M.RC_OK, out)
+        target = json.loads((pathlib.Path(self.sdk) / "target.json").read_text(encoding="utf-8"))
+        self.assertEqual(target["target"], "unix:///tmp/obs-test-owner.sock")
+        self.assertFalse(target["hasPassword"])
+        keys = json.loads((pathlib.Path(self.sdk) / "env-keys.json").read_text(encoding="utf-8"))
+        self.assertNotIn("PASEO_PASSWORD", keys)
+        self.assertTrue(set(keys) <= {"PATH"}, keys)
+
+    def test_owner_socket_still_checks_identity_and_capability(self):
+        write_scenario(self.sdk, base_scenario(serverId="other"))
+        rc, out = self.run_socket_tool("report", "list")
+        self.assertEqual(rc, M.RC_IDENTITY, out)
+        self.assertEqual(self.calls(), [])
+
+    def test_owner_socket_rejects_relative_path(self):
+        with self.assertRaises(M.Fail) as box:
+            M.validate_owner_socket("relative.sock")
+        self.assertEqual(box.exception.code, "owner_socket_invalid")
+
+    def test_owner_socket_rejects_overlong_path(self):
+        with self.assertRaises(M.Fail) as box:
+            M.validate_owner_socket("/" + "a" * 120)
+        self.assertEqual(box.exception.code, "owner_socket_invalid")
+
+    def test_owner_socket_and_target_are_mutually_exclusive(self):
+        with self.assertRaises(SystemExit) as box:
+            M.build_parser().parse_args([
+                "--paseo-cli", self.cli, "--target", "127.0.0.1:6767",
+                "--owner-socket", "/tmp/x.sock", "--server-id", "s", "report", "list"])
+        self.assertEqual(box.exception.code, M.RC_INPUT)
+
+
+class FeedbackReceiptCompatTest(Base):
+    def test_single_close_accepts_direct_job_receipt(self):
+        write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+        rc, out = self.run_tool("finding", "close", "--job-id", "job-1",
+                                "--finding-id", "f-1", "--status", "resolved")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["writeState"], "sent")
+        self.assertTrue(payload["verified"])
+
+    def test_single_close_accepts_legacy_wrapped_receipt(self):
+        original = M.run_bridge
+        calls = []
+
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            payload = original(cli, target, server_id, rpc_calls, allow, timeout, node)
+            calls.append(rpc_calls[0][0])
+            if rpc_calls[0][0] in ("observatory.insights.feedback",
+                                   "observatory.insights.action-feedback"):
+                payload = dict(payload)
+                payload["results"] = [{"job": payload["results"][0]}]
+            return payload
+
+        M.run_bridge = spy
+        try:
+            write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+            rc, out = self.run_tool("finding", "close", "--job-id", "job-1",
+                                    "--finding-id", "f-1", "--status", "resolved")
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_OK, out)
+        self.assertEqual(json.loads(out)["writeState"], "sent")
+
+    def test_legacy_receipt_with_wrong_job_id_stops(self):
+        original = M.run_bridge
+
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            payload = original(cli, target, server_id, rpc_calls, allow, timeout, node)
+            if rpc_calls[0][0] == "observatory.insights.feedback":
+                payload = dict(payload)
+                payload["results"] = [{"job": {"id": "job-other"}}]
+            return payload
+
+        M.run_bridge = spy
+        try:
+            write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+            rc, out = self.run_tool("finding", "close", "--job-id", "job-1",
+                                    "--finding-id", "f-1", "--status", "resolved")
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        self.assertEqual(json.loads(out)["code"], "job_id_mismatch")
+        self.assertEqual([c["method"] for c in self.calls()].count(
+            "observatory.insights.feedback"), 1)
+
+
+class BatchFeedbackTest(Base):
+    def item(self, kind, job_id, entry_id, status):
+        return json.dumps({"kind": kind, "jobId": job_id, "entryId": entry_id,
+                           "status": status}, separators=(",", ":"))
+
+    def test_batch_dry_run_reads_each_group_once_and_never_writes(self):
+        rc, out = self.run_tool(
+            "feedback", "dry-run",
+            "--item", self.item("finding", "job-1", "f-1", "resolved"),
+            "--item", self.item("finding", "job-1", "f-2", "resolved"),
+            "--item", self.item("suggestion", "job-9", "a-1", "done"))
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["write"])
+        self.assertEqual(payload["counts"], {"total": 3, "verified": 0,
+                                             "unverified": 0, "pending": 3})
+        self.assertEqual([g["jobId"] for g in payload["groups"]], ["job-1", "job-9"])
+        self.assertTrue(all(g["read"] and g["readbackCount"] == 0
+                            for g in payload["groups"]))
+        methods = [c["method"] for c in self.calls()]
+        self.assertEqual(methods, ["observatory.insights.report",
+                                   "observatory.insights.suggestions"])
+        self.assertTrue(all(M.METHODS[m] == "read" for m in methods))
+
+    def test_batch_apply_reads_once_before_and_once_after_each_report(self):
+        write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+        rc, out = self.run_tool(
+            "feedback", "apply",
+            "--item", self.item("finding", "job-1", "f-1", "resolved"),
+            "--item", self.item("finding", "job-1", "f-3", "false_positive"))
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["verified"])
+        self.assertEqual(payload["counts"], {"total": 2, "verified": 2,
+                                             "unverified": 0, "pending": 0})
+        group = payload["groups"][0]
+        self.assertEqual(group["readbackCount"], 1)
+        self.assertEqual([i["entryId"] for i in group["items"]], ["f-1", "f-3"])
+        self.assertTrue(all(i["verified"] is True and i["status"] == "verified"
+                            for i in group["items"]))
+        methods = [c["method"] for c in self.calls()]
+        self.assertEqual(methods.count("observatory.insights.report"), 2)
+        self.assertEqual(methods.count("observatory.insights.feedback"), 2)
+        self.assertEqual(methods[0], "observatory.insights.report")
+        self.assertEqual(methods[-1], "observatory.insights.report")
+
+    def test_batch_apply_idempotent_skips_write_and_readback(self):
+        scenario = base_scenario(writeOutcome="apply")
+        scenario["response"]["observatory.insights.report"]["job"]["findingFeedback"] = {
+            "f-1": {"status": "resolved"}}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool(
+            "feedback", "apply",
+            "--item", self.item("finding", "job-1", "f-1", "resolved"))
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["ok"])
+        item = payload["items"][0]
+        self.assertEqual(item["writeState"], "idempotent")
+        self.assertFalse(item["write"])
+        self.assertTrue(item["verified"])
+        self.assertEqual([c["method"] for c in self.calls()],
+                         ["observatory.insights.report"])
+
+    def test_batch_partial_failure_is_explicit_and_not_retried(self):
+        scenario = base_scenario(writeOutcome="throw")
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool(
+            "feedback", "apply",
+            "--item", self.item("finding", "job-1", "f-1", "resolved"))
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["code"], "feedback_unverified")
+        self.assertEqual(payload["counts"], {"total": 1, "verified": 0,
+                                             "unverified": 1, "pending": 0})
+        item = payload["items"][0]
+        self.assertEqual(item["writeState"], "unclear")
+        self.assertFalse(item["verified"])
+        self.assertEqual(item["status"], "unverified")
+        self.assertEqual([c["method"] for c in self.calls()].count(
+            "observatory.insights.feedback"), 1)
+
+    def test_batch_unclear_receipt_that_applied_is_verified(self):
+        scenario = base_scenario(writeOutcome="apply")
+        scenario["rpcErrors"] = {"observatory.insights.feedback": True}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool(
+            "feedback", "apply",
+            "--item", self.item("finding", "job-1", "f-1", "resolved"))
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        item = payload["items"][0]
+        self.assertEqual(item["writeState"], "unclear")
+        self.assertTrue(item["verified"])
+        self.assertEqual([c["method"] for c in self.calls()].count(
+            "observatory.insights.feedback"), 1)
+
+    def test_batch_receipt_mismatch_stops_remaining_writes_but_reads_once(self):
+        scenario = base_scenario(writeOutcome="apply")
+        scenario["writeJobId"] = "job-other"
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool(
+            "feedback", "apply",
+            "--item", self.item("finding", "job-1", "f-1", "resolved"),
+            "--item", self.item("finding", "job-1", "f-3", "resolved"),
+            "--item", self.item("suggestion", "job-9", "a-1", "done"))
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["receiptMismatch"])
+        self.assertEqual(payload["code"], "job_id_mismatch")
+        first, second, third = payload["items"]
+        self.assertEqual(first["status"], "unverified")
+        self.assertTrue(first["receiptMismatch"])
+        self.assertEqual(first["code"], "job_id_mismatch")
+        self.assertEqual(second["code"], "stopped_after_receipt_mismatch")
+        self.assertFalse(second["write"])
+        self.assertEqual(third["code"], "stopped_after_receipt_mismatch")
+        self.assertFalse(third["write"])
+        methods = [c["method"] for c in self.calls()]
+        self.assertEqual(methods.count("observatory.insights.feedback"), 1)
+        self.assertNotIn("observatory.insights.action-feedback", methods)
+        # 回执不符后仍只回读原报告一次，且不继续下一组。
+        self.assertEqual(methods, ["observatory.insights.report",
+                                   "observatory.insights.feedback",
+                                   "observatory.insights.report"])
+        self.assertEqual(payload["groups"][0]["readbackCount"], 1)
+        self.assertTrue(payload["groups"][1].get("skipped"))
+        self.assertEqual(payload["groups"][1]["readbackCount"], 0)
+
+    def test_batch_write_auth_stops_remaining_writes_and_preserves_sent_item(self):
+        write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+        original = M.run_bridge
+        writes = [0]
+
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            method = rpc_calls[0][0]
+            if method == "observatory.insights.feedback":
+                writes[0] += 1
+                if writes[0] == 2:
+                    raise M.Fail(M.RC_AUTH, "daemon_auth_required")
+            return original(cli, target, server_id, rpc_calls, allow, timeout, node)
+
+        M.run_bridge = spy
+        try:
+            rc, out = self.run_tool(
+                "feedback", "apply",
+                "--item", self.item("finding", "job-1", "f-1", "resolved"),
+                "--item", self.item("finding", "job-1", "f-3", "resolved"),
+                "--item", self.item("suggestion", "job-9", "a-1", "done"))
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_AUTH, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["stopped"])
+        self.assertEqual(payload["stopRc"], M.RC_AUTH)
+        self.assertEqual(payload["stopCode"], "daemon_auth_required")
+        self.assertEqual(payload["code"], "daemon_auth_required")
+        first, second, third = payload["items"]
+        self.assertEqual(first["status"], "verified")
+        self.assertTrue(first["verified"])
+        self.assertEqual(first["afterStatus"], "resolved")
+        self.assertEqual(second["writeState"], "unclear")
+        self.assertEqual(second["status"], "unverified")
+        self.assertEqual(second["code"], "daemon_auth_required")
+        self.assertEqual(third["code"], "not_attempted")
+        self.assertFalse(third["write"])
+        self.assertEqual(third["writeState"], "not_sent")
+        methods = [c["method"] for c in self.calls()]
+        self.assertEqual(methods.count("observatory.insights.feedback"), 1)
+        self.assertNotIn("observatory.insights.action-feedback", methods)
+        self.assertEqual(methods, ["observatory.insights.report",
+                                   "observatory.insights.feedback",
+                                   "observatory.insights.report"])
+
+    def test_batch_identity_error_in_second_group_preserves_first_group(self):
+        scenario = base_scenario(writeOutcome="apply")
+        scenario["response"]["observatory.insights.suggestions"]["jobsById"] = {
+            "job-10": {"id": "job-10", "status": "completed",
+                       "report": {"actions": [{"id": "b-1"}]}, "feedback": {}}}
+        write_scenario(self.sdk, scenario)
+        original = M.run_bridge
+
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            if rpc_calls[0][0] == "observatory.insights.suggestions":
+                raise M.Fail(M.RC_IDENTITY, "daemon_identity_mismatch")
+            return original(cli, target, server_id, rpc_calls, allow, timeout, node)
+
+        M.run_bridge = spy
+        try:
+            rc, out = self.run_tool(
+                "feedback", "apply",
+                "--item", self.item("finding", "job-1", "f-1", "resolved"),
+                "--item", self.item("suggestion", "job-9", "a-1", "done"),
+                "--item", self.item("suggestion", "job-10", "b-1", "done"))
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_IDENTITY, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["stopped"])
+        self.assertEqual(payload["stopRc"], M.RC_IDENTITY)
+        self.assertEqual(payload["stopCode"], "daemon_identity_mismatch")
+        self.assertEqual(payload["code"], "daemon_identity_mismatch")
+        first, second, third = payload["items"]
+        self.assertEqual(first["status"], "verified")
+        self.assertTrue(first["verified"])
+        self.assertEqual(second["code"], "not_attempted")
+        self.assertFalse(second["write"])
+        self.assertEqual(third["code"], "not_attempted")
+        self.assertEqual(payload["groups"][1]["stopCode"], "daemon_identity_mismatch")
+        self.assertTrue(payload["groups"][2]["skipped"])
+        self.assertEqual(payload["groups"][0]["readbackCount"], 1)
+        methods = [c["method"] for c in self.calls()]
+        self.assertEqual(methods, ["observatory.insights.report",
+                                   "observatory.insights.feedback",
+                                   "observatory.insights.report"])
+
+    def test_batch_auth_during_readback_is_preserved(self):
+        write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+        original = M.run_bridge
+        report_calls = [0]
+
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            if rpc_calls[0][0] == "observatory.insights.report":
+                report_calls[0] += 1
+                if report_calls[0] == 2:
+                    raise M.Fail(M.RC_AUTH, "daemon_auth_required")
+            return original(cli, target, server_id, rpc_calls, allow, timeout, node)
+
+        M.run_bridge = spy
+        try:
+            rc, out = self.run_tool(
+                "feedback", "apply",
+                "--item", self.item("finding", "job-1", "f-1", "resolved"),
+                "--item", self.item("suggestion", "job-9", "a-1", "done"))
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_AUTH, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["code"], "daemon_auth_required")
+        first, second = payload["items"]
+        self.assertEqual(first["writeState"], "sent")
+        self.assertFalse(first["verified"])
+        self.assertEqual(first["status"], "unverified")
+        self.assertEqual(first["code"], "daemon_auth_required")
+        self.assertEqual(second["code"], "not_attempted")
+        self.assertEqual(payload["groups"][0]["readbackState"], "daemon_auth_required")
+        self.assertEqual(payload["groups"][0]["readbackCount"], 1)
+        self.assertEqual([c["method"] for c in self.calls()].count(
+            "observatory.insights.feedback"), 1)
+
+    def test_batch_unknown_entry_is_unverified_not_written(self):
+        write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+        rc, out = self.run_tool(
+            "feedback", "apply",
+            "--item", self.item("finding", "job-1", "nope", "resolved"))
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["items"][0]["code"], "entry_not_found")
+        self.assertEqual(payload["items"][0]["status"], "unverified")
+        self.assertNotIn("observatory.insights.feedback",
+                         [c["method"] for c in self.calls()])
+
+    def test_batch_rejects_duplicate_items_and_wrong_status_enum(self):
+        rc, out = self.run_tool(
+            "feedback", "dry-run",
+            "--item", self.item("finding", "job-1", "f-1", "done"))
+        self.assertEqual(rc, M.RC_INPUT, out)
+        self.assertEqual(json.loads(out)["code"], "status_invalid")
+        self.assertEqual(self.calls(), [])
+        dup = self.item("finding", "job-1", "f-1", "resolved")
+        rc, out = self.run_tool("feedback", "dry-run", "--item", dup, "--item", dup)
+        self.assertEqual(rc, M.RC_INPUT, out)
+        self.assertEqual(json.loads(out)["code"], "item_duplicate")
+        self.assertEqual(self.calls(), [])
+
+
+class ServerIdGateTest(Base):
+    def main_with_server_id(self, server_id, *argv):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = M.main(["--paseo-cli", self.cli, "--target", "127.0.0.1:6767",
+                         "--server-id", server_id, *argv])
+        return rc, out.getvalue()
+
+    def raw_bridge(self, server_id):
+        request = json.dumps({
+            "cliRoot": self.cli, "target": "127.0.0.1:6767", "serverId": server_id,
+            "plugin": M.RPC_PLUGIN, "timeoutMs": 5000,
+            "requiredFeature": M.REQUIRED_DAEMON_FEATURE, "usePassword": False,
+            "allowedMethods": sorted(M.METHODS),
+            "calls": [{"method": "observatory.insights.list", "input": {}}],
+        })
+        proc = subprocess.run(
+            [shutil.which("node"), "-e", M.NODE_BRIDGE], input=request.encode("utf-8"),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={"PATH": os.environ["PATH"]}, cwd="/", timeout=30, check=False)
+        return json.loads(proc.stdout.decode("utf-8"))
+
+    def test_empty_or_blank_server_id_rejected_before_connect(self):
+        for value in ("", " ", "\t \n"):
+            rc, out = self.main_with_server_id(value, "report", "list")
+            self.assertEqual(rc, M.RC_INPUT, out)
+            self.assertEqual(json.loads(out)["code"], "server_id_invalid")
+            self.assertEqual(self.calls(), [])
+
+    def test_surrounding_space_is_not_silently_trimmed_to_the_real_id(self):
+        rc, out = self.main_with_server_id(" srv-synthetic ", "report", "list")
+        self.assertEqual(rc, M.RC_IDENTITY, out)
+        self.assertEqual(json.loads(out)["code"], "daemon_identity_mismatch")
+        self.assertEqual(self.calls(), [])
+
+    def test_bridge_requires_strict_equality_even_when_expected_is_empty(self):
+        for expected in ("", " srv-synthetic", "srv-synthetic ", "srv-other"):
+            payload = self.raw_bridge(expected)
+            self.assertFalse(payload["ok"], expected)
+            self.assertEqual(payload["code"], "identity_mismatch", expected)
+            # 空或非严格相等的负控都不得发出任何插件 RPC。
+            self.assertEqual(self.calls(), [], expected)
+
+        payload = self.raw_bridge("srv-synthetic")
+        self.assertTrue(payload["ok"], payload)
+        self.assertEqual([c["method"] for c in self.calls()],
+                         ["observatory.insights.list"])
+
+
+class SourceStatusValidationTest(Base):
+    def set_finding_feedback(self, mapping):
+        scenario = base_scenario(writeOutcome="apply")
+        scenario["response"]["observatory.insights.report"]["job"]["findingFeedback"] = mapping
+        write_scenario(self.sdk, scenario)
+
+    def test_unknown_heterogeneous_and_missing_source_status_are_not_projected(self):
+        for status_value in ("bogus", "done", None, 7):
+            mapping = {"f-1": {} if status_value is None else {"status": status_value}}
+            self.set_finding_feedback(mapping)
+            rc, out = self.run_tool("report", "show", "--job-id", "job-1")
+            self.assertEqual(rc, M.RC_OK, out)
+            item = json.loads(out)["findings"][0]
+            self.assertIsNone(item["status"], status_value)
+            if isinstance(status_value, str):
+                self.assertNotIn(status_value, out)
+
+            rc, out = self.run_tool("finding", "verify", "--job-id", "job-1",
+                                    "--finding-id", "f-1")
+            self.assertEqual(rc, M.RC_VERIFY, out)
+            payload = json.loads(out)
+            self.assertEqual(payload["code"], "source_status_invalid")
+            self.assertIsNone(payload["status"])
+            self.assertFalse(payload["verified"])
+
+            rc, out = self.run_tool("finding", "dry-run", "--job-id", "job-1",
+                                    "--finding-id", "f-1", "--status", "resolved")
+            self.assertEqual(rc, M.RC_INPUT, out)
+            self.assertEqual(json.loads(out)["code"], "source_status_invalid")
+            rc, out = self.run_tool("finding", "close", "--job-id", "job-1",
+                                    "--finding-id", "f-1", "--status", "resolved")
+            self.assertEqual(rc, M.RC_INPUT, out)
+            self.assertEqual(json.loads(out)["code"], "source_status_invalid")
+            self.assertNotIn("observatory.insights.feedback",
+                             [c["method"] for c in self.calls()])
+
+    def test_suggestion_rejects_finding_status_without_writing(self):
+        scenario = base_scenario(writeOutcome="apply")
+        scenario["response"]["observatory.insights.suggestions"]["job"]["feedback"] = {
+            "a-1": {"status": "resolved"}}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("suggestion", "show", "--job-id", "job-9")
+        self.assertEqual(rc, M.RC_OK, out)
+        self.assertIsNone(json.loads(out)["actions"][0]["status"])
+        rc, out = self.run_tool("suggestion", "close", "--job-id", "job-9",
+                                "--action-id", "a-1", "--status", "done")
+        self.assertEqual(rc, M.RC_INPUT, out)
+        self.assertEqual(json.loads(out)["code"], "source_status_invalid")
+        self.assertNotIn("observatory.insights.action-feedback",
+                         [c["method"] for c in self.calls()])
+
+    def test_inventory_keeps_illegal_source_status_out_of_public_counts(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.report"]["job"]["findingFeedback"] = {
+            "f-1": {"status": "bogus"}, "f-2": {"status": "archived"}}
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("inventory")
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["complete"])
+        self.assertNotIn("bogus", out)
+        self.assertNotIn("archived", out)
+        self.assertTrue(all(isinstance(v, int)
+                            for v in payload["findings"]["statusCounts"].values()))
+        self.assertEqual([i["code"] for i in payload["issues"]],
+                         ["status_unknown", "status_unknown"])
+        self.assertEqual(payload["findings"]["entries"], 6)
+        self.assertNotIn("observatory.insights.feedback", [c["method"] for c in self.calls()])
+
+    def test_missing_feedback_item_still_defaults_to_open(self):
+        self.set_finding_feedback({"f-2": {"status": "false_positive"}})
+        rc, out = self.run_tool("finding", "dry-run", "--job-id", "job-1",
+                                "--finding-id", "f-3", "--status", "resolved")
+        self.assertEqual(rc, M.RC_OK, out)
+        self.assertEqual(json.loads(out)["beforeStatus"], "open")
+
+    def test_missing_and_malformed_feedback_maps(self):
+        for view, kind, job_id, entries, key, entry_id, target in (
+                ("report", "finding", "job-1", "findings", "findingFeedback", "f-1", "resolved"),
+                ("suggestion", "suggestion", "job-9", "actions", "feedback", "a-1", "done")):
+            method = "observatory.insights." + ("report" if kind == "finding" else "suggestions")
+            for absent, invalid in ((True, None), (False, None), (False, ["fixture-marker"])):
+                with self.subTest(kind=kind, absent=absent, invalid=invalid):
+                    scenario = base_scenario(writeOutcome="apply")
+                    job = scenario["response"][method]["job"]
+                    if absent:
+                        del job[key]
+                    else:
+                        job[key] = invalid
+                    write_scenario(self.sdk, scenario)
+                    rc, out = self.run_tool(view, "show", "--job-id", job_id)
+                    self.assertEqual(rc, M.RC_OK, out)
+                    self.assertEqual(json.loads(out)[entries][0]["status"],
+                                     "open" if absent else None)
+                    self.assertNotIn("fixture-marker", out)
+                    if not absent:
+                        rc, out = self.run_tool("feedback", "apply", "--item",
+                                                self.item_json(kind, job_id, entry_id, target))
+                        self.assertEqual(rc, M.RC_VERIFY, out)
+                        self.assertEqual(json.loads(out)["items"][0]["code"], "source_status_invalid")
+                        self.assertNotIn("fixture-marker", out)
+                        self.assertEqual([c["method"] for c in self.calls()], [method, method])
+
+    def test_batch_readback_preserves_prewrite_rejections(self):
+        self.set_finding_feedback({"f-1": {"status": "bogus"}})
+        method = "observatory.insights.feedback"
+        original = M.run_bridge
+
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            payload = original(cli, target, server_id, rpc_calls, allow, timeout, node)
+            if rpc_calls[0][0] == method:
+                scenario = self.scenario()
+                job = scenario["response"]["observatory.insights.report"]["job"]
+                job["report"]["findings"].append({"id": "f-new"})
+                for entry_id in ("f-1", "f-new"):
+                    job["findingFeedback"][entry_id] = {"status": "resolved"}
+                write_scenario(self.sdk, scenario)
+            return payload
+
+        M.run_bridge = spy
+        try:
+            rc, out = self.run_tool(
+                "feedback", "apply",
+                "--item", self.item_json("finding", "job-1", "f-1", "resolved"),
+                "--item", self.item_json("finding", "job-1", "f-new", "resolved"),
+                "--item", self.item_json("finding", "job-1", "f-3", "resolved"))
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        invalid, missing, sent = payload["items"]
+        self.assertEqual(invalid["code"], "source_status_invalid")
+        self.assertEqual(missing["code"], "entry_not_found")
+        for item in (invalid, missing):
+            self.assertFalse(item["write"])
+            self.assertEqual(item["writeState"], "not_sent")
+            self.assertEqual(item["status"], "unverified")
+            self.assertIs(item["verified"], False)
+            self.assertIsNone(item["afterStatus"])
+        self.assertEqual(sent["status"], "verified")
+        self.assertEqual(payload["groups"][0]["readbackCount"], 1)
+        self.assertEqual([c["input"]["findingId"] for c in self.calls() if c["method"] == method],
+                         ["f-3"])
+
+    def test_batch_skips_only_the_illegal_entry(self):
+        self.set_finding_feedback({"f-1": {"status": "bogus"}})
+        rc, out = self.run_tool(
+            "feedback", "dry-run",
+            "--item", self.item_json("finding", "job-1", "f-1", "resolved"),
+            "--item", self.item_json("finding", "job-1", "f-3", "resolved"))
+        self.assertEqual(rc, M.RC_INPUT, out)
+        first, second = json.loads(out)["items"]
+        self.assertEqual(first["code"], "source_status_invalid")
+        self.assertFalse(first["verified"])
+        self.assertIsNone(first["beforeStatus"])
+        self.assertIsNone(second.get("code"))
+
+        rc, out = self.run_tool(
+            "feedback", "apply",
+            "--item", self.item_json("finding", "job-1", "f-1", "resolved"),
+            "--item", self.item_json("finding", "job-1", "f-3", "resolved"))
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        first, second = payload["items"]
+        self.assertEqual(first["code"], "source_status_invalid")
+        self.assertFalse(first["write"])
+        self.assertEqual(second["status"], "verified")
+        writes = [c for c in self.calls()
+                  if c["method"] == "observatory.insights.feedback"]
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0]["input"]["findingId"], "f-3")
+
+    @staticmethod
+    def item_json(kind, job_id, entry_id, status):
+        return json.dumps({"kind": kind, "jobId": job_id, "entryId": entry_id,
+                           "status": status}, separators=(",", ":"))
+
+
+class BatchGroupMismatchTest(Base):
+    def item(self, kind, job_id, entry_id, status):
+        return json.dumps({"kind": kind, "jobId": job_id, "entryId": entry_id,
+                           "status": status}, separators=(",", ":"))
+
+    def test_group_pre_read_mismatch_stops_before_any_write(self):
+        for mode in ("apply", "dry-run"):
+            with self.subTest(mode=mode):
+                scenario = base_scenario(writeOutcome="apply")
+                scenario["response"]["observatory.insights.report"]["job"]["id"] = "job-other"
+                write_scenario(self.sdk, scenario)
+                rc, out = self.run_tool(
+                    "feedback", mode,
+                    "--item", self.item("finding", "job-1", "f-1", "resolved"),
+                    "--item", self.item("suggestion", "job-9", "a-1", "done"))
+                self.assertEqual(rc, M.RC_VERIFY, out)
+                payload = json.loads(out)
+                self.assertTrue(payload["stopped"])
+                self.assertEqual(payload["stopRc"], M.RC_VERIFY)
+                self.assertEqual(payload["stopCode"], "job_id_mismatch")
+                self.assertEqual(payload["code"], "job_id_mismatch")
+                self.assertEqual(payload["groups"][0]["readState"], "job_id_mismatch")
+                self.assertEqual(payload["items"][0]["code"], "job_id_mismatch")
+                self.assertTrue(payload["groups"][1]["skipped"])
+                self.assertEqual(payload["groups"][1]["readbackCount"], 0)
+                self.assertEqual([c["method"] for c in self.calls()], ["observatory.insights.report"])
+
+    def test_group_readback_mismatch_stops_without_retry_or_second_group_write(self):
+        write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+        original = M.run_bridge
+        reads = [0]
+
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            payload = original(cli, target, server_id, rpc_calls, allow, timeout, node)
+            if rpc_calls[0][0] == "observatory.insights.report":
+                reads[0] += 1
+                if reads[0] == 2:
+                    payload = json.loads(json.dumps(payload))
+                    payload["results"][0]["job"]["id"] = "job-other"
+            return payload
+
+        M.run_bridge = spy
+        try:
+            rc, out = self.run_tool(
+                "feedback", "apply",
+                "--item", self.item("finding", "job-1", "f-1", "resolved"),
+                "--item", self.item("suggestion", "job-9", "a-1", "done"))
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["stopped"])
+        self.assertEqual(payload["stopCode"], "job_id_mismatch")
+        self.assertEqual(payload["code"], "job_id_mismatch")
+        first, second = payload["items"]
+        self.assertEqual(first["writeState"], "sent")
+        self.assertFalse(first["verified"])
+        self.assertEqual(first["code"], "job_id_mismatch")
+        self.assertEqual(second["code"], "not_attempted")
+        self.assertFalse(second["write"])
+        self.assertEqual(payload["groups"][0]["readbackState"], "job_id_mismatch")
+        self.assertEqual(payload["groups"][0]["readbackCount"], 1)
+        self.assertTrue(payload["groups"][1]["skipped"])
+        methods = [c["method"] for c in self.calls()]
+        self.assertEqual(methods.count("observatory.insights.report"), 2)
+        self.assertEqual(methods.count("observatory.insights.feedback"), 1)
+        self.assertNotIn("observatory.insights.action-feedback", methods)
+
+
+class EntryReadbackStatusTest(Base):
+    def test_single_close_readback_illegal_status_is_source_status_invalid(self):
+        write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+        original = M.run_bridge
+        reads = [0]
+
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            payload = original(cli, target, server_id, rpc_calls, allow, timeout, node)
+            if rpc_calls[0][0] == "observatory.insights.report":
+                reads[0] += 1
+                if reads[0] == 2:
+                    payload = json.loads(json.dumps(payload))
+                    payload["results"][0]["job"]["findingFeedback"]["f-1"] = {
+                        "status": "bogus"}
+            return payload
+
+        M.run_bridge = spy
+        try:
+            rc, out = self.run_tool("finding", "close", "--job-id", "job-1",
+                                    "--finding-id", "f-1", "--status", "resolved")
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["code"], "source_status_invalid")
+        self.assertEqual(payload["writeState"], "sent")
+        self.assertIsNone(payload["afterStatus"])
+        self.assertFalse(payload["verified"])
+        self.assertEqual([c["method"] for c in self.calls()].count(
+            "observatory.insights.feedback"), 1)
+
+
+class BatchEnvironmentGateTest(Base):
+    def item(self, kind, job_id, entry_id, status):
+        return json.dumps({"kind": kind, "jobId": job_id, "entryId": entry_id,
+                           "status": status}, separators=(",", ":"))
+
+    def run_gated(self, *argv):
+        write_scenario(self.sdk, base_scenario(features={"plugins": False}))
+        return self.run_tool(*argv)
+
+    def test_capability_gate_is_preserved_for_dry_run(self):
+        rc, out = self.run_gated(
+            "feedback", "dry-run",
+            "--item", self.item("finding", "job-1", "f-1", "resolved"),
+            "--item", self.item("suggestion", "job-9", "a-1", "done"))
+        self.assertEqual(rc, M.RC_ENV, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["stopped"])
+        self.assertEqual(payload["stopRc"], M.RC_ENV)
+        self.assertEqual(payload["stopCode"], "daemon_capability_missing")
+        self.assertEqual(payload["code"], "daemon_capability_missing")
+        self.assertEqual(payload["groups"][0]["readState"], "daemon_capability_missing")
+        first, second = payload["items"]
+        self.assertEqual(first["code"], "daemon_capability_missing")
+        self.assertFalse(first["write"])
+        self.assertTrue(payload["groups"][1]["skipped"])
+        self.assertEqual(self.calls(), [])
+
+    def test_capability_gate_is_preserved_for_apply_and_blocks_writes(self):
+        rc, out = self.run_gated(
+            "feedback", "apply",
+            "--item", self.item("finding", "job-1", "f-1", "resolved"),
+            "--item", self.item("suggestion", "job-9", "a-1", "done"))
+        self.assertEqual(rc, M.RC_ENV, out)
+        payload = json.loads(out)
+        self.assertTrue(payload["stopped"])
+        self.assertEqual(payload["code"], "daemon_capability_missing")
+        self.assertTrue(payload["groups"][1]["skipped"])
+        for item in payload["items"]:
+            self.assertFalse(item["write"])
+            self.assertEqual(item["writeState"], "not_sent")
+        self.assertEqual(self.calls(), [])
+
+    def test_single_group_env_failure_does_not_stop_other_groups(self):
+        write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+        original = M.run_bridge
+        reads = [0]
+
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            if rpc_calls[0][0] == "observatory.insights.report":
+                reads[0] += 1
+                if reads[0] == 1:
+                    raise M.Fail(M.RC_ENV, "bridge_failed")
+            return original(cli, target, server_id, rpc_calls, allow, timeout, node)
+
+        M.run_bridge = spy
+        try:
+            rc, out = self.run_tool(
+                "feedback", "apply",
+                "--item", self.item("finding", "job-1", "f-1", "resolved"),
+                "--item", self.item("suggestion", "job-9", "a-1", "done"))
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertNotIn("stopped", payload)
+        first, second = payload["items"]
+        self.assertEqual(first["code"], "bridge_failed")
+        self.assertFalse(first["write"])
+        self.assertEqual(second["status"], "verified")
+        self.assertEqual([c["method"] for c in self.calls()].count(
+            "observatory.insights.action-feedback"), 1)
+
+    def test_readback_failure_keeps_sent_fact(self):
+        write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+        original = M.run_bridge
+
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            if rpc_calls[0][0] == "observatory.insights.report":
+                spy.reads += 1
+                if spy.reads == 2:
+                    raise M.Fail(M.RC_ENV, "bridge_failed")
+            return original(cli, target, server_id, rpc_calls, allow, timeout, node)
+
+        spy.reads = 0
+        M.run_bridge = spy
+        try:
+            rc, out = self.run_tool(
+                "feedback", "apply",
+                "--item", self.item("finding", "job-1", "f-1", "resolved"))
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        item = payload["items"][0]
+        self.assertEqual(item["writeState"], "sent")
+        self.assertFalse(item["verified"])
+        self.assertEqual(item["status"], "unverified")
+        self.assertEqual(item["code"], "bridge_failed")
+        self.assertEqual(payload["groups"][0]["readbackState"], "bridge_failed")
+        self.assertEqual([c["method"] for c in self.calls()].count(
+            "observatory.insights.feedback"), 1)
 
 
 if __name__ == "__main__":
