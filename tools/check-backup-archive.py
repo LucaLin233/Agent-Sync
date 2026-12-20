@@ -144,7 +144,8 @@ def scan_archive(path, manifest, counts):
                             for member in tf:
                                 counts["archive_members"] += 1
                                 is_dir = member.isdir()
-                                name = _norm_name(member.name, allow_root=is_dir,
+                                raw_name = member.name if is_dir else member.pax_headers.get("path", member.name)
+                                name = _norm_name(raw_name, allow_root=is_dir,
                                                   allow_dir_syntax=is_dir)
                                 if name is None:
                                     counts["invalid"] += 1

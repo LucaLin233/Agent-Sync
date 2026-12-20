@@ -171,6 +171,32 @@ class BackupArchiveTest(unittest.TestCase):
             self.assertTrue(all(payload[key] == 0 for key in COUNT_KEYS
                                 if key not in ("archive_members", "manifest_entries")))
 
+    def test_pax_original_path_gate_and_legal_pax_positive(self):
+        data = b"secret-pax-payload"
+        long_name = "pax-" + "a" * 120 + "-secret/"
+        nonascii_name = "pax-é-秘密-secret/"
+        for label, original in (("non-ascii", nonascii_name), ("long", long_name)):
+            raw = valid_tar([(original, "file", data)], fmt=tarfile.PAX_FORMAT)
+            for archive_bytes, name in ((raw, "archive.tar"), (gz(raw), "archive.tar.gz")):
+                payload, out = self.assert_fail(
+                    archive_bytes, {original.rstrip("/"): digest(data)},
+                    archive_name=name, invalid=1, manifest_entries=1, archive_members=1,
+                )
+                self.assertNotIn("secret", out)
+                self.assertEqual(payload["missing"], 1)
+
+        legal = "pax-é-秘密.txt"
+        long_legal = "pax-" + "a" * 120 + "-legal.txt"
+        raw = valid_tar([(legal, "file", data), (long_legal, "file", data)],
+                        fmt=tarfile.PAX_FORMAT)
+        manifest = {legal: digest(data), long_legal: digest(data)}
+        for archive_bytes, name in ((raw, "archive.tar"), (gz(raw), "archive.tar.gz")):
+            rc, payload, _ = self.run_tool(archive_bytes, manifest, name)
+            self.assertEqual((rc, payload["status"]), (0, "ok"))
+            self.assertEqual((payload["archive_members"], payload["manifest_entries"]), (2, 2))
+            self.assertTrue(all(payload[key] == 0 for key in COUNT_KEYS
+                                if key not in ("archive_members", "manifest_entries")))
+
     def test_magic_detection_ignores_filename_suffix(self):
         data = b"magic"
         raw = valid_tar([("a", "file", data)])
