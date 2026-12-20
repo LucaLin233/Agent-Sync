@@ -50,6 +50,16 @@ python3 -B tools/paseo-env-preflight.py --repo PATH \
 
 `--tool-path` 不改变 shebang 启动时 env 对解释器的 PATH 查找，仅影响 `--tool` 与显式路径的只读检查；结果中 `semantics.toolPathAffectsShebang` 为 `false`、`semantics.shebangPathLookup` 为 `process_PATH`。输出为一行 JSON，含 `ok`、`repo`、`scripts`、`tools`、`semantics`；退出码 0 全部通过，1 必要探测失败，2 参数不合法。专项：`sh tests/run-tests.sh case test-paseo-env-preflight.py`（离线合成夹具，默认不进 full）。
 
+## 归档备份预检
+
+`tools/check-backup-archive.py` 只读核对显式本地 tar 归档与写前可信 JSON manifest（规范化相对 POSIX 常规文件路径 -> 原件 SHA-256）：
+
+```sh
+python3 -B tools/check-backup-archive.py --archive /path/to/backup.tar --manifest /path/to/manifest.json
+```
+
+只接受调用方已明确授权的 archive 与 manifest；不解包、不写入、不联网、不读取其他备份或凭据。工具接受普通 `.tar` 与真实 gzip 压缩的 `.tar.gz`，校验归档成员、重复成员、成员类型、显式父目录结构和流式 SHA-256，并核对 tar 终止块及压缩流 EOF（包括 gzip trailer）；成功输出一行固定 JSON `status: ok` 与计数，失败输出 `status: fail` 与计数并返回非零，不回显成员名、内容或原始异常。manifest 必须是 JSON 对象，键为不含 `..` 的相对路径，值为 64 位十六进制 SHA-256。其他备份、跨机、清理、恢复和淘汰步骤仍按已提交规则执行；未验证归档或校验失败时，不得继续依赖该归档的覆盖、删除、淘汰或恢复动作。
+
 ## 观测台窄入口
 
 `tools/paseo-observatory.py` 只做 Agent Observatory 报告的读取与按条目反馈，以固定入口替代反复内联 Node；仅标准库，由 `node` 子进程经官方 `@getpaseo/client` 调用。
