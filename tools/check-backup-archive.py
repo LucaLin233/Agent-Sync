@@ -44,8 +44,10 @@ def _pairs(pairs):
     return out
 
 
-def _norm_name(name, allow_root=False):
+def _norm_name(name, allow_root=False, allow_dir_syntax=False):
     if not isinstance(name, str) or not name or "\x00" in name or name.startswith("/"):
+        return None
+    if not allow_dir_syntax and (name.endswith("/") or name.rsplit("/", 1)[-1] == "."):
         return None
     parts = []
     for part in name.split("/"):
@@ -71,6 +73,12 @@ def load_manifest(path):
         if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
             raise ValueError("bad digest")
         out[name] = value.lower()
+    names = set(out)
+    for name in names:
+        parts = name.split("/")
+        for index in range(1, len(parts)):
+            if "/".join(parts[:index]) in names:
+                raise ValueError("file ancestor")
     return out
 
 
@@ -135,7 +143,9 @@ def scan_archive(path, manifest, counts):
                         with tf:
                             for member in tf:
                                 counts["archive_members"] += 1
-                                name = _norm_name(member.name, allow_root=member.isdir())
+                                is_dir = member.isdir()
+                                name = _norm_name(member.name, allow_root=is_dir,
+                                                  allow_dir_syntax=is_dir)
                                 if name is None:
                                     counts["invalid"] += 1
                                     continue
@@ -143,7 +153,7 @@ def scan_archive(path, manifest, counts):
                                     counts["duplicates"] += 1
                                     continue
                                 seen.add(name)
-                                if member.isdir():
+                                if is_dir:
                                     if name != "" and name not in expected_dirs:
                                         counts["bad_types"] += 1
                                     continue

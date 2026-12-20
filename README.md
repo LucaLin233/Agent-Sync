@@ -58,7 +58,7 @@ python3 -B tools/paseo-env-preflight.py --repo PATH \
 python3 -B tools/check-backup-archive.py --archive /path/to/backup.tar --manifest /path/to/manifest.json
 ```
 
-只接受调用方已明确授权的 archive 与 manifest；不解包、不写入、不联网、不读取其他备份或凭据。工具接受普通 `.tar` 与真实 gzip 压缩的 `.tar.gz`，校验归档成员、重复成员、成员类型、显式父目录结构和流式 SHA-256，并核对 tar 终止块及压缩流 EOF（包括 gzip trailer）；成功输出一行固定 JSON `status: ok` 与计数，失败输出 `status: fail` 与计数并返回非零，不回显成员名、内容或原始异常。manifest 必须是 JSON 对象，键为不含 `..` 的相对路径，值为 64 位十六进制 SHA-256。其他备份、跨机、清理、恢复和淘汰步骤仍按已提交规则执行；未验证归档或校验失败时，不得继续依赖该归档的覆盖、删除、淘汰或恢复动作。
+只接受调用方已明确授权的 archive 与 manifest；不解包、不写入、不联网、不读取其他备份或凭据。工具按内容魔数识别归档格式（gzip 前两字节 `1f 8b`），不依赖文件名后缀；接受普通 tar 与真实 gzip 压缩的 tar。校验归档成员、重复成员、成员类型、显式父目录结构、常规文件路径和流式 SHA-256：常规文件条目与清单键不得以 `/` 结尾或末段为 `.`（目录条目不受此限），清单中任何常规文件路径也不得同时是其他清单条目的祖先目录（例如 `a` 与 `a/b`）；并核对 tar 终止块及压缩流 EOF（包括 gzip trailer）。成功输出一行固定 JSON `status: ok` 与计数，失败输出 `status: fail` 与计数并返回非零，不回显成员名、内容或原始异常。manifest 必须是 JSON 对象，键为不含 `..` 的相对 POSIX 路径，值为 64 位十六进制 SHA-256。正常 GNU tar 的 `.` 根目录、父目录条目和 `./` 相对文件路径仍可通过。专项：`sh tests/run-tests.sh case test-check-backup-archive.py`（离线合成夹具，默认不进 full）。其他备份、跨机、清理、恢复和淘汰步骤仍按已提交规则执行；未验证归档或校验失败时，不得继续依赖该归档的覆盖、删除、淘汰或恢复动作。
 
 ## 观测台窄入口
 
