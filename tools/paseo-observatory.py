@@ -41,7 +41,10 @@ credential-env-inheritance 对应）：
   先回读、不重写。feedback 按报告分组：dry-run 每组只读一次；apply 写前每组只读
   一次，逐项调用官方反馈 RPC，成功或回执不明后每个受影响报告只回读一次并核所有
   原 ID；部分失败不盲重投。现版反馈回包是 job 本身，旧版是 {job}，均须精确匹配
-  jobId；回执不明按原报告回读，不重写。
+  jobId；回执不明按原报告回读，不重写。组写前读取或写后回读出现 job_id_mismatch
+  时保留退出码 5 与原机器码、停止后续组且不重试已触发的回读；组写前共同环境门禁
+  在 dry-run/apply 都保留退出码 2 与 daemon_capability_missing。来源反馈有项但状态
+  缺失或不属本类枚举时以 source_status_invalid 拒绝该项，读投影输出 null。
 - 明细只在显式 `--details` 时附加：固定字段与长度上限，只含公开枚举、经插件生成
   源头脱敏后截断的标题/处置要点和可定位引用 ID；不转发 raw、原始证据、日志、异常
   文本或任意字段，也不改变凭据传递边界。
@@ -73,6 +76,8 @@ DETAIL_STEPS_MAX, DETAIL_REFS_MAX, DETAIL_REF_MAX = 3, 6, 160
 REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:#/@-]{0,159}")
 RPC_PLUGIN = "agent-observatory"
 REQUIRED_DAEMON_FEATURE = "plugins"
+# 可确认影响所有后续组的共有环境门禁；单组 RPC 结果缺失、超时等仍只阻塞该组。
+SHARED_ENV_GATES = ("daemon_capability_missing", "node_unresolved")
 # 固定方法白名单：run_bridge 只放行这里登记的方法，读/写分类供调用方核对。
 METHODS = {
     "observatory.insights.list": "read",
@@ -106,7 +111,8 @@ const { createHostClient } = require(path.join(clientPkg, 'dist', 'node', 'index
     const info = client.getLastServerInfoMessage() || null;
     out.serverId = info && typeof info.serverId === 'string' ? info.serverId : null;
     out.daemonVersion = info && typeof info.version === 'string' ? info.version : null;
-    if (!out.serverId || (req.serverId && out.serverId !== req.serverId)) {
+    const expectedServerId = typeof req.serverId === 'string' ? req.serverId : '';
+    if (!expectedServerId.trim() || !out.serverId || out.serverId !== expectedServerId) {
       process.stdout.write(JSON.stringify({ ok: false, code: 'identity_mismatch', stage: 'identity',
         serverId: out.serverId, daemonVersion: out.daemonVersion }));
       return;
@@ -171,6 +177,13 @@ def validate_target(target):
     if port < 1 or port > 65535:
         raise Fail(RC_INPUT, "target_port_invalid")
     return target
+
+
+def validate_server_id(value):
+    """serverId 必须是非空且非全空白的显式期望值，不改写调用方给出的非空值。"""
+    if not isinstance(value, str) or not value.strip():
+        raise Fail(RC_INPUT, "server_id_invalid")
+    return value
 
 
 def validate_owner_socket(path):
@@ -276,11 +289,13 @@ JOB_ID_MAX, ENTRY_ID_MAX = 128, 80
 LIST_JOBS_MAX, SUGGESTION_HISTORY_MAX = 140, 20
 
 
-def _feedback_status(feedback, entry_id):
-    """无反馈按 open 计（正式口径），只投影公开枚举。"""
+def _feedback_status(feedback, entry_id, valid):
+    """仅反馈项不存在才按 open 计；有项但状态缺失或不在本类枚举内返回 None。"""
+    if entry_id not in feedback:
+        return "open"
     current = feedback.get(entry_id)
     status = current.get("status") if isinstance(current, dict) else current
-    return status if isinstance(status, str) and status else "open"
+    return status if isinstance(status, str) and status in valid else None
 
 
 def _enum(value, allowed):
@@ -393,7 +408,7 @@ def project_report(job, details=False):
         fid = finding.get("id")
         if not isinstance(fid, str):
             continue
-        item = {"findingId": fid, "status": _feedback_status(feedback, fid)}
+        item = {"findingId": fid, "status": _feedback_status(feedback, fid, FINDING_STATUSES)}
         if details:
             item.update(_finding_details(finding))
         items.append(item)
@@ -410,7 +425,7 @@ def project_suggestions(job, details=False):
         aid = action.get("id")
         if not isinstance(aid, str):
             continue
-        item = {"actionId": aid, "status": _feedback_status(feedback, aid)}
+        item = {"actionId": aid, "status": _feedback_status(feedback, aid, SUGGESTION_STATUSES)}
         if details:
             item.update(_action_details(action, job.get("evidence")))
         items.append(item)
@@ -740,7 +755,7 @@ def cmd_inventory(args, ctx):
 
 
 def cmd_report_list(args, ctx):
-    payload = run_bridge(ctx["cli"], ctx["target"], args.server_id,
+    payload = run_bridge(ctx["cli"], ctx["target"], ctx["server_id"],
                          [("observatory.insights.list", {"agentId": args.agent_id} if args.agent_id else {})],
                          ctx["allow_password"], ctx["timeout"], ctx["node"])
     data = expect_read(payload, 0)
@@ -775,7 +790,7 @@ def cmd_report_list(args, ctx):
 
 def cmd_report_show(args, ctx):
     _check_id(args.job_id, JOB_ID_MAX)
-    payload = run_bridge(ctx["cli"], ctx["target"], args.server_id,
+    payload = run_bridge(ctx["cli"], ctx["target"], ctx["server_id"],
                          [("observatory.insights.report", {"jobId": args.job_id})],
                          ctx["allow_password"], ctx["timeout"], ctx["node"])
     job = _job_from(expect_read(payload, 0), args.job_id)
@@ -785,7 +800,7 @@ def cmd_report_show(args, ctx):
 
 
 def cmd_suggestion_list(args, ctx):
-    payload = run_bridge(ctx["cli"], ctx["target"], args.server_id,
+    payload = run_bridge(ctx["cli"], ctx["target"], ctx["server_id"],
                          [("observatory.insights.suggestions", {})],
                          ctx["allow_password"], ctx["timeout"], ctx["node"])
     data = expect_read(payload, 0)
@@ -815,7 +830,7 @@ def cmd_suggestion_list(args, ctx):
 
 def cmd_suggestion_show(args, ctx):
     _check_id(args.job_id, JOB_ID_MAX)
-    payload = run_bridge(ctx["cli"], ctx["target"], args.server_id,
+    payload = run_bridge(ctx["cli"], ctx["target"], ctx["server_id"],
                          [("observatory.insights.suggestions", {"jobId": args.job_id})],
                          ctx["allow_password"], ctx["timeout"], ctx["node"])
     job = _job_from(expect_read(payload, 0), args.job_id)
@@ -868,22 +883,27 @@ def cmd_entry(args, ctx, kind, mode):
     before_item = _lookup(before, kind, entry_id)
     if before_item is None:
         raise Fail(RC_INPUT, "entry_not_found")
+    before_status = before_item.get("status")
     out = {"serverId": before_payload.get("serverId"), "jobId": args.job_id,
            _entry_key(kind)[0]: entry_id,
-           "beforeStatus": before_item.get("status")}
+           "beforeStatus": before_status if before_status in valid else None}
+    if mode == "verify":
+        verified = before_status in valid
+        out.update({"ok": verified, "command": f"{kind} verify", "write": False,
+                    "status": before_status if verified else None, "verified": verified})
+        if not verified:
+            out["code"] = "source_status_invalid"
+        emit(out)
+        return RC_OK if verified else RC_VERIFY
+    if before_status is None:
+        # 与既有 entry_not_found 同级：来源状态不可核时不写，按输入/读取拒绝停止。
+        raise Fail(RC_INPUT, "source_status_invalid")
     if mode == "dry-run":
         out.update({"ok": True, "command": f"{kind} dry-run", "write": False,
                     "plannedStatus": args.status, "verified": None})
         emit(out)
         return RC_OK
-    if mode == "verify":
-        status = before_item.get("status")
-        verified = status in valid
-        out.update({"ok": verified, "command": f"{kind} verify", "write": False,
-                    "status": status, "verified": verified})
-        emit(out)
-        return RC_OK if verified else RC_VERIFY
-    if before_item.get("status") == args.status:
+    if before_status == args.status:
         out.update({"ok": True, "command": f"{kind} close", "write": False,
                     "idempotent": True, "afterStatus": args.status, "verified": True})
         emit(out)
@@ -891,7 +911,7 @@ def cmd_entry(args, ctx, kind, mode):
     write_call = _feedback_call(kind, args.job_id, entry_id, args.status)
     write_state = "sent"
     try:
-        written = run_bridge(ctx["cli"], ctx["target"], args.server_id, [write_call],
+        written = run_bridge(ctx["cli"], ctx["target"], ctx["server_id"], [write_call],
                              ctx["allow_password"], ctx["timeout"], ctx["node"])
         written_data = expect_read(written, 0)
         write_state, _ = _feedback_receipt_state(written_data, args.job_id)
@@ -904,6 +924,7 @@ def cmd_entry(args, ctx, kind, mode):
             return RC_VERIFY
         write_state = "unclear"
     # 无论回执如何都只回读一次实际状态；回读不明不重写，ID 不符也不改读别的对象。
+    after_item = None
     after_status = None
     read_state = "ok"
     try:
@@ -912,12 +933,18 @@ def cmd_entry(args, ctx, kind, mode):
         after_status = after_item.get("status") if after_item else None
     except Fail as exc:
         read_state = exc.code
+    # 投影后的 None 既可能是条目消失，也可能是非法状态；按原条目是否仍存在区分。
+    after_invalid = after_item is not None and after_status not in valid
+    if after_invalid:
+        after_status = None
     verified = after_status == args.status
     out.update({"command": f"{kind} close", "write": True, "writeState": write_state,
                 "plannedStatus": args.status, "afterStatus": after_status, "verified": verified,
                 "ok": verified})
     if read_state != "ok":
         out["readState"] = read_state
+    if not verified and read_state == "ok" and after_invalid:
+        out["code"] = "source_status_invalid"
     emit(out)
     return RC_OK if verified else RC_VERIFY
 
@@ -980,8 +1007,9 @@ def cmd_feedback(args, ctx):
 
     任一项写入回执明确出现 job_id_mismatch 时停止后续写入，仍只回读原报告一次，
     并保留该错误，不让匹配的回读掩盖它。批量 apply 在写前读取、写入或写后回读遇到
-    RC_AUTH/RC_IDENTITY 时也立即停止全部后续写入，保留原退出码与机器错误码，并输出
-    已完成组、当前组各条目及未尝试组的状态。
+    RC_AUTH/RC_IDENTITY，写前读取或写后回读响应 job_id_mismatch，以及写前共同环境
+    门禁（SHARED_ENV_GATES）时立即停止全部后续写入，保留原退出码与机器错误码，并
+    输出已完成组、当前组各条目及未尝试组的状态；单组 RPC 失败仍只阻塞该组。
     """
     items = _parse_batch_items(args.item)
     groups = _group_batch_items(items)
@@ -1026,16 +1054,25 @@ def cmd_feedback(args, ctx):
                 server_id = payload.get("serverId")
             gout["read"] = True
         except Fail as exc:
+            gout["readState"] = exc.code
+            # 写前共同门禁（如 daemon 缺少插件能力）和身份/认证一样停止全部后续写，
+            # 保留原退出码与机器码；dry-run 也必须如实报门禁，不吞成条目不存在。
             if exc.rc in (RC_AUTH, RC_IDENTITY):
                 if not write:
                     raise
-                gout["readState"] = exc.code
                 gout["stopCode"] = exc.code
                 record_stop(exc.rc, exc.code)
                 for oi in group_items:
                     _mark_not_attempted(oi)
                 continue
-            gout["readState"] = exc.code
+            if exc.code in SHARED_ENV_GATES or (
+                    write and exc.code == "job_id_mismatch"):
+                gout["stopCode"] = exc.code
+                record_stop(exc.rc, exc.code)
+                for oi in group_items:
+                    _mark_not_attempted(oi)
+                    oi["code"] = exc.code
+                continue
             for oi in group_items:
                 oi.update({"verified": False, "status": "unverified", "code": exc.code})
             continue
@@ -1046,10 +1083,17 @@ def cmd_feedback(args, ctx):
                 oi.update({"verified": False, "status": "unverified",
                            "code": "entry_not_found"})
                 continue
-            oi["beforeStatus"] = found.get("status")
+            source_status = found.get("status")
+            oi["beforeStatus"] = source_status if source_status in (
+                FINDING_STATUSES if kind == "finding" else SUGGESTION_STATUSES) else None
+            # 来源反馈有项但状态缺失/不属本类枚举：拒绝该项，绝不拿非法来源状态去写。
+            if source_status is None:
+                oi.update({"verified": False, "status": "unverified",
+                           "code": "source_status_invalid"})
+                continue
             if not write:
                 continue
-            if found.get("status") == oi["plannedStatus"]:
+            if source_status == oi["plannedStatus"]:
                 oi.update({"writeState": "idempotent", "afterStatus": oi["plannedStatus"],
                            "verified": True, "status": "verified"})
             else:
@@ -1119,7 +1163,11 @@ def cmd_feedback(args, ctx):
                     oi["status"] = "unverified"
                     continue
                 after_item = _lookup(after_view, kind, oi["entryId"])
-                oi["afterStatus"] = after_item.get("status") if after_item else None
+                after_status = after_item.get("status") if after_item else None
+                if after_status not in (FINDING_STATUSES if kind == "finding"
+                                        else SUGGESTION_STATUSES):
+                    after_status = None
+                oi["afterStatus"] = after_status
                 if oi.get("receiptMismatch"):
                     oi["verified"] = False
                     oi["status"] = "unverified"
@@ -1129,7 +1177,12 @@ def cmd_feedback(args, ctx):
                 oi["verified"] = ok_item
                 oi["status"] = "verified" if ok_item else "unverified"
                 if not ok_item and "code" not in oi:
-                    oi["code"] = "entry_not_found" if after_item is None else "status_mismatch"
+                    if after_item is None:
+                        oi["code"] = "entry_not_found"
+                    elif after_status is None:
+                        oi["code"] = "source_status_invalid"
+                    else:
+                        oi["code"] = "status_mismatch"
         except Fail as exc:
             gout["readbackState"] = exc.code
             if exc.rc in (RC_AUTH, RC_IDENTITY):
@@ -1145,6 +1198,20 @@ def cmd_feedback(args, ctx):
                     if "code" not in oi:
                         oi["code"] = exc.code
                 continue
+            # 回读响应 jobId 不符说明读到了别的对象：停止后续组、不再重试本次回读，
+            # 已发送/未知的写入结果原样保留，不能改成未发送或重写。
+            if exc.code == "job_id_mismatch" and not receipt_mismatch:
+                gout["stopCode"] = stop_code or exc.code
+                record_stop(exc.rc, exc.code)
+                for oi in group_items:
+                    if oi.get("writeState") == "idempotent":
+                        continue
+                    oi["verified"] = False
+                    oi["status"] = "unverified"
+                    if "code" not in oi:
+                        oi["code"] = exc.code
+                continue
+            # 其余写后读失败不影响已发送事实，按已发送/未知状态如实报告。
             for oi in group_items:
                 if oi.get("writeState") == "idempotent":
                     continue
@@ -1156,18 +1223,18 @@ def cmd_feedback(args, ctx):
     verified = sum(1 for i in out_items if i.get("verified") is True)
     unverified = sum(1 for i in out_items if i.get("verified") is False)
     pending = sum(1 for i in out_items if i.get("verified") is None)
-    if not write:
+    if stop_rc is not None:
+        ok = False
+        top_verified = False if write else None
+        rc = stop_rc
+    elif not write:
         ok = unverified == 0 and total > 0
         top_verified = None
         rc = RC_OK if ok else RC_INPUT
     else:
         top_verified = total > 0 and verified == total and unverified == 0
-        if stop_rc in (RC_AUTH, RC_IDENTITY):
-            ok = False
-            rc = stop_rc
-        else:
-            ok = top_verified and not receipt_mismatch
-            rc = RC_OK if ok else RC_VERIFY
+        ok = top_verified and not receipt_mismatch
+        rc = RC_OK if ok else RC_VERIFY
     out = {
         "ok": ok, "command": f"feedback {mode}", "mode": mode, "write": write,
         "serverId": server_id or ctx["server_id"], "groups": group_outs,
@@ -1176,12 +1243,14 @@ def cmd_feedback(args, ctx):
                    "unverified": unverified, "pending": pending},
         "verified": top_verified,
     }
-    if stop_rc in (RC_AUTH, RC_IDENTITY):
+    if stop_rc is not None:
         out.update({"stopped": True, "stopCode": stop_code, "stopRc": stop_rc,
                     "code": stop_code})
     elif receipt_mismatch:
         out["receiptMismatch"] = True
         out["code"] = "job_id_mismatch"
+    elif any(i.get("code") == "source_status_invalid" for i in out_items):
+        out["code"] = "source_status_invalid"
     elif not ok:
         out["code"] = "feedback_unverified" if write else "entry_not_found"
     emit(out)
@@ -1263,8 +1332,9 @@ def main(argv=None):
         else:
             target = validate_target(args.target)
             allow_password = True
+        server_id = validate_server_id(args.server_id)
         ctx = {"cli": resolve_cli(args.paseo_cli), "target": target,
-               "server_id": args.server_id,
+               "server_id": server_id,
                "timeout": max(1, min(args.timeout, 120)), "node": shutil.which("node"),
                "batch_timeout": max(1, min(getattr(args, "batch_timeout", 90), 600)),
                "allow_password": allow_password}
