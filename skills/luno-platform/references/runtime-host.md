@@ -4,7 +4,7 @@
 <!-- BEGIN host -->
 # 宿主端运行适配（Codex 与 Claude Code）
 
-本资源是 `luno-platform` 入口〈运行端〉在宿主端的共用槽位约定，适用于原生 CLI 和既有 paseo 宿主。只在当前端为 Codex 或 Claude Code 时读取，并分别与 `references/runtime-codex.md`、`references/runtime-claude.md`〔分支 claude〕 合用；同一槽位两处都写时以后者为准。义务、授权和停止条件以引用处为准，本资源不新增或放宽权限。
+本资源是 `luno-platform` 入口〈运行端〉在宿主端的共用槽位约定，适用于原生 CLI 和既有 paseo 宿主。只在当前端为 Codex 或 Claude Code 时读取，并分别与 `references/runtime-codex.md`〔分支 codex〕、`references/runtime-claude.md`〔分支 claude〕 合用；同一槽位两处都写时以后者为准。义务、授权和停止条件以引用处为准，本资源不新增或放宽权限。
 
 ## 环境取值
 
@@ -26,7 +26,7 @@
 
 ## 技能根
 
-实际技能根按对应运行端及版本的官方发现规则和本次配置核实。Paseo 中使用 Codex 运行时的角色从实际 provider 配置的 Codex 家目录发现技能。使用其他运行时的角色按该运行时单独核实技能入口。旧部署确实以专用家目录启动时，沿用该目录的技能入口；Codex 的 HOME、CODEX_HOME 和技能搜索根不能混为一项，见 `references/runtime-codex.md`。安装器支持的入口指向受管检出 `skills/<技能名>/`，安装根重定位本身不证明 CLI 会发现技能。
+实际技能根按对应运行端及版本的官方发现规则和本次配置核实。Paseo 中使用 Codex 运行时的角色从实际 provider 配置的 Codex 家目录发现技能。使用其他运行时的角色按该运行时单独核实技能入口。旧部署确实以专用家目录启动时，沿用该目录的技能入口；Codex 的 HOME、CODEX_HOME 和技能搜索根不能混为一项，见 `references/runtime-codex.md`〔分支 codex-install〕。安装器支持的入口指向受管检出 `skills/<技能名>/`，安装根重定位本身不证明 CLI 会发现技能。
 
 ## 工作副本
 

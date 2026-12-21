@@ -1,16 +1,14 @@
+分支：codex、codex-install；读 codex-install 时 codex 为共同前置。读法见 luno-core 入口〈加载〉。
+
+<a id="branch-codex"></a>
+<!-- BEGIN codex -->
 # Codex 端运行适配
 
 本资源是 `luno-platform` 入口〈运行端〉在 Codex 端的槽位取值，与 `references/runtime-host.md`〔分支 host〕 合用；Paseo 派发与接续按 `luno-platform`〈运行端〉读对应分支。义务、授权和停止条件以引用处为准，本资源只给本端的机制和取值，不新增或放宽权限。
 
-本端全局常驻提示词位于实际 `$CODEX_HOME/AGENTS.md`（未设置 CODEX_HOME 时默认 `~/.codex/AGENTS.md`），默认由安装器把 `prompt/LUNO.md` 原文、一个 LF 和本机私人输入原文拼接生成；本机私人输入更新后须重新生成。仅显式选择 `--ends codex --codex-global-source paseo-append-system-prompt` 时，安装器改为前置角色启动段、限定 LUNO 职责段，不内嵌私人正文。角色选择先于 LUNO 职责段，先认创建声明，无声明才认首条精确角色行，缺省 LUNO，冲突暂停依赖任务。私人追加改由指定 daemon 的 `daemon.appendSystemPrompt` 提供，角色 home 也只在运行时接收。独立原生 CLI 不经 daemon 获得该字段，但共用实际 `CODEX_HOME` 时会读同一生成件，切换前核入口归属。私人输入与生成验收按 `luno-core/references/sync.md`〔分支 sync-host〕。`AGENTS.override.md` 优先于同目录的 `AGENTS.md`，存在时停止受管安装，不覆盖它。项目级指令另按 Codex 官方发现规则加载；文件一致不证明未被遮蔽、完整注入或实际行为一致。
+在原生安装、迁移、技能发现、技能根查询或实际加载核验前完整读取 `references/runtime-codex.md`〔分支 codex-install〕。
 
-## 原生安装与技能发现
-
-Codex CLI 0.170.0 的用户技能根包括实际 HOME 下的 `.agents/skills`，另保留已弃用的 `$CODEX_HOME/skills` 兼容根；设置 CODEX_HOME 不会把前者一起搬走。当前版本源码支持用户技能目录软链。原生安装须先选定并核实实际加载入口，不能只按安装器输出推定；其他版本或配置变化须重核。
-
-安装器默认处理 `codex` 和 `paseo` 两端。只选 Codex 时用 `--ends codex`；`--home` 指定受管安装根，不能冒充 Codex 的 HOME。显式指定 `--codex-home` 时，仅在 Codex 单端模式下，把登记的 Codex 全局指令和用户技能入口重定位到该目录的 `AGENTS.md`、`skills/<技能名>`，采用上述 0.170.0 兼容根；该目录须位于安装根内。此模式不改 HOME、不建根外链接、不安装或迁移 paseo、角色家目录、会话、登录态、秘密、审批或沙箱配置。兼容根已弃用，不承诺未来版本；需要改 HOME 或采用其他根时另定明确方案，不自动改公共入口。
-
-官方依据（2026-11-19 核对）：[全局指令发现](https://learn.chatgpt.com/docs/agent-configuration/agents-md)；[0.170.0 技能根源码](https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/ext/skills/src/host_roots.rs)；[同版软链策略](https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/ext/skills/src/loader/host.rs)。
+角色选择先于 LUNO 职责段，先认创建声明，无声明才认首条精确角色行，缺省 LUNO，冲突暂停依赖任务。私人追加由指定 daemon 的 `daemon.appendSystemPrompt` 提供；独立原生 CLI 不经 daemon 获得该字段，共用实际 `CODEX_HOME` 时会读同一生成件，切换前核入口归属。普通派发仍须核身份、工作区和权限，Paseo 派发按 `references/runtime-paseo.md`〔分支 paseo-dispatch〕执行；安装、迁移、技能发现或加载核验按本资源〔分支 codex-install〕执行。
 
 ## 原生运行与观察
 
@@ -34,8 +32,6 @@ Codex CLI 0.170.0 的用户技能根包括实际 HOME 下的 `.agents/skills`，
 
 含本机私人输入的生成物用于所选 Codex 主会话的常驻入口。Paseo 角色家目录与 Codex 原生角色文件沿用各自登记的角色指令，不拼入私人追加提示词。原生子代理从父会话继承的指令按〈派发通道〉核对。
 
-实际加载只在获准的真实 Codex 主会话新建场景中核验。原生 CLI 按实际运行用户和 `CODEX_HOME` 核入口，Paseo 按主会话实际 provider 的启动入口和家目录核入口。结合该新会话的实际 Codex 版本与工作目录，按上述官方指令发现规则核对用户级和适用的项目级指令链、`AGENTS.override.md`、指令优先级与截断。用该会话的启动或实际加载证据确认已离线回读的生成内容完整纳入有效指令。影响预期内容的遮蔽或截断据实报告。只看到文件判等或来源路径，或因其他原因无法确认有效加载范围时，报「实际加载未验证」。结论限于该新会话，旧线程是否重读单凭文件更新无法判定。只报核验状态，不展示私人正文。
-
 MCP 的非秘密配置可在当次授权内按目标支持的现有接口预置；服务各自的凭据须另按指定变量授权与注入，不存在由模型凭据统一替代的约定。模型凭据、MCP 凭据与管理、SSH、GitHub 凭据用途分开，不能互换或自行补取。缺 MCP 凭据只停止对应连接或调用，不阻塞不依赖它的提示词安装与离线回读；配置存在不证明连通或可用。本资源不固定服务清单，不自动复制秘密或现有保存态。
 
 ## 通用兜底
@@ -52,3 +48,21 @@ MCP 的非秘密配置可在当次授权内按目标支持的现有接口预置�
 - 批次间收口时，提示用户可以在批次之间执行 `/compact`；是否压缩由用户决定，不自动执行，不改自动压缩设置。
 
 来源与许可：自编本端适配。完整许可随包见 ../LICENSE.matt-pocock.txt、../LICENSE.openminis.txt；取材登记见仓库 skills-sources.md。
+<!-- END codex -->
+
+<a id="branch-codex-install"></a>
+<!-- BEGIN codex-install -->
+# Codex 原生安装与加载
+
+本端全局常驻提示词位于实际 `$CODEX_HOME/AGENTS.md`（未设置 CODEX_HOME 时默认 `~/.codex/AGENTS.md`），默认由安装器把 `prompt/LUNO.md` 原文、一个 LF 和本机私人输入原文拼接生成；本机私人输入更新后须重新生成。仅显式选择 `--ends codex --codex-global-source paseo-append-system-prompt` 时，安装器改为前置角色启动段、限定 LUNO 职责段，不内嵌私人正文。角色选择先于 LUNO 职责段，先认创建声明，无声明才认首条精确角色行，缺省 LUNO，冲突暂停依赖任务。私人追加改由指定 daemon 的 `daemon.appendSystemPrompt` 提供，角色 home 也只在运行时接收。独立原生 CLI 不经 daemon 获得该字段，但共用实际 `CODEX_HOME` 时会读同一生成件，切换前核入口归属。私人输入与生成验收按 `luno-core/references/sync.md`〔分支 sync-host〕。`AGENTS.override.md` 优先于同目录的 `AGENTS.md`，存在时停止受管安装，不覆盖它。项目级指令另按 Codex 官方发现规则加载；文件一致不证明未被遮蔽、完整注入或实际行为一致。
+
+## 原生安装与技能发现
+
+Codex CLI 0.170.0 的用户技能根包括实际 HOME 下的 `.agents/skills`，另保留已弃用的 `$CODEX_HOME/skills` 兼容根；设置 CODEX_HOME 不会把前者一起搬走。当前版本源码支持用户技能目录软链。原生安装须先选定并核实实际加载入口，不能只按安装器输出推定；其他版本或配置变化须重核。
+
+安装器默认处理 `codex` 和 `paseo` 两端。只选 Codex 时用 `--ends codex`；`--home` 指定受管安装根，不能冒充 Codex 的 HOME。显式指定 `--codex-home` 时，仅在 Codex 单端模式下，把登记的 Codex 全局指令和用户技能入口重定位到该目录的 `AGENTS.md`、`skills/<技能名>`，采用上述 0.170.0 兼容根；该目录须位于安装根内。此模式不改 HOME、不建根外链接、不安装或迁移 paseo、角色家目录、会话、登录态、秘密、审批或沙箱配置。兼容根已弃用，不承诺未来版本；需要改 HOME 或采用其他根时另定明确方案，不自动改公共入口。
+
+官方依据（2026-11-19 核对）：[全局指令发现](https://learn.chatgpt.com/docs/agent-configuration/agents-md)；[0.170.0 技能根源码](https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/ext/skills/src/host_roots.rs)；[同版软链策略](https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/ext/skills/src/loader/host.rs)。
+
+实际加载只在获准的真实 Codex 主会话新建场景中核验。原生 CLI 按实际运行用户和 `CODEX_HOME` 核入口，Paseo 按主会话实际 provider 的启动入口和家目录核入口。结合该新会话的实际 Codex 版本与工作目录，按上述官方指令发现规则核对用户级和适用的项目级指令链、`AGENTS.override.md`、指令优先级与截断。用该会话的启动或实际加载证据确认已离线回读的生成内容完整纳入有效指令。影响预期内容的遮蔽或截断据实报告。只看到文件判等或来源路径，或因其他原因无法确认有效加载范围时，报「实际加载未验证」。结论限于该新会话，旧线程是否重读单凭文件更新无法判定。只报核验状态，不展示私人正文。
+<!-- END codex-install -->
