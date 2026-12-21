@@ -90,7 +90,13 @@ REQUIRED_READS = (
      '与 `references/runtime-host.md`〔分支 host〕 合用'),
     ('skills/luno-platform/references/runtime-paseo.md',
      '其余槽位 Codex 端按 `references/runtime-codex.md`，Claude Code 端按 `references/runtime-claude.md`〔分支 claude〕，'
-     '均与 `references/runtime-host.md`〔分支 host〕 合用'))
+     '均与 `references/runtime-host.md`〔分支 host〕 合用'),
+    ('skills/luno-platform/references/runtime-paseo.md',
+     '两分支均与 `references/runtime-paseo.md`〔分支 paseo-dispatch〕及〈共同前置〉合读。'),
+    ('skills/luno-platform/references/runtime-paseo.md',
+     '定位工作区或项目、登记或克隆主检出、创建工作区或核验新工作区前，先完整读取 `references/runtime-paseo.md`〔分支 paseo-workspace〕。'),
+    ('skills/luno-platform/references/runtime-paseo.md',
+     '选择或使用 SDK 角色入口、按 SDK 角色验收取证或恢复该类派发前，先完整读取 `references/runtime-paseo.md`〔分支 paseo-sdk〕。'))
 # 合并资源的分支指针：`references/x.md`〔分支 y〕或 [文字](x.md#branch-y)；目标须有锚点及 BEGIN/END 定界。
 BRANCH_PTR_RE = re.compile(r'`?((?:luno-[a-z0-9-]+/)?references/[A-Za-z0-9_./-]+\.md)`?〔分支 ([A-Za-z0-9_-]+)〕')
 BRANCH_LINK_RE = re.compile(r'\]\(([A-Za-z0-9_.-]+\.md)#branch-([A-Za-z0-9_-]+)\)')
