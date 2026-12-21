@@ -42,6 +42,14 @@ exports.createHostClient = (target, config) => {
       return {status: 'server_info', serverId: s.serverId, version: s.daemonVersion === undefined ? '9.9.9' : s.daemonVersion,
               features: s.features === undefined ? {plugins: true} : s.features};
     },
+    async fetchAgentTimeline(agentId, options) {
+      const s = readScenario();
+      s.timelineCalls = s.timelineCalls || [];
+      s.timelineCalls.push({agentId, options});
+      writeScenario(s);
+      if (s.timelineThrow) { throw new Error('synthetic-timeline-error-marker'); }
+      return s.timelineResponse;
+    },
     async invokePluginRpc(plugin, method, input) {
       const s = readScenario();
       s.calls = s.calls || [];
@@ -121,6 +129,19 @@ def base_scenario(**over):
     scenario = {
         "serverId": "srv-synthetic",
         "calls": [],
+        "timelineResponse": {
+            "agentId": "11111111-2222-3333-4444-555555555555",
+            "direction": "tail",
+            "projection": "projected",
+            "window": {"minSeq": 0, "maxSeq": 9, "nextSeq": 10},
+            "hasOlder": True,
+            "hasNewer": False,
+            "reset": False,
+            "staleCursor": False,
+            "gap": False,
+            "error": None,
+            "entries": [],
+        },
         "response": {
             "observatory.insights.list": {"jobs": [
                 {"id": "job-1", "agentId": "agent-1", "createdAt": "2026-11-26T00:00:00Z",
@@ -914,6 +935,194 @@ class InventoryTest(Base):
         self.assertEqual(rc, M.RC_VERIFY, out)
         payload = json.loads(out)
         self.assertIn("list_limit", [i["code"] for i in payload["issues"]])
+
+
+class TimelineSummaryTest(Base):
+    AGENT = "11111111-2222-3333-4444-555555555555"
+
+    def run_socket_timeline(self, *argv, socket="/tmp/obs-test-owner.sock"):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = M.main(["--paseo-cli", self.cli, "--owner-socket", socket,
+                         "--server-id", "srv-synthetic", "timeline", "summary", *argv])
+        return rc, out.getvalue()
+
+    def timeline_calls(self):
+        return self.scenario().get("timelineCalls", [])
+
+    def test_single_page_read_uses_sdk_once_and_never_writes(self):
+        rc, out = self.run_socket_timeline("--agent-id", self.AGENT, "--limit", "12")
+        self.assertEqual(rc, M.RC_OK, out)
+        self.assertEqual(self.timeline_calls(), [{
+            "agentId": self.AGENT,
+            "options": {"direction": "tail", "limit": 12, "projection": "projected"}}])
+        self.assertEqual(self.calls(), [])
+        payload = json.loads(out)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["command"], "timeline summary")
+        self.assertEqual(payload["agentId"], self.AGENT)
+        self.assertEqual(payload["serverId"], "srv-synthetic")
+        self.assertEqual(payload["projection"], "projected")
+        self.assertEqual(payload["page"]["window"], {"minSeq": 0, "maxSeq": 9, "nextSeq": 10})
+
+    def test_output_is_minimal_projection_with_coverage(self):
+        scenario = base_scenario()
+        scenario["timelineResponse"]["entries"] = [
+            {"item": {"type": "user_message", "text": "raw-user-marker [image]",
+                      "unknown": "raw-unknown-marker"}},
+            {"item": {"type": "assistant_message", "text": "raw-assistant-marker…[truncated 2.0 KB]"}},
+            {"item": {"type": "reasoning", "text": "raw-reason-marker\n...[truncated 12 chars]"}},
+            {"item": {"type": "tool_call", "callId": "call-1", "name": "shell",
+                      "status": "completed", "detail": {"type": "shell",
+                      "command": "raw-command-marker", "output": "raw-output-marker [image]"}}},
+            {"item": {"type": "tool_call", "callId": "call-2", "name": "mystery_tool",
+                      "status": "failed", "detail": {"type": "future_shape",
+                      "blob": "raw-future-marker"}}},
+            {"item": {"type": "notification", "level": "warning", "message": "raw-note-marker"}},
+            {"item": {"type": "unknown_kind", "text": "raw-unknown-type-marker"}},
+            "not-an-object",
+        ]
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_socket_timeline("--agent-id", self.AGENT, "--limit", "8")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        entries = payload["entries"]
+        self.assertEqual(entries["entriesReturned"], 8)
+        self.assertEqual(entries["entriesCovered"], 6)
+        self.assertEqual(entries["nonObjectEntries"], 1)
+        self.assertEqual(entries["shapeIssues"], 1)
+        self.assertEqual(entries["typeCounts"], {
+            "assistant_message": 1, "notification": 1, "reasoning": 1,
+            "tool_call": 2, "user_message": 1})
+        self.assertEqual(entries["toolNameCounts"], {"mystery_tool": 1, "shell": 1})
+        self.assertEqual(entries["toolStatusCounts"], {"completed": 1, "failed": 1})
+        self.assertEqual(entries["toolText"], {
+            "knownDetailItems": 1, "unknownDetailItems": 1, "stringFieldsCovered": 2,
+            "length": len("raw-command-marker") + len("raw-output-marker [image]"),
+            "truncated": 0, "image": 1})
+        self.assertEqual(entries["textByType"]["user_message"], {
+            "stringFieldsCovered": 1, "length": len("raw-user-marker [image]"),
+            "truncated": 0, "image": 1})
+        self.assertEqual(entries["textByType"]["assistant_message"]["truncated"], 1)
+        self.assertEqual(entries["textByType"]["reasoning"]["truncated"], 1)
+        self.assertEqual(entries["textByType"]["notification"]["length"], len("raw-note-marker"))
+        for marker in ("raw-user-marker", "raw-unknown-marker", "raw-assistant-marker",
+                       "raw-reason-marker", "raw-command-marker", "raw-output-marker",
+                       "raw-future-marker", "raw-note-marker", "raw-unknown-type-marker",
+                       "not-an-object", "unknown_kind"):
+            self.assertNotIn(marker, out)
+        self.assertEqual(self.timeline_calls()[0]["options"]["projection"], "projected")
+        self.assertEqual(self.calls(), [])
+
+    def test_tool_name_constructor_is_counted_as_own_name(self):
+        scenario = base_scenario()
+        scenario["timelineResponse"]["entries"] = [
+            {"item": {"type": "tool_call", "callId": "call-1", "name": "constructor",
+                      "status": "completed", "detail": {"type": "shell"}}},
+        ]
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_socket_timeline("--agent-id", self.AGENT, "--limit", "1")
+        self.assertEqual(rc, M.RC_OK, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["entries"]["toolNameCounts"], {"constructor": 1})
+        self.assertEqual(payload["entries"]["toolNameCountsTruncated"], False)
+
+    def test_owner_socket_uses_no_password_or_inherited_env(self):
+        os.environ["PASEO_PASSWORD"] = "synthetic-pw"
+        os.environ["GH_TOKEN"] = "synthetic-gh"
+        rc, out = self.run_socket_timeline("--agent-id", self.AGENT, "--limit", "1")
+        self.assertEqual(rc, M.RC_OK, out)
+        target = json.loads((pathlib.Path(self.sdk) / "target.json").read_text(encoding="utf-8"))
+        self.assertEqual(target["target"], "unix:///tmp/obs-test-owner.sock")
+        self.assertFalse(target["hasPassword"])
+        keys = json.loads((pathlib.Path(self.sdk) / "env-keys.json").read_text(encoding="utf-8"))
+        self.assertEqual(keys, ["PATH"])
+
+    def test_server_mismatch_stops_before_timeline_read(self):
+        write_scenario(self.sdk, base_scenario(serverId="some-other-daemon"))
+        rc, out = self.run_socket_timeline("--agent-id", self.AGENT, "--limit", "12")
+        self.assertEqual(rc, M.RC_IDENTITY, out)
+        self.assertEqual(json.loads(out)["code"], "daemon_identity_mismatch")
+        self.assertEqual(self.timeline_calls(), [])
+        self.assertEqual(self.calls(), [])
+
+    def test_input_boundaries_reject_before_read(self):
+        cases = [
+            ("--agent-id", "not-a-uuid", "--limit", "12"),
+            ("--agent-id", self.AGENT, "--limit", "0"),
+            ("--agent-id", self.AGENT, "--limit", "51"),
+            ("--agent-id", self.AGENT, "--limit", "-1"),
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                rc, out = self.run_socket_timeline(*argv)
+                self.assertEqual(rc, M.RC_INPUT, out)
+                self.assertEqual(self.timeline_calls(), [])
+        with self.assertRaises(SystemExit) as box:
+            self.run_socket_timeline("--agent-id", self.AGENT, "--limit", "abc")
+        self.assertEqual(box.exception.code, M.RC_INPUT)
+        self.assertEqual(self.timeline_calls(), [])
+
+    def test_loopback_target_cannot_use_timeline_summary(self):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = M.main(["--paseo-cli", self.cli, "--target", "127.0.0.1:6767",
+                         "--server-id", "srv-synthetic", "timeline", "summary",
+                         "--agent-id", self.AGENT, "--limit", "12"])
+        self.assertEqual(rc, M.RC_INPUT, out.getvalue())
+        self.assertEqual(json.loads(out.getvalue())["code"], "owner_socket_required")
+        self.assertEqual(self.timeline_calls(), [])
+        self.assertEqual(self.calls(), [])
+
+    def test_page_over_limit_is_rejected_without_partial_counts(self):
+        scenario = base_scenario()
+        scenario["timelineResponse"]["entries"] = [
+            {"item": {"type": "assistant_message", "text": "raw-over-limit-marker"}},
+            {"item": {"type": "assistant_message", "text": "raw-second-marker"}},
+        ]
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_socket_timeline("--agent-id", self.AGENT, "--limit", "1")
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["code"], "timeline_entries_exceed_limit")
+        self.assertNotIn("raw-over-limit-marker", out)
+        self.assertNotIn("entriesReturned", payload)
+        self.assertEqual(self.timeline_calls()[0]["options"]["limit"], 1)
+        self.assertEqual(self.calls(), [])
+
+    def test_response_identity_projection_and_error_are_checked_without_raw_text(self):
+        scenario = base_scenario()
+        scenario["timelineResponse"]["agentId"] = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_socket_timeline("--agent-id", self.AGENT, "--limit", "12")
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        self.assertEqual(json.loads(out)["code"], "agent_id_mismatch")
+
+        scenario = base_scenario()
+        scenario["timelineResponse"]["projection"] = "canonical"
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_socket_timeline("--agent-id", self.AGENT, "--limit", "12")
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        self.assertEqual(json.loads(out)["code"], "timeline_projection_unexpected")
+
+        scenario = base_scenario()
+        scenario["timelineResponse"]["error"] = "raw-sdk-error-marker"
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_socket_timeline("--agent-id", self.AGENT, "--limit", "12")
+        self.assertEqual(rc, M.RC_ENV, out)
+        self.assertEqual(json.loads(out)["code"], "timeline_fetch_error")
+        self.assertNotIn("raw-sdk-error-marker", out)
+
+        scenario = base_scenario(timelineThrow=True)
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_socket_timeline("--agent-id", self.AGENT, "--limit", "12")
+        self.assertEqual(rc, M.RC_ENV, out)
+        self.assertEqual(json.loads(out)["code"], "timeline_fetch_failed")
+        self.assertNotIn("synthetic-timeline-error-marker", out)
 
 
 class WhitelistTest(Base):

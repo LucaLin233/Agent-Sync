@@ -19,6 +19,7 @@ finding 状态写一次反馈并回读，或对改进建议做同样的按 actio
   paseo-observatory.py inventory [--agent-id ID] [--batch-timeout S]
   paseo-observatory.py feedback dry-run --item '{"kind":"finding","jobId":J,"entryId":E,"status":S}' [...]
   paseo-observatory.py feedback apply   --item '{"kind":"finding","jobId":J,"entryId":E,"status":S}' [...]
+  paseo-observatory.py timeline summary --agent-id UUID --limit N   # 仅 --owner-socket
 
 设计约束（与报告 closeout-channel-friction、inline-rpc-repetition、
 credential-env-inheritance 对应）：
@@ -87,6 +88,9 @@ METHODS = {
     "observatory.insights.action-feedback": "write",
 }
 LOOPBACK = re.compile(r"^(?:127\.0\.0\.1|\[::1\]):\d{1,5}$")
+AGENT_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+TIMELINE_LIMIT_MAX = 50
 
 RC_OK, RC_INPUT, RC_ENV, RC_AUTH, RC_IDENTITY, RC_VERIFY = 0, 1, 2, 3, 4, 5
 
@@ -144,6 +148,213 @@ const { createHostClient } = require(path.join(clientPkg, 'dist', 'node', 'index
       && (reason === 'password_required' || reason === 'incorrect_password');
     process.stdout.write(JSON.stringify({ ok: false,
       code: authFailure ? 'auth' : (out.stage === 'rpc' ? 'rpc_error' : 'connect_error'),
+      stage: out.stage }));
+  } finally {
+    try { await client.close(); } catch (_) { /* 关闭失败不改变已得结论 */ }
+  }
+})();
+"""
+
+
+NODE_TIMELINE_BRIDGE = r"""
+const fs = require('node:fs');
+const path = require('node:path');
+const req = JSON.parse(fs.readFileSync(0, 'utf8'));
+const clientPkg = path.join(req.cliRoot, 'node_modules', '@getpaseo', 'client');
+const { createHostClient } = require(path.join(clientPkg, 'dist', 'node', 'index.js'));
+
+// 只输出计数和已核安全字段；原始时间线、正文、工具 detail 与异常都留在本进程内。
+const TYPES = new Set([
+  'user_message', 'assistant_message', 'reasoning', 'tool_call', 'todo',
+  'error', 'notification', 'compaction', 'plugin', 'provider_switch',
+]);
+const TOOL_STATUSES = new Set(['running', 'completed', 'failed', 'canceled']);
+const TEXT_FIELDS = {
+  user_message: ['text'], assistant_message: ['text'], reasoning: ['text'],
+  error: ['message'], notification: ['message'],
+};
+const DETAIL_FIELDS = {
+  shell: ['command', 'output'], read: ['content'],
+  edit: ['oldString', 'newString', 'unifiedDiff'], write: ['content'],
+  search: ['query', 'content'], fetch: ['prompt', 'result'],
+  worktree_setup: ['log'], sub_agent: ['description', 'log'],
+  plain_text: ['text'], plan: ['text'],
+};
+const TOOL_NAMES_MAX = 32;
+const TOOL_NAME_RE = /^[A-Za-z0-9_.:/@-]{1,80}$/;
+const TRUNCATED_RE = /(?:…|\.\.\.)?\[truncated(?:\s[^\]]*)?\]/g;
+const MESSAGE_TRUNCATED_RE = /\[Message truncated\]/g;
+const IMAGE_RE = /\[image\]/g;
+
+function placeholderCounts(text) {
+  return {
+    truncated: (text.match(TRUNCATED_RE) || []).length + (text.match(MESSAGE_TRUNCATED_RE) || []).length,
+    image: (text.match(IMAGE_RE) || []).length,
+  };
+}
+function emptyTextStats() {
+  return { stringFieldsCovered: 0, length: 0, truncated: 0, image: 0 };
+}
+function addString(acc, value) {
+  if (typeof value !== 'string') return;
+  acc.stringFieldsCovered += 1;
+  acc.length += value.length;
+  const p = placeholderCounts(value);
+  acc.truncated += p.truncated;
+  acc.image += p.image;
+}
+function sortedObject(obj) {
+  return Object.fromEntries(Object.entries(obj).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+function nonNegativeInt(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+function boolOrNull(value) {
+  return typeof value === 'boolean' ? value : null;
+}
+function summarizeTimeline(result, limit, agentId) {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    return { ok: false, code: 'timeline_result_missing' };
+  }
+  if (result.error !== null && result.error !== undefined && result.error !== '') {
+    return { ok: false, code: 'timeline_fetch_error' };
+  }
+  if (result.agentId !== agentId) return { ok: false, code: 'agent_id_mismatch' };
+  if (result.projection !== 'projected') return { ok: false, code: 'timeline_projection_unexpected' };
+  if (result.direction !== 'tail') return { ok: false, code: 'timeline_direction_unexpected' };
+  if (!Array.isArray(result.entries)) return { ok: false, code: 'timeline_entries_missing' };
+  if (result.entries.length > limit) return { ok: false, code: 'timeline_entries_exceed_limit' };
+
+  const typeCounts = {};
+  const toolNames = Object.create(null);
+  const toolStatusCounts = {};
+  const toolText = Object.assign(emptyTextStats(), { knownDetailItems: 0, unknownDetailItems: 0 });
+  const textByType = {};
+  let shapeIssues = 0;
+  let nonObjectEntries = 0;
+
+  for (const entry of result.entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      nonObjectEntries += 1;
+      continue;
+    }
+    const item = entry.item;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      shapeIssues += 1;
+      continue;
+    }
+    const itemType = item.type;
+    if (typeof itemType !== 'string' || !TYPES.has(itemType)) {
+      shapeIssues += 1;
+      continue;
+    }
+    typeCounts[itemType] = (typeCounts[itemType] || 0) + 1;
+    if (itemType === 'tool_call') {
+      const detail = item.detail;
+      const detailType = detail && typeof detail === 'object' && !Array.isArray(detail)
+        ? detail.type : null;
+      if (typeof detailType === 'string' && Object.prototype.hasOwnProperty.call(DETAIL_FIELDS, detailType)) {
+        toolText.knownDetailItems += 1;
+        for (const field of DETAIL_FIELDS[detailType]) addString(toolText, detail[field]);
+      } else {
+        toolText.unknownDetailItems += 1;
+      }
+      if (typeof item.name === 'string' && TOOL_NAME_RE.test(item.name)) {
+        toolNames[item.name] = (toolNames[item.name] || 0) + 1;
+      }
+      if (typeof item.status === 'string' && TOOL_STATUSES.has(item.status)) {
+        toolStatusCounts[item.status] = (toolStatusCounts[item.status] || 0) + 1;
+      }
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(TEXT_FIELDS, itemType)) {
+      if (!textByType[itemType]) textByType[itemType] = emptyTextStats();
+      for (const field of TEXT_FIELDS[itemType]) addString(textByType[itemType], item[field]);
+    }
+  }
+
+  const boundedNames = Object.entries(toolNames)
+    .sort((a, b) => (b[1] - a[1]) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .slice(0, TOOL_NAMES_MAX);
+  const window = result.window && typeof result.window === 'object' && !Array.isArray(result.window)
+    ? result.window : {};
+  return {
+    ok: true,
+    summary: {
+      agentId,
+      direction: result.direction,
+      projection: result.projection,
+      page: {
+        hasOlder: boolOrNull(result.hasOlder),
+        hasNewer: boolOrNull(result.hasNewer),
+        reset: boolOrNull(result.reset),
+        staleCursor: boolOrNull(result.staleCursor),
+        gap: boolOrNull(result.gap),
+        window: {
+          minSeq: nonNegativeInt(window.minSeq),
+          maxSeq: nonNegativeInt(window.maxSeq),
+          nextSeq: nonNegativeInt(window.nextSeq),
+        },
+      },
+      entries: {
+        requestedLimit: limit,
+        entriesReturned: result.entries.length,
+        entriesCovered: Object.values(typeCounts).reduce((a, b) => a + b, 0),
+        nonObjectEntries,
+        shapeIssues,
+        typeCounts: sortedObject(typeCounts),
+        toolNameCounts: Object.fromEntries(boundedNames),
+        toolNameCountsTruncated: Object.keys(toolNames).length > boundedNames.length,
+        toolStatusCounts: sortedObject(toolStatusCounts),
+        toolText: {
+          knownDetailItems: toolText.knownDetailItems,
+          unknownDetailItems: toolText.unknownDetailItems,
+          stringFieldsCovered: toolText.stringFieldsCovered,
+          length: toolText.length,
+          truncated: toolText.truncated,
+          image: toolText.image,
+        },
+        textByType: sortedObject(textByType),
+      },
+    },
+  };
+}
+
+(async () => {
+  const config = {
+    clientId: 'agent-sync-paseo-observatory',
+    clientType: 'cli',
+    connectTimeoutMs: req.timeoutMs,
+    reconnect: { enabled: false },
+  };
+  const client = createHostClient(req.target, config);
+  const out = { stage: 'connect' };
+  try {
+    await client.connect();
+    const info = client.getLastServerInfoMessage() || null;
+    out.serverId = info && typeof info.serverId === 'string' ? info.serverId : null;
+    const expectedServerId = typeof req.serverId === 'string' ? req.serverId : '';
+    if (!expectedServerId.trim() || !out.serverId || out.serverId !== expectedServerId) {
+      process.stdout.write(JSON.stringify({ ok: false, code: 'identity_mismatch', stage: 'identity' }));
+      return;
+    }
+    if (typeof client.fetchAgentTimeline !== 'function') {
+      process.stdout.write(JSON.stringify({ ok: false, code: 'timeline_unsupported', stage: 'identity' }));
+      return;
+    }
+    out.stage = 'timeline';
+    const result = await client.fetchAgentTimeline(req.agentId, {
+      direction: 'tail', limit: req.limit, projection: 'projected',
+    });
+    const summary = summarizeTimeline(result, req.limit, req.agentId);
+    process.stdout.write(JSON.stringify(Object.assign({ serverId: out.serverId }, summary)));
+  } catch (error) {
+    const name = error && typeof error === 'object' ? error.name : '';
+    const reason = error && typeof error === 'object' ? error.reason : '';
+    const authFailure = name === 'DaemonAuthenticationError'
+      && (reason === 'password_required' || reason === 'incorrect_password');
+    process.stdout.write(JSON.stringify({ ok: false,
+      code: authFailure ? 'auth' : (out.stage === 'timeline' ? 'timeline_error' : 'connect_error'),
       stage: out.stage }));
   } finally {
     try { await client.close(); } catch (_) { /* 关闭失败不改变已得结论 */ }
@@ -282,6 +493,87 @@ def expect_read(payload, index):
     if index >= len(results) or not isinstance(results[index], dict):
         raise Fail(RC_ENV, "rpc_result_missing")
     return results[index]
+
+
+def run_timeline_bridge(cli_root, target, server_id, agent_id, limit, timeout_s, node=None):
+    """owner socket 专用：只经官方 SDK 调一次 fetchAgentTimeline，不读保存态与凭据。"""
+    node = node or shutil.which("node")
+    if not node or not os.path.isfile(node):
+        raise Fail(RC_ENV, "node_unresolved")
+    request = json.dumps({
+        "cliRoot": cli_root, "target": target, "serverId": server_id,
+        "agentId": agent_id, "limit": limit, "timeoutMs": min(timeout_s, 30) * 1000,
+    })
+    try:
+        proc = subprocess.run(
+            [node, "-e", NODE_TIMELINE_BRIDGE],
+            input=request.encode("utf-8"),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env=child_env(False), cwd="/", timeout=timeout_s, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise Fail(RC_ENV, "bridge_timeout")
+    raw = proc.stdout.decode("utf-8", "replace").strip()
+    try:
+        payload = json.loads(raw) if raw else {}
+    except ValueError:
+        raise Fail(RC_ENV, "bridge_unparsable")
+    if not isinstance(payload, dict):
+        raise Fail(RC_ENV, "bridge_unparsable")
+    if payload.get("ok"):
+        return payload
+    code = payload.get("code")
+    if code == "identity_mismatch":
+        raise Fail(RC_IDENTITY, "daemon_identity_mismatch")
+    if code == "timeline_unsupported":
+        raise Fail(RC_ENV, "timeline_unsupported")
+    if code == "auth":
+        raise Fail(RC_AUTH, "daemon_auth_required")
+    if code == "timeline_error":
+        raise Fail(RC_ENV, "timeline_fetch_failed")
+    if code in ("agent_id_mismatch", "timeline_projection_unexpected",
+                "timeline_direction_unexpected", "timeline_entries_exceed_limit"):
+        raise Fail(RC_VERIFY, code)
+    if code in ("timeline_result_missing", "timeline_fetch_error", "timeline_entries_missing"):
+        raise Fail(RC_ENV, code)
+    raise Fail(RC_ENV, "bridge_failed")
+
+
+def _timeline_validate_agent_id(value):
+    if not isinstance(value, str) or not AGENT_UUID_RE.fullmatch(value):
+        raise Fail(RC_INPUT, "agent_id_invalid")
+    return value
+
+
+def _timeline_validate_limit(value):
+    if not isinstance(value, int) or isinstance(value, bool) or not (1 <= value <= TIMELINE_LIMIT_MAX):
+        raise Fail(RC_INPUT, "limit_invalid")
+    return value
+
+
+def cmd_timeline_summary(args, ctx):
+    """只读单页时间线摘要：仅 owner socket，一次 fetchAgentTimeline，零写。"""
+    if not ctx["owner_socket"]:
+        raise Fail(RC_INPUT, "owner_socket_required")
+    agent_id = _timeline_validate_agent_id(args.agent_id)
+    limit = _timeline_validate_limit(args.limit)
+    payload = run_timeline_bridge(
+        ctx["cli"], ctx["target"], ctx["server_id"], agent_id, limit,
+        ctx["timeout"], ctx["node"])
+    summary = payload.get("summary")
+    if not isinstance(summary, dict):
+        raise Fail(RC_ENV, "timeline_result_missing")
+    entries = summary.get("entries")
+    if not isinstance(entries, dict) or not isinstance(entries.get("entriesReturned"), int):
+        raise Fail(RC_ENV, "timeline_entries_missing")
+    if entries["entriesReturned"] > limit:
+        raise Fail(RC_VERIFY, "timeline_entries_exceed_limit")
+    out = {"ok": True, "command": "timeline summary",
+           "serverId": payload.get("serverId")}
+    for key in ("agentId", "direction", "projection", "page", "entries"):
+        out[key] = summary.get(key)
+    emit(out)
+    return RC_OK
 
 
 JOB_ID_MAX, ENTRY_ID_MAX = 128, 80
@@ -1278,6 +1570,12 @@ def build_parser():
     inventory.add_argument("--agent-id")
     inventory.add_argument("--batch-timeout", type=int, default=90,
                            help="全批期限秒，默认 90；单次 RPC 另受 --timeout 限制")
+    timeline = sub.add_parser("timeline")
+    timeline_actions = timeline.add_subparsers(dest="action", required=True)
+    summary = timeline_actions.add_parser("summary")
+    summary.add_argument("--agent-id", required=True)
+    summary.add_argument("--limit", type=int, required=True,
+                         help=f"显式正整数上限，1..{TIMELINE_LIMIT_MAX}")
     feedback = sub.add_parser("feedback")
     feedback_actions = feedback.add_subparsers(dest="action", required=True)
     for action in ("dry-run", "apply"):
@@ -1335,7 +1633,9 @@ def main(argv=None):
                "server_id": server_id,
                "timeout": max(1, min(args.timeout, 120)), "node": shutil.which("node"),
                "batch_timeout": max(1, min(getattr(args, "batch_timeout", 90), 600)),
-               "allow_password": allow_password}
+               "allow_password": allow_password, "owner_socket": args.owner_socket is not None}
+        if args.command == "timeline":
+            return cmd_timeline_summary(args, ctx)
         if args.command == "inventory":
             return cmd_inventory(args, ctx)
         if args.command == "feedback":
