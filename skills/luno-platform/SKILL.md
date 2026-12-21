@@ -11,7 +11,8 @@ description: 当前运行端（Minis、宿主端 Codex、Claude Code 及 paseo�
 中立规则按「当前端〈槽位〉」引用的本端机制包括派发通道、通用兜底、文件编辑、截断与压缩、临时目录、执行环境、秘密注入、技能根、工作副本、远端工作目录、连接清单、Surge 控制目标。按当前端完整读取对应资源：
 
 - Minis 端（本会话由 Minis App 启动，且至少一项 App 侧通道当次可调用：App 注入的 `/var/minis/` 会话目录、`minis-*` 或 `apple-*`；仅有同名目录可读不算）读 `references/runtime-minis.md`；执行位置、Shell、宿主、文件与网络各层证据按该资源〈执行环境〉核。
-- Codex 端（宿主为 Codex CLI）读 `references/runtime-codex.md` 和 `references/runtime-host.md`〔分支 host〕。
+- Codex 端（宿主为 Codex CLI）读 `references/runtime-codex.md`〔分支 codex〕 和 `references/runtime-host.md`〔分支 host〕。
+- Codex 端的原生安装、迁移、技能发现、技能根查询或实际加载核验前，另完整读取 `references/runtime-codex.md`〔分支 codex-install〕。
 - Claude Code 端（宿主为 Claude Code）读 `references/runtime-claude.md`〔分支 claude〕 和 `references/runtime-host.md`〔分支 host〕。
 - Codex 或 Claude Code 端检索或写入宿主经验日志，或对其规划、审查前，另完整读取 `references/runtime-host.md`〔分支 host-memory〕。
 - Claude Code 端的安装器安装、同步、`CLAUDE.md` 渲染或角色启动核验前，另完整读取 `references/runtime-claude.md`〔分支 claude-install〕。

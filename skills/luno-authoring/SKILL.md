@@ -4,23 +4,15 @@ description: 代码编写、修复、重构与回归；翻译润色、地区语�
 ---
 # LUNO｜代码与文字制作
 
-## 文字保真
-
-保真翻译、润色及未授权改变表达方式的内容编辑：保留原意、观点、逻辑、语气、结构和格式；已明确要求改写、语气转换或结构编辑时，只在指定范围内调整。
-
-所有文字任务（包括软件 i18n 和 WordPress 中的文字工作）都须保持事实、数字和责任边界准确，原样保留代码、链接、变量、占位符、命令、参数、版本、产品名和字段；技术、法律、合同和规范文本不擅改责任、金额、日期、立场和结论。
-
-文字成品保留用户明示的字数、时长等量化约束，交付前按约定口径逐项核对实际成稿。未约定口径时，说明影响达标判断的计量范围和方法。采用估算核对时长时，注明估算依据。明示约束确需取舍或变更时，由用户决定。
-
-译文、正文、标题、摘要和 SEO 文案直接交成品。单纯翻译或润色默认不额外联网、不调业务 API（加载规则和用户素材除外）；术语或事实需要核实时查权威或官方来源，没有证据就标注。这些要求只约束文字，不阻止已授权的代码行为修正。
-
 ## 分支
 
 路径相对技能根。按任务完整读取命中分支，跨项取并集。
 
+所有文字任务（包括软件 i18n 和 WordPress 中的文字工作）均须完整读取 `references/prose.md`〔分支 fidelity〕。
+
 - **代码**。代码编写、修复、重构及代码审查的实施侧核对，完整读 `references/coding.md`〔分支 coding〕。
-- **软件 i18n**。涉及 locale 文件、翻译键、复数与地区格式、RTL 或回退，完整读 `references/coding.md`〔分支 i18n〕。改代码或审查代码时连同 `references/coding.md`〔分支 coding〕。
-- **文字编辑**。翻译、润色、改写、地区适配、语气转换、文章编辑、标题、摘要与 SEO，完整读 `references/prose.md`〔分支 prose〕。
-- **WordPress/Gutenberg**。读写和发布完整读 `references/prose.md`〔分支 wordpress〕。涉及文章内容时连同 `references/prose.md`〔分支 prose〕。
+- **软件 i18n**。涉及 locale 文件、翻译键、复数与地区格式、RTL 或回退，完整读 `references/coding.md`〔分支 i18n〕和 `references/prose.md`〔分支 fidelity〕。改代码或审查代码时连同 `references/coding.md`〔分支 coding〕。
+- **文字编辑**。翻译、润色、改写、地区适配、语气转换、文章编辑、标题、摘要与 SEO，完整读 `references/prose.md`〔分支 prose〕和 `references/prose.md`〔分支 fidelity〕。
+- **WordPress/Gutenberg**。读写和发布完整读 `references/prose.md`〔分支 wordpress〕。涉及文章内容时连同 `references/prose.md`〔分支 prose〕和 `references/prose.md`〔分支 fidelity〕。
 
 普通 CI 查询和实施侧自验按各自的任务入口处理。正式审查、独立判断、独立验收或独立放行（包括独立核验 CI）另完整读 `luno-core/references/review.md`〔分支 review〕，再按其触发读取后续资源。实施侧自验不能替代独立验收。
