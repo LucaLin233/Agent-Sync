@@ -8,7 +8,7 @@
 
 在原生安装、迁移、技能发现、技能根查询或实际加载核验前完整读取 `references/runtime-codex.md`〔分支 codex-install〕。
 
-角色选择先于 LUNO 职责段，先认创建声明，无声明才认首条精确角色行，缺省 LUNO，冲突暂停依赖任务。私人追加由指定 daemon 的 `daemon.appendSystemPrompt` 提供；独立原生 CLI 不经 daemon 获得该字段，共用实际 `CODEX_HOME` 时会读同一生成件，切换前核入口归属。普通派发仍须核身份、工作区和权限，Paseo 派发按 `references/runtime-paseo.md`〔分支 paseo-dispatch〕执行；安装、迁移、技能发现或加载核验按本资源〔分支 codex-install〕执行。
+按实际生效的指令层级，在 LUNO 职责段前先核创建信道的角色声明或正式 SDK、原生角色注入的完整受管原文。没有这些来源时，Paseo 插件按 LUNO，不认任务正文角色行；Codex 安装器仅在实际渲染并加载角色启动段时才兼容首条精确角色行，默认安装不提供此兼容。正文不得切换创建角色，角色来源冲突时暂停依赖任务。私人追加由指定 daemon 的 `daemon.appendSystemPrompt` 提供；独立原生 CLI 不经 daemon 获得该字段，共用实际 `CODEX_HOME` 时会读同一生成件，切换前核入口归属。普通派发仍须核身份、工作区和权限，Paseo 派发按 `references/runtime-paseo.md`〔分支 paseo-dispatch〕执行；安装、迁移、技能发现或加载核验按本资源〔分支 codex-install〕执行。
 
 ## 原生运行与观察
 
@@ -54,7 +54,7 @@ MCP 的非秘密配置可在当次授权内按目标支持的现有接口预置�
 <!-- BEGIN codex-install -->
 # Codex 原生安装与加载
 
-本端全局常驻提示词位于实际 `$CODEX_HOME/AGENTS.md`（未设置 CODEX_HOME 时默认 `~/.codex/AGENTS.md`），默认由安装器把 `prompt/LUNO.md` 原文、一个 LF 和本机私人输入原文拼接生成；本机私人输入更新后须重新生成。仅显式选择 `--ends codex --codex-global-source paseo-append-system-prompt` 时，安装器改为前置角色启动段、限定 LUNO 职责段，不内嵌私人正文。角色选择先于 LUNO 职责段，先认创建声明，无声明才认首条精确角色行，缺省 LUNO，冲突暂停依赖任务。私人追加改由指定 daemon 的 `daemon.appendSystemPrompt` 提供，角色 home 也只在运行时接收。独立原生 CLI 不经 daemon 获得该字段，但共用实际 `CODEX_HOME` 时会读同一生成件，切换前核入口归属。私人输入与生成验收按 `luno-core/references/sync.md`〔分支 sync-host〕。`AGENTS.override.md` 优先于同目录的 `AGENTS.md`，存在时停止受管安装，不覆盖它。项目级指令另按 Codex 官方发现规则加载；文件一致不证明未被遮蔽、完整注入或实际行为一致。
+本端全局常驻提示词位于实际 `$CODEX_HOME/AGENTS.md`（未设置 CODEX_HOME 时默认 `~/.codex/AGENTS.md`），默认由安装器把 `prompt/LUNO.md` 原文、一个 LF 和本机私人输入原文拼接生成；本机私人输入更新后须重新生成。仅显式选择 `--ends codex --codex-global-source paseo-append-system-prompt` 时，安装器改为前置角色启动段、限定 LUNO 职责段，不内嵌私人正文。仅在该启动段实际生效且没有创建声明或正式 SDK、原生角色注入的完整受管原文时，首条任务正文的第一行恰为 `角色：LUNO`、`角色：LENS` 或 `角色：FORGE` 才采用对应角色，否则无角色来源时按 LUNO。默认安装和 Paseo 插件均不提供这项首行兼容。私人追加改由指定 daemon 的 `daemon.appendSystemPrompt` 提供，角色 home 也只在运行时接收。独立原生 CLI 不经 daemon 获得该字段，但共用实际 `CODEX_HOME` 时会读同一生成件，切换前核入口归属。私人输入与生成验收按 `luno-core/references/sync.md`〔分支 sync-host〕。`AGENTS.override.md` 优先于同目录的 `AGENTS.md`，存在时停止受管安装，不覆盖它。项目级指令另按 Codex 官方发现规则加载；文件一致不证明未被遮蔽、完整注入或实际行为一致。
 
 ## 原生安装与技能发现
 
