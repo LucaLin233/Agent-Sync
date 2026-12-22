@@ -32,6 +32,8 @@ REQUIRED_LOADS = (('prompt/LUNO.md', 'luno-core'),
 # 必读入口：分支触发、端判定与合用指针按原句片段核对，漏掉、改为可选或
 # 改写判定时报必需加载降级；措辞有意改动时同步更新这里。
 REQUIRED_READS = (
+    ('skills/luno-core/references/execution.md',
+     '涉及页面布局、视觉层级或主要交互时，先完整读取 `references/execution.md`〔分支 page〕。'),
     ('skills/luno-core/SKILL.md',
      '制稿、改稿、实施、实际派发、受派或正式独立判断前，先完整读取 `references/review.md`〔分支 delegation〕'),
     ('skills/luno-core/SKILL.md',
