@@ -10,7 +10,6 @@ registry 获取，忽略生命周期脚本，使用本轮独占的临时 HOME/ca
 import contextlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -37,8 +36,10 @@ def selected_plugins():
         fail('selector 形态不合法')
     runner = os.path.join(os.path.dirname(__file__), 'run-tests.sh')
     with open(runner, encoding='utf-8') as source:
-        rows = re.search(r"CASES='\n(.*?)\n'", source.read(), re.S).group(1)
-    cases = [row.split('|') for row in rows.splitlines()]
+        lines = source.read().splitlines()
+    first = lines.index("CASES='") + 1
+    last = lines.index("'", first)
+    cases = [row.split('|') for row in lines[first:last]]
     names = set()
     for sel in doc:
         if not isinstance(sel, list) or not sel:
@@ -69,17 +70,18 @@ def require_tools():
         node = shutil.which('node')
         if node is None:
             fail('PATH 中缺少可执行 node')
-        bindir = os.path.dirname(node)
+        bindir = os.path.abspath(os.path.dirname(node))
+    if os.pathsep in bindir:
+        fail('Node 工具目录必须是单个 PATH 项')
     for exe in ('node', 'npm'):
-        path = os.path.join(bindir, exe)
-        if not os.path.isfile(path) or not os.access(path, os.X_OK):
+        if shutil.which(exe, path=bindir) is None:
             fail('Node 工具目录缺少可执行 %s' % exe)
     env = {
-        'PATH': os.environ.get('PATH', '/usr/bin:/bin'),
+        'PATH': bindir + ':' + os.environ.get('PATH', '/usr/bin:/bin'),
         'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8',
     }
     probe = subprocess.run(
-        [os.path.join(bindir, 'node'), '-p', 'process.versions.node'],
+        ['node', '-p', 'process.versions.node'],
         env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
@@ -127,7 +129,7 @@ def install(plugin, root, userconfig, globalconfig, bindir):
         'npm_config_update_notifier': 'false',
     }
     proc = subprocess.run(
-        [os.path.join(bindir, 'npm'), 'ci', '--ignore-scripts', '--no-audit', '--no-fund'],
+        ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'],
         cwd=cwd, env=env, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if proc.stdout:
@@ -217,7 +219,7 @@ def _selftest():
                             assert rc == 9 and exc.code == 1
                         else:
                             assert rc == 0
-                    assert run.call_args.args[0][0] == os.path.join(root, 'npm')
+                    assert run.call_args.args[0][0] == 'npm'
                     assert run.call_args.kwargs['env']['PATH'].split(':')[0] == root
     print('plugin-deps 自检通过')
     return 0
