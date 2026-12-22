@@ -92,6 +92,7 @@ paseo plugin update paseo-agent-setup --ref main
 MCP 名会把 `-` 归一为 `_`，所以 `foo-bar` 与 `foo_bar` 是同一个名字。受信服务优先，客户端条目
 归一后重名会被忽略并通过 `ignored` 回传原因（`id_conflicts_with_trusted_server` /
 `server_name_conflicts`），界面在「服务端未接受的条目」里照实显示，不会覆盖已有服务。
+受信配置里的两个服务若归一后同名且 provider 范围重叠（包括已登记但当前禁用的项），加载时以 `ConfigError`（`server_scope_conflict`）拒绝，避免同一 provider 上出现重名 MCP；范围不重叠时允许。
 
 设置 schema 是 strictObject，没有 target/tokenEnv/headers/command/args 键，所以手工 RPC 写入
 同名键会被拒绝；`server/overlay.ts` 合并时也只从受信配置取这些字段。保存后新会话生效，

@@ -172,6 +172,7 @@ function parseShared(raw: unknown, providers: string[]): SharedConfig {
 function parseServers(raw: unknown, providers: string[]): ServerSpec[] {
   const servers = object(raw, "servers_invalid");
   const specs: ServerSpec[] = [];
+  const scopes = new Map<string, string[]>();
   for (const [id, value] of Object.entries(servers)) {
     if (!SAFE_ID.test(id)) throw new ConfigError("server_id_invalid");
     const doc = object(value, "server_invalid");
@@ -198,6 +199,13 @@ function parseServers(raw: unknown, providers: string[]): ServerSpec[] {
     }
     if (typeof tokenPrefix !== "string" || /[^\x20-\x7e]/.test(tokenPrefix)) {
       throw new ConfigError("token_prefix_invalid");
+    }
+    const name = serverName(id);
+    const overlap = bound.filter((provider) =>
+      (scopes.get(provider) ?? []).some((existing) => serverName(existing) === name));
+    if (overlap.length > 0) throw new ConfigError("server_scope_conflict");
+    for (const provider of bound) {
+      scopes.set(provider, [...(scopes.get(provider) ?? []), id]);
     }
     const spec: ServerSpec = {
       id,

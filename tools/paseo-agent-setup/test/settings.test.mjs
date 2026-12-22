@@ -248,6 +248,57 @@ test("普通服务地址在保存口拒绝非 https、userinfo、query 与 fragm
   }
 });
 
+test("受信服务归一名后的 provider 范围重叠在解析时拒绝，固定 ConfigError", () => {
+  const conflict = {
+    version: 1,
+    providers: ["codex-cchp", "claude-cchp"],
+    shared: { enabled: false },
+    mcp: {
+      enabled: true,
+      servers: {
+        "foo-bar": { transport: "http", enabled: false, providers: ["codex-cchp"], url: "https://one.example.invalid/mcp" },
+        foo_bar: { transport: "http", enabled: true, providers: ["codex-cchp", "claude-cchp"], url: "https://two.example.invalid/mcp" },
+      },
+    },
+  };
+  assert.throws(() => parseConfig(conflict), (error) =>
+    error instanceof ConfigError && error.code === "server_scope_conflict");
+});
+
+test("受信服务归一名相同但 provider 范围不重叠时允许", () => {
+  const disjoint = {
+    version: 1,
+    providers: ["codex-cchp", "claude-cchp"],
+    shared: { enabled: false },
+    mcp: {
+      enabled: true,
+      servers: {
+        "foo-bar": { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://one.example.invalid/mcp" },
+        foo_bar: { transport: "http", enabled: false, providers: ["claude-cchp"], url: "https://two.example.invalid/mcp" },
+      },
+    },
+  };
+  const parsed = parseConfig(disjoint);
+  assert.deepEqual(parsed.mcp.servers.map((spec) => [spec.id, spec.providers]),
+    [["foo-bar", ["codex-cchp"]], ["foo_bar", ["claude-cchp"]]]);
+});
+
+test("可启用的已登记禁用项也计入受信服务范围重叠", () => {
+  const conflict = {
+    version: 1,
+    providers: ["codex-cchp"],
+    shared: { enabled: false },
+    mcp: {
+      enabled: false,
+      servers: {
+        "foo-bar": { transport: "http", enabled: false, providers: ["codex-cchp"], url: "https://one.example.invalid/mcp" },
+        foo_bar: { transport: "http", enabled: false, providers: ["codex-cchp"], url: "https://two.example.invalid/mcp" },
+      },
+    },
+  };
+  assert.throws(() => parseConfig(conflict), { code: "server_scope_conflict" });
+});
+
 test("共享开启但受信配置没有共享路径时拒绝切换", () => {
   const base = parseConfig({ ...CONFIG, shared: { enabled: false }, mcp: { enabled: false } });
   assert.throws(() => overlaySettings(base, { sharedEnabled: true }), ConfigError);
