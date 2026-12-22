@@ -418,9 +418,8 @@ async function failingStateSaveSandbox(t, run) {
 test("a save failure after a verified partial write keeps both flags and reports the save step", async (t) => {
   await failingStateSaveSandbox(t, async ({ ChineseTitlesEngine, warn }) => {
     const { state, settings, paseo, helperPaseo } = makeEngineHarness();
-    const engine = new ChineseTitlesEngine(settings, {
-      renameAgent: async () => ({ ok: false, failure: "failed" }),
-    });
+    const renameAgent = t.mock.fn(async () => ({ ok: false, failure: "failed" }));
+    const engine = new ChineseTitlesEngine(settings, { renameAgent });
     try {
       await engine.usePaseo(paseo);
       const started = engine.startRegeneration("w1", helperPaseo, "a1", "both");
@@ -431,6 +430,8 @@ test("a save failure after a verified partial write keeps both flags and reports
       assert.equal(done.result.reason, "state_save_failed");
       assert.equal(done.result.workspaceUpdated, true, "the verified workspace write is kept");
       assert.equal(done.result.sessionUpdated, false, "the failed session write is not claimed");
+      assert.equal(renameAgent.mock.callCount(), 1);
+      assert.equal(renameAgent.mock.calls[0].arguments[1], "a1");
       assert.deepEqual(state.workspaceWrites, ["排查标题超时并改为后台生成"]);
       assert.equal(warn.mock.callCount(), 1);
       const line = JSON.parse(warn.mock.calls[0].arguments[0].slice("[paseo-chinese-titles] regeneration job failed ".length));
@@ -499,7 +500,7 @@ test("applyPreview keeps verified write flags when only the state save fails", a
 
 // --- project naming lifecycle (reconcile -> model -> re-read -> CLI -> verify) ---
 
-async function projectSandbox(t, run) {
+async function projectSandbox(t, run, initialized = true) {
   const { ChineseTitlesEngine } = await import("../../server/titles/engine.ts");
   const root = await fs.mkdtemp(join(tmpdir(), "chinese-titles-project-"));
   const previous = { HOME: process.env.HOME, PASEO_HOME: process.env.PASEO_HOME };
@@ -512,7 +513,7 @@ async function projectSandbox(t, run) {
   const namespace = createHash("sha256").update(paseoHome).digest("hex").slice(0, 32);
   const dataDir = join(root, ".paseo", "plugin-data", "paseo-chinese-titles", "daemons", namespace);
   await fs.mkdir(dataDir, { recursive: true, mode: 0o700 });
-  await fs.writeFile(join(dataDir, "state.json"), JSON.stringify({
+  if (initialized) await fs.writeFile(join(dataDir, "state.json"), JSON.stringify({
     version: 1, initialized: true, installedAt: "2026-12-23T00:00:00.000Z",
     projects: { p1: { status: "pending", at: "2026-12-23T00:00:00.000Z" } }, workspaces: {}, agents: {},
   }), { mode: 0o600 });
@@ -541,8 +542,8 @@ async function projectSandbox(t, run) {
     projects: {
       list: async () => {
         state.lists += 1;
-        if (state.lists === 2 && state.reReadGate) await state.reReadGate;
-        if (state.lists === 3 && state.verifyGate) await state.verifyGate;
+        if (state.lists === 2 && state.reReadGate) await state.reReadGate();
+        if (state.lists === 3 && state.verifyGate) await state.verifyGate();
         const name = await fs.readFile(join(paseoHome, "renamed-p1"), "utf8").catch(() => null);
         return { projects: [{ ...state.project, ...(name ? { projectCustomName: name } : {}) }] };
       },
@@ -550,7 +551,7 @@ async function projectSandbox(t, run) {
     workspaces: {
       list: async () => ({ entries: [] }),
       create: async () => {
-        if (state.modelGate) await state.modelGate;
+        if (state.modelGate) await state.modelGate();
         return {
           agents: {
             create: async () => ({
@@ -581,14 +582,21 @@ async function projectSandbox(t, run) {
   }
 }
 
-const flushProject = () => new Promise((resolve) => setImmediate(resolve));
+function holdProjectStep(state, name) {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  state[name] = () => {
+    entered.resolve();
+    return release.promise;
+  };
+  return { entered: entered.promise, release: release.resolve };
+}
 
 test("disposing during the project model call prevents any rename", async (t) => {
   await projectSandbox(t, async ({ engine, state, paseo, paseoHome }) => {
-    let release;
-    state.modelGate = new Promise((resolve) => { release = resolve; });
+    const { entered, release } = holdProjectStep(state, "modelGate");
     const scan = engine.reconcile(paseo);
-    for (let i = 0; i < 20 && state.lists < 1; i += 1) await flushProject();
+    await entered;
     await engine.dispose();
     release();
     const summary = await scan;
@@ -599,11 +607,9 @@ test("disposing during the project model call prevents any rename", async (t) =>
 
 test("disposing during the pre-rename re-read prevents the CLI rename", async (t) => {
   await projectSandbox(t, async ({ engine, state, paseo, paseoHome }) => {
-    let release;
-    state.reReadGate = new Promise((resolve) => { release = resolve; });
+    const { entered, release } = holdProjectStep(state, "reReadGate");
     const scan = engine.reconcile(paseo);
-    for (let i = 0; i < 50 && state.lists < 2; i += 1) await flushProject();
-    assert.equal(state.lists, 2, "reached the pre-rename re-read");
+    await entered;
     await engine.dispose();
     release();
     await scan;
@@ -613,11 +619,9 @@ test("disposing during the pre-rename re-read prevents the CLI rename", async (t
 
 test("a rename already sent is still verified after dispose, and no late state is saved", async (t) => {
   await projectSandbox(t, async ({ engine, state, paseo, paseoHome, dataDir }) => {
-    let release;
-    state.verifyGate = new Promise((resolve) => { release = resolve; });
+    const { entered, release } = holdProjectStep(state, "verifyGate");
     const scan = engine.reconcile(paseo);
-    for (let i = 0; i < 80 && state.lists < 3; i += 1) await flushProject();
-    assert.equal(state.lists, 3, "reached post-rename verification");
+    await entered;
     assert.equal(await fs.readFile(join(paseoHome, "renamed-p1"), "utf8"), "项目中文名称", "the CLI rename was sent");
     await engine.dispose();
     release();
@@ -639,4 +643,48 @@ test("a project with an existing custom title is skipped without a model call or
     assert.equal(modelCalled, false);
     assert.equal(await fs.readFile(join(paseoHome, "renamed-p1"), "utf8").catch(() => null), null);
   });
+});
+
+test("disposing during the first project state save stops before the model", async (t) => {
+  await projectSandbox(t, async ({ engine, paseo, paseoHome, dataDir }) => {
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const statePath = join(dataDir, "state.json");
+    const rename = fs.rename.bind(fs);
+    t.mock.method(fs, "rename", async (source, target) => {
+      if (target === statePath) {
+        entered.resolve();
+        await release.promise;
+      }
+      return rename(source, target);
+    });
+    const create = t.mock.method(paseo.workspaces, "create");
+    const scan = engine.reconcile(paseo);
+    await entered.promise;
+    await engine.dispose();
+    release.resolve();
+    await scan;
+    assert.equal(create.mock.callCount(), 0);
+    const saved = JSON.parse(await fs.readFile(statePath, "utf8"));
+    assert.equal(saved.projects.p1.status, "generating");
+    assert.equal(await fs.readFile(join(paseoHome, "renamed-p1"), "utf8").catch(() => null), null);
+  });
+});
+
+test("disposing during baseline reads leaves the stored snapshot alone", async (t) => {
+  await projectSandbox(t, async ({ engine, paseo, dataDir }) => {
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    paseo.projects.list = async () => {
+      entered.resolve();
+      await release.promise;
+      return { projects: [] };
+    };
+    const scan = engine.reconcile(paseo);
+    await entered.promise;
+    await engine.dispose();
+    release.resolve();
+    await scan;
+    await assert.rejects(fs.readFile(join(dataDir, "state.json")), { code: "ENOENT" });
+  }, false);
 });

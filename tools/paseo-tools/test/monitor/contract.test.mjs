@@ -253,7 +253,7 @@ test("a loop pass invalidated by stopSampler does not resurrect latest or histor
   }
 });
 
-test("a waiting direct RPC abandons when the generation changes, then a new read samples", async () => {
+test("a waiting direct RPC returns empty after stop even if a new generation publishes first", async () => {
   mock.timers.enable({ apis: ["setTimeout"], now: 0 });
   try {
     await withLoop(async ({ control, readHostResources }) => {
@@ -266,24 +266,28 @@ test("a waiting direct RPC abandons when the generation changes, then a new read
       mock.timers.tick(2_000);
       await flush();
       assert.equal(control.passes, 2, "loop pass in flight");
-      const waiter = readHostResources({}, {});
+      control.advance(6_001);
+      let waiting = true;
+      const waiter = readHostResources({}, {}).then((value) => {
+        waiting = false;
+        return value;
+      });
       await flush();
+      assert.equal(waiting, true, "the caller is waiting on the in-flight sample");
       stopSampler();
-      // The waiting caller must observe the generation change on its poll.
-      mock.timers.tick(50);
-      await flush();
-      const abandoned = await waiter;
-      assert.notEqual(abandoned.sampledAt, "s2", "the stale loop pass is not served");
-      assert.equal(control.passes, 2, "the stale waiter starts no pass");
       control.settleAll();
       await flush();
-      // A fresh read after the stop starts its own pass.
       const fresh = readHostResources({}, {});
       await flush();
       assert.equal(control.passes, 3);
       control.settleAll();
       const value = await fresh;
       assert.equal(value.sampledAt, "s3");
+      mock.timers.tick(50);
+      const abandoned = await waiter;
+      assert.equal(abandoned.cpuPercent, null, "the old caller gets an empty reading");
+      assert.notEqual(abandoned.sampledAt, "s3");
+      assert.equal(control.passes, 3, "the old caller starts no sample");
       assert.equal(__test.loop().running, true);
     });
   } finally {

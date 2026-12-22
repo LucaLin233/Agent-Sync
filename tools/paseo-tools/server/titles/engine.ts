@@ -233,7 +233,7 @@ export class ChineseTitlesEngine {
 
   async initializeFromCli(projectIds: readonly string[], workspaceIds: readonly string[], agentIds: readonly string[]): Promise<void> {
     await this.ready;
-    if (!this.state || this.state.initialized) return;
+    if (!this.state || this.state.initialized || this.disposed) return;
     markBaseline(this.state, projectIds, workspaceIds, agentIds);
     await saveState(this.state);
   }
@@ -322,7 +322,8 @@ export class ChineseTitlesEngine {
         listAgents: () => this.listAgents(paseo),
         readConversation: (sessionId) => readSessionConversation(paseo, sessionId, { deadlineAt }),
         renameSession: async (sessionId, title, timeoutMs) => {
-          const renamed = await renameAgentViaCli(settings, sessionId, title, timeoutMs);
+          // Use the engine's one substitutable rename (defaults to the CLI).
+          const renamed = await this.renameAgent(settings, sessionId, title, timeoutMs);
           return renamed.ok ? { ok: true } : { ok: false, failure: renamed.failure ?? "failed" };
         },
       });
@@ -628,10 +629,12 @@ export class ChineseTitlesEngine {
   }
 
   private async ensureBaseline(paseo: PaseoApi, except?: { workspaceId?: string; agentId?: string }): Promise<void> {
-    if (!this.state || this.state.initialized) return;
+    if (!this.state || this.state.initialized || this.disposed) return;
     const projects = await this.listProjects(paseo);
     const workspaces = await this.listWorkspaces(paseo);
     const agents = await this.listAgents(paseo);
+    // The three reads above may outlive a switch-off; never seed or save then.
+    if (this.disposed) return;
     markBaseline(
       this.state,
       projects.map((project) => project.projectId),
@@ -691,9 +694,10 @@ export class ChineseTitlesEngine {
       return false;
     }
     this.processingProjects.add(project.projectId);
-    this.state.projects[project.projectId] = { status: "generating", at: now() };
-    await saveState(this.state);
     try {
+      this.state.projects[project.projectId] = { status: "generating", at: now() };
+      await saveState(this.state);
+      if (this.disposed) return false;
       const generated = await generateTitle(paseo, settings, {
         kind: "project",
         projectName: project.projectDisplayName,

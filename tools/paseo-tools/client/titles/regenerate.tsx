@@ -291,15 +291,20 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
         ...(result.coverage ? { coverage: coverageNote(result.coverage) } : {}),
       });
     } else if (result.status === "partial") {
+      const failedReason = MESSAGES[result.reason ?? ""] ?? "另一处未写入。";
+      const message = result.reason === "state_save_failed"
+        ? `新标题为「${title}」。${MESSAGES.state_save_failed}`
+        : workspace && session
+          ? `新标题为「${title}」。工作区和所选会话都已更新，但本地状态保存失败。`
+          : workspace
+            ? `新标题为「${title}」。工作区已更新；所选会话未更新：${failedReason}可只选「仅所选会话」重试。`
+            : `新标题为「${title}」。所选会话已更新；工作区未更新：${failedReason}可只选「仅工作区」重试。`;
       setPhase({
         kind: "partial",
         title,
         workspace,
         session,
-        message: result.reason === "state_save_failed"
-          ? `新标题为「${title}」。${MESSAGES.state_save_failed}`
-          : `新标题为「${title}」。${MESSAGES[result.reason ?? ""] ?? "另一处未写入。"}可选择范围后重试。` +
-            (result.coverage ? ` ${coverageNote(result.coverage)}` : ""),
+        message: message + (result.coverage ? ` ${coverageNote(result.coverage)}` : ""),
       });
     } else if (result.status === "busy") {
       setPhase({ kind: "busy" });

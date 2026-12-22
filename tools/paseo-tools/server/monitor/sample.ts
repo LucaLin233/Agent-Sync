@@ -486,9 +486,9 @@ export async function readHostResources(_input: unknown, _context: PluginHandler
   // pass or starting a pass for a stopped module.
   while (ticking) {
     await new Promise((resolve) => setTimeout(resolve, 50));
-    if (generation !== loopGeneration) return latest ?? emptyReading();
+    // A stale waiter must never receive a payload from the new generation.
+    if (generation !== loopGeneration) return emptyReading();
   }
-  if (generation !== loopGeneration) return latest ?? emptyReading();
   // The pass we waited for may have produced a current payload.
   if (latest && monotonicMs() - latestMono <= maxDeltaMs()) return latest;
   ticking = true;
@@ -502,7 +502,7 @@ export async function readHostResources(_input: unknown, _context: PluginHandler
   } finally {
     ticking = false;
   }
-  if (generation !== loopGeneration) return latest ?? emptyReading();
+  if (generation !== loopGeneration) return emptyReading();
   return latest ?? emptyReading();
 }
 
