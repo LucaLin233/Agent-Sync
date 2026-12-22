@@ -11,7 +11,7 @@ Paseo「设置 → 插件 → Paseo 统一会话装配」可编辑共享提示�
 |---|---|---|
 | 共享启动提示词 | 独立开关 | 默认注入到所有已登记 provider；正文默认读受信 `startupArtifact`，可在「查看或编辑共享提示词」里自定义；空白保存即恢复默认 |
 | 技能索引 | 独立开关 | 单独决定是否追加技能索引，不再要求共享启动同时开启；两开时启动正文在前、索引在后 |
-| MCP 服务 | 每服务一个开关 | 打开后注入到该服务在受信配置允许的全部 provider，与共享 provider 范围相互独立 |
+| MCP 服务 | 每服务一个开关 | 只设开关；打开后注入到该服务在受信配置允许的全部 provider，与共享 provider 范围相互独立 |
 | 无认证服务加/改/删 | 折叠表单 | 只接受 https、无 userinfo/query/fragment；无 headers/env/command/argv 字段 |
 | 认证目标、变量名、header/prefix、命令、argv | 只读 | 只从受信配置读，界面不可改 |
 | 认证变量值 | 不提供 | 只显示变量名与固定端点，值从 daemon 启动环境读取 |
@@ -57,7 +57,8 @@ paseo plugin update paseo-agent-setup --ref main
 
 「技能」列出受管技能和手动导入的技能。通过链接导入可使用公开 GitHub 技能目录、单个
 `SKILL.md` 的 GitHub 页面或直链，以及 `skills.sh` 的技能详情页。目录导入会保留配套的
-`references/` 和 `scripts/` 等 UTF-8 文本资源。单文件链接只导入 `SKILL.md`。在
+`references/` 和 `scripts/` 等 UTF-8 文本资源。单文件链接只导入 `SKILL.md`。GitHub 目录和 `skills.sh`
+来源先通过 GitHub Get a Commit 解析固定提交与树，正文按该提交 SHA 下载，避免同次导入混入分支更新后的文件。在
 `skills.sh` 来源无法唯一定位技能时，请使用 GitHub 技能目录链接。
 
 技能保存到 `<PASEO_HOME>/paseo-agent-setup/skills`。导入不执行包内脚本。同名、软链、越界路径和
@@ -68,7 +69,10 @@ paseo plugin update paseo-agent-setup --ref main
 可移除导入副本；删除后再次导入同名技能时沿用已保存的停用状态。
 
 设置页首次打开时用服务端 `setup-metadata` 返回的有效值（受信配置与已保存设置合并后）作表单初值，
-不会从空对象起步；没有受信配置时显示空表单且不装配会话。保存用当前受控快照的 revision，
+不会从空对象起步；没有受信配置时仍注册设置页，只返回空元数据且不装配技能、MCP 或共享启动内容。
+首次会话装配前会等待已保存设置初始化完成：订阅先到达的新快照不会被迟到的初读覆盖；非法更新保留
+上一有效快照和固定诊断码，不把旧元数据当新保存成功；初始化失败且尚无有效快照时，本应受管的请求
+以 `settings_unavailable` 明确失败，未命中受管范围的请求保持原行为。保存用当前受控快照的 revision，
 并发修改返回冲突并要求重载；连续保存以每次的保存回执为准。其它页面保存后只推送新 revision 时，
 干净表单会重新读取并在同一批更新里采用新快照与 revision；已编辑的草稿保留旧快照和旧 revision，
 保存时如实报冲突，刷新中的慢回包不会覆盖正在编辑的草稿。
@@ -76,7 +80,8 @@ paseo plugin update paseo-agent-setup --ref main
 ### 旧设置的兼容
 
 - 共享 provider 名单与逐服务 provider 绑定在 schema 里保留为可选字段，只用于读取旧值。
-  新版界面不写这两类字段：共享缺省即全部已登记 provider，MCP 缺省即该服务在受信配置里的全部允许项。
+  新版界面不写这两类字段：共享缺省即全部已登记 provider，MCP 缺省即该服务在受信配置里的全部允许项；
+  已有条目的旧式收窄 `providers` 在保存时原样保留，不会因界面开关编辑而扩大到全集。
 - 旧版总开关 `mcpEnabled=false` 视为「保存时全部逐项关闭」，会压过同一份快照里的 `enabled:true`，
   不会因为在新界面打开一项就把其它旧停用服务一起复活。新版保存不写 `mcpEnabled`，以逐项布尔值为准。
 - 初次安装时 host 级 `mcp.enabled=false` 仍让逐项默认全关；受信服务的 `enabled:true` 只有在
@@ -87,6 +92,7 @@ paseo plugin update paseo-agent-setup --ref main
 MCP 名会把 `-` 归一为 `_`，所以 `foo-bar` 与 `foo_bar` 是同一个名字。受信服务优先，客户端条目
 归一后重名会被忽略并通过 `ignored` 回传原因（`id_conflicts_with_trusted_server` /
 `server_name_conflicts`），界面在「服务端未接受的条目」里照实显示，不会覆盖已有服务。
+受信配置里的两个服务若归一后同名且 provider 范围重叠（包括已登记但当前禁用的项），加载时以 `ConfigError`（`server_scope_conflict`）拒绝，避免同一 provider 上出现重名 MCP；范围不重叠时允许。
 
 设置 schema 是 strictObject，没有 target/tokenEnv/headers/command/args 键，所以手工 RPC 写入
 同名键会被拒绝；`server/overlay.ts` 合并时也只从受信配置取这些字段。保存后新会话生效，
@@ -159,8 +165,7 @@ Pressable 事件、技能开关和失败反馈；`test/persistence.test.mjs` 与
 
 ## 已知限制
 
-- 设置页只在受信配置存在时注册；没有 `agent-setup.json` 时插件保持旧的空行为，不显示设置页。
+- 设置页始终注册；没有受信配置时只返回空元数据，不装配任何技能、MCP 或共享启动内容。
 - provider 名单与服务 ID 列表来自受信配置，界面不能新增受信服务或改认证目标。
 - 设置页本身是 Paseo 应用内的 React 界面，本轮用组件级夹具按 Pressable 的事件参数调用真实保存入口，
   并用 daemon 真实设置存储实现核对持久化与 hook；未在 Paseo 桌面/移动客户端里实际点开该页面截图核对布局。
-- 受信服务的绑定按该服务原许可的 provider 逐项开关，可多选；不在受信许可内的 provider 不能添加。

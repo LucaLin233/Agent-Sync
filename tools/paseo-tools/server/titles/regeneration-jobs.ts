@@ -134,7 +134,7 @@ export class RegenerationJobs {
         if (job.cancelled || this.disposed) return;
         job.result = result;
         job.finishedAt = this.now();
-        if (result.status === "error") logFailure(job, result);
+        if (result.status === "error" || result.reason === "state_save_failed") logFailure(job, result);
       })
       .catch(() => {
         if (job.cancelled || this.disposed) return;

@@ -217,22 +217,25 @@ test("missing files and invalid cumulative values stay missing, never zero", asy
   assert.equal(result.error, null);
 });
 
-test("incremental append replaces the snapshot instead of adding it", async (t) => {
+test("incremental append of a multi-chunk record replaces the snapshot instead of adding it", async (t) => {
   clearCumulativeCaches();
   const root = await makeRoot(t);
   const a = uuid(1);
   const file = sessionFile(root, a);
   const first = token(100, 50) + "\n";
-  const second = token(200, 150) + "\n";
+  const second = Buffer.from(JSON.stringify({
+    ...JSON.parse(token(200, 150)),
+    padding: "界".repeat(750_000),
+  }) + "\n");
   await fs.writeFile(file, first);
   const before = await run(root, [snapshot("agent-a", a)]);
   assert.equal(before.inputTokens, 100);
   const split = Math.floor(second.length / 2);
-  await fs.appendFile(file, second.slice(0, split));
+  await fs.appendFile(file, second.subarray(0, split));
   clearCumulativeRequestCache();
   const partial = await run(root, [snapshot("agent-a", a)]);
   assert.equal(partial.inputTokens, 100);
-  await fs.appendFile(file, second.slice(split));
+  await fs.appendFile(file, second.subarray(split));
   clearCumulativeRequestCache();
   const after = await run(root, [snapshot("agent-a", a)]);
   assert.equal(after.inputTokens, 200);

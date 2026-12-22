@@ -25,8 +25,16 @@ export async function readProcStatCpu(): Promise<CpuTimes | null> {
   return parseProcStatCpu(await readFile("/proc/stat", "utf8"));
 }
 
-export async function readMemory(): Promise<{ totalBytes: number; availableBytes: number | null } | null> {
-  return parseMeminfo(await readFile("/proc/meminfo", "utf8"));
+/** One /proc/meminfo read feeds both the main figure and its cached/buffers detail. */
+export async function readMemoryWithDetail(): Promise<{
+  totalBytes: number;
+  availableBytes: number | null;
+  detail: { cachedBytes: number; buffersBytes: number } | null;
+} | null> {
+  const text = await readFile("/proc/meminfo", "utf8");
+  const main = parseMeminfo(text);
+  if (!main) return null;
+  return { ...main, detail: parseMeminfoDetail(text) };
 }
 
 /**
@@ -36,11 +44,6 @@ export async function readMemory(): Promise<{ totalBytes: number; availableBytes
  */
 export async function readPsiMemory(): Promise<number | null> {
   return parsePsiSomeAvg10(await readFile("/proc/pressure/memory", "utf8"));
-}
-
-/** Cached/buffers split of /proc/meminfo; optional, never blocks the main reading. */
-export async function readMemoryDetail(): Promise<{ cachedBytes: number; buffersBytes: number } | null> {
-  return parseMeminfoDetail(await readFile("/proc/meminfo", "utf8"));
 }
 
 export async function readProcess(pid: number): Promise<{ pid: number; ticks: number; startTicks: number; rssBytes: number | null } | null> {

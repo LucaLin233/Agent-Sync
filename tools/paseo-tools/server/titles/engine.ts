@@ -233,7 +233,7 @@ export class ChineseTitlesEngine {
 
   async initializeFromCli(projectIds: readonly string[], workspaceIds: readonly string[], agentIds: readonly string[]): Promise<void> {
     await this.ready;
-    if (!this.state || this.state.initialized) return;
+    if (!this.state || this.state.initialized || this.disposed) return;
     markBaseline(this.state, projectIds, workspaceIds, agentIds);
     await saveState(this.state);
   }
@@ -322,12 +322,12 @@ export class ChineseTitlesEngine {
         listAgents: () => this.listAgents(paseo),
         readConversation: (sessionId) => readSessionConversation(paseo, sessionId, { deadlineAt }),
         renameSession: async (sessionId, title, timeoutMs) => {
-          const renamed = await renameAgentViaCli(settings, sessionId, title, timeoutMs);
+          // Use the engine's one substitutable rename (defaults to the CLI).
+          const renamed = await this.renameAgent(settings, sessionId, title, timeoutMs);
           return renamed.ok ? { ok: true } : { ok: false, failure: renamed.failure ?? "failed" };
         },
       });
-      await this.recordRegeneration(workspaceId, result, diagnostics);
-      return result;
+      return await this.recordRegeneration(workspaceId, result, diagnostics);
     });
     return started;
   }
@@ -382,8 +382,7 @@ export class ChineseTitlesEngine {
         return renamed.ok ? { ok: true } : { ok: false, failure: renamed.failure ?? "failed" };
       },
     });
-    await this.recordRegeneration(input.workspaceId, result, diagnostics);
-    return result;
+    return await this.recordRegeneration(input.workspaceId, result, diagnostics);
   }
 
   /** Reads the bounded live job state the panel polls after starting. */
@@ -395,10 +394,10 @@ export class ChineseTitlesEngine {
     workspaceId: string,
     result: RegenerateResult,
     diagnostics: RegenerationDiagnostics,
-  ): Promise<void> {
+  ): Promise<RegenerateResult> {
     // After a reload the old process must not rewrite the state file over the
     // new process's view; the title itself was already written and verified.
-    if (!this.state || this.disposed) return;
+    if (!this.state || this.disposed) return result;
     let changed = false;
     if (result.status === "done" || result.status === "partial") {
       if (result.workspaceUpdated && result.title) {
@@ -410,15 +409,27 @@ export class ChineseTitlesEngine {
         changed = true;
       }
     }
-    if (!changed) return;
+    if (!changed) return result;
     // The titles are already written and verified; only the bookkeeping write is
     // left. Name that step for the one failure line and drop the model budget
-    // and timeout source, which belong to an earlier stage. If saveState throws,
-    // the job's catch keeps this stage and the already recorded agentId.
+    // and timeout source, which belong to an earlier stage. A save failure is
+    // reported without discarding the verified write flags, so the panel never
+    // asks the user to regenerate titles that are already live.
     diagnostics.stage = "state_save";
     diagnostics.budgetMs = undefined;
     diagnostics.timeoutSource = undefined;
-    await saveState(this.state);
+    try {
+      await saveState(this.state);
+      return result;
+    } catch {
+      return {
+        ...result,
+        status: "partial",
+        reason: "state_save_failed",
+        workspaceUpdated: result.workspaceUpdated,
+        sessionUpdated: result.sessionUpdated,
+      };
+    }
   }
 
   /**
@@ -520,7 +531,7 @@ export class ChineseTitlesEngine {
 
   async reconcile(paseo: PaseoApi): Promise<ReconcileSummary> {
     await this.ready;
-    if (!this.state || this.reconciling) return { ok: false, projects: 0, workspaces: 0, agents: 0 };
+    if (!this.state || this.reconciling || this.disposed) return { ok: false, projects: 0, workspaces: 0, agents: 0 };
     this.attach(paseo);
     this.reconciling = true;
     let projects = 0;
@@ -528,13 +539,15 @@ export class ChineseTitlesEngine {
     let agents = 0;
     try {
       await this.ensureBaseline(paseo);
+      if (this.disposed) return { ok: false, projects, workspaces, agents };
       await this.recoverStaleGenerating();
       const settings = await this.currentSettings();
-      if (!settings) return { ok: false, projects, workspaces, agents };
+      if (!settings || this.disposed) return { ok: false, projects, workspaces, agents };
 
       const allProjects = await this.listProjects(paseo);
       const allWorkspaces = await this.listWorkspaces(paseo);
       const allAgents = await this.listAgents(paseo);
+      if (this.disposed) return { ok: false, projects, workspaces, agents };
       const workspaceById = new Map(allWorkspaces.map((workspace) => [workspace.id, workspace]));
 
       for (const workspace of allWorkspaces) {
@@ -548,6 +561,7 @@ export class ChineseTitlesEngine {
 
       if (settings.autoNameProjects) {
         for (const project of allProjects) {
+          if (this.disposed) break;
           if (this.state.projects[project.projectId]?.status === "legacy") continue;
           if (isInsideDirectory(project.projectRootPath, helperDirectory())) {
             this.state.projects[project.projectId] = { status: "skipped", at: now() };
@@ -558,6 +572,7 @@ export class ChineseTitlesEngine {
       }
 
       for (const agent of allAgents) {
+        if (this.disposed) break;
         if (agent.background || isSubagent(agent) || isHelperAgent(agent) || isInsideDirectory(agent.cwd, helperDirectory())) continue;
         if (!agent.workspaceId || !agent.lastUserMessageAt) continue;
         // A reconcile scan has no turn id, so it may only make the first naming
@@ -570,8 +585,9 @@ export class ChineseTitlesEngine {
         if (before === "pending" && this.state.agents[agent.id]?.status !== "pending") agents += 1;
       }
 
-      if (settings.autoNameWorkspaces) await this.repairPlaceholderWorkspaces(paseo, settings, allAgents);
+      if (!this.disposed && settings.autoNameWorkspaces) await this.repairPlaceholderWorkspaces(paseo, settings, allAgents);
 
+      if (this.disposed) return { ok: false, projects, workspaces, agents };
       await saveState(this.state);
       return { ok: true, projects, workspaces, agents };
     } catch {
@@ -613,10 +629,12 @@ export class ChineseTitlesEngine {
   }
 
   private async ensureBaseline(paseo: PaseoApi, except?: { workspaceId?: string; agentId?: string }): Promise<void> {
-    if (!this.state || this.state.initialized) return;
+    if (!this.state || this.state.initialized || this.disposed) return;
     const projects = await this.listProjects(paseo);
     const workspaces = await this.listWorkspaces(paseo);
     const agents = await this.listAgents(paseo);
+    // The three reads above may outlive a switch-off; never seed or save then.
+    if (this.disposed) return;
     markBaseline(
       this.state,
       projects.map((project) => project.projectId),
@@ -667,7 +685,7 @@ export class ChineseTitlesEngine {
   }
 
   private async processProject(project: PaseoProject, settings: ChineseTitlesSettings, paseo: PaseoApi): Promise<boolean> {
-    if (!this.state || this.processingProjects.has(project.projectId)) return false;
+    if (!this.state || this.disposed || this.processingProjects.has(project.projectId)) return false;
     const existing = this.state.projects[project.projectId];
     if (existing && existing.status !== "pending" && existing.status !== "error") return false;
     if (project.projectCustomName?.trim()) {
@@ -676,9 +694,10 @@ export class ChineseTitlesEngine {
       return false;
     }
     this.processingProjects.add(project.projectId);
-    this.state.projects[project.projectId] = { status: "generating", at: now() };
-    await saveState(this.state);
     try {
+      this.state.projects[project.projectId] = { status: "generating", at: now() };
+      await saveState(this.state);
+      if (this.disposed) return false;
       const generated = await generateTitle(paseo, settings, {
         kind: "project",
         projectName: project.projectDisplayName,
@@ -686,19 +705,25 @@ export class ChineseTitlesEngine {
         projectId: project.projectId,
         maxChars: settings.projectMaxChars,
       });
+      // A stopped module must not rename after its model call resolves.
+      if (this.disposed) return false;
       // Re-read the original override immediately before the only write.
       const latest = (await this.listProjects(paseo)).find((entry) => entry.projectId === project.projectId);
+      if (this.disposed) return false;
       if (!latest || latest.projectCustomName?.trim()) {
         this.state.projects[project.projectId] = { status: "skipped", at: now() };
         return false;
       }
       const renamed = await renameProjectViaCli(settings, project.projectId, generated.title);
+      // The rename was already sent; always verify its real result, even if
+      // the module was stopped meanwhile. Only a live engine records state.
+      const verified = (await this.listProjects(paseo)).find((entry) => entry.projectId === project.projectId);
+      if (this.disposed) return false;
       if (!renamed.ok) {
         this.state.projects[project.projectId] = { status: "error", at: now(), error: renamed.failure ?? "failed" };
         console.warn("[paseo-chinese-titles] project rename CLI failed", { projectId: project.projectId, code: renamed.failure ?? "failed" });
         return false;
       }
-      const verified = (await this.listProjects(paseo)).find((entry) => entry.projectId === project.projectId);
       if (verified?.projectCustomName?.trim() !== generated.title) {
         this.state.projects[project.projectId] = { status: "error", at: now(), error: "verification_failed" };
         return false;
@@ -711,11 +736,13 @@ export class ChineseTitlesEngine {
       };
       return true;
     } catch {
-      this.state.projects[project.projectId] = { status: "error", at: now(), error: "internal_failed" };
+      if (!this.disposed) {
+        this.state.projects[project.projectId] = { status: "error", at: now(), error: "internal_failed" };
+      }
       return false;
     } finally {
       this.processingProjects.delete(project.projectId);
-      if (this.state) await saveState(this.state);
+      if (!this.disposed && this.state) await saveState(this.state);
     }
   }
 

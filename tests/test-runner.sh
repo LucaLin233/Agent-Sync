@@ -49,7 +49,8 @@ ROWS=('lint|smoke|echo lint:ran|1','eat|g1|cat >/dev/null; echo eat:ran|1','prob
       'unitbad|g2|cd tests && python3 -B -m unittest -v unitbad|0','slow|g3|sh -c "sleep 30"|0',
       'spawn|g4|python3 -B tests/spawn.py & exit 0|0','hold|g5|python3 -B tests/hold.py & exit 0|0',
       'test-paseo-observatory.py|g6|sh tests/probe.sh|0','catalog-server.mjs|g6|sh tests/probe.sh|0',
-      'probe2|g6|sh tests/probe.sh|0')
+      'probe2|g6|sh tests/probe.sh|0','eofrun|g7|exec sh tests/closeout.sh run 0.2|0',
+      'eofhold|g7|exec sh tests/closeout.sh hold 30|0')
 (FIX/'tests/long.sh').write_text(''.join('echo %s%s\n'%(m,c*200) for m,c in (('LONGHEAD','A'),('LONGMID','M'),('LONGTAIL','T'))))
 (FIX/'tests/unitdemo.py').write_text('''import unittest
 class T(unittest.TestCase):
@@ -80,6 +81,12 @@ time.sleep(1)
 os.kill(pid, signal.SIGKILL)
 os.waitpid(pid, 0)
 os._exit(0)
+''')
+# B04 夹具：关闭 stdout（EOF）后入口继续运行；旧实现 EOF 后阻塞 wait，TERM 不能停止。
+(FIX/'tests/closeout.sh').write_text('''#!/bin/sh
+exec 1>&- 2>&-
+echo "$$" > "ready-$1"
+exec sleep "$2"
 ''')
 # C01 夹具：leader 立即退出，孙进程持有 stdout 直到被信号停止（旧实现只有 select 空转 → 挂死）。
 (FIX/'tests/hold.py').write_text('''import json, os, signal, time
@@ -125,8 +132,24 @@ for label,args,stdin in (('未知组',('group','nope'),None),
                          ('未知模式',('nope',),None)):
     code,out=rt(*args,stdin=stdin)
     check('runner 拒绝%s（rc=2，未跑任何入口）'%label,code==2 and not ran(out),'rc=%d\n%s'%(code,out[-300:]))
+for label,args,stdin in (('逗号组含未知组',('group','g1,nope'),None),
+                         ('逗号组空项',('group','g1,,g2'),None),
+                         ('JSON select 逗号组含未知',('select',),'[["group","g1,nope"]]'),
+                         ('JSON select 逗号组空项',('select',),'[["group","g1,,g2"]]')):
+    code,out=rt(*args,stdin=stdin)
+    check('runner 拒绝%s（rc=2，建 WORK 前退出）'%label,
+          code==2 and not ran(out) and '==== WORK' not in out and 'BEGIN ' not in out,
+          'rc=%d\n%s'%(code,out[-300:]))
+code,out=rt('group','g2,g1,g2')
+check('runner 逗号组去重并保留登记顺序',
+      code==1 and ran(out)==['bad','eat','probe']
+      and out.index('BEGIN eat')<out.index('BEGIN probe')<out.index('BEGIN bad'),
+      'rc=%d\n%s'%(code,out[-400:]))
 code,out=rt('select-paths',stdin='tests/run-tests.sh\0tools/check-rules.py\0')
-check('select-paths：full 与定向组并存，且不受 PYTHONPATH 影响',code==0 and out.strip()=='[["full"], ["case", "test-link-install.py"], ["case", "plugin-deps.py"], ["group", "auth"], ["group", "identity"], ["group", "minis-verify"], ["group", "cchp"], ["case", "test-paseo-observatory.py"], ["case", "test-paseo-env-preflight.py"], ["case", "test-check-backup-archive.py"], ["case", "catalog-server.mjs"], ["case", "test-paseo-agent-setup.sh"], ["case", "test-paseo-tools.sh"], ["case", "sync-all.sh"], ["case", "test-runner.sh"], ["group", "gate"]]',out)
+doc=json.loads(out)
+check('select-paths：full 与 gate 并存，selector 去重且不受 PYTHONPATH 影响',
+      code==0 and ['full'] in doc and ['group','gate'] in doc
+      and len(doc)==len({tuple(s) for s in doc}),out)
 def expand(doc):
     got=set()
     for s in doc:
@@ -137,13 +160,33 @@ def expand(doc):
         else:got|={c[0] for c in REAL_CASES if c[1]==a}
     return got
 for pth in ('tests/run-tests.sh','tests/test_paths.py','.github/workflows/tests.yml'):
-    check('select：%s 展开全 %d 入口各一次'%(pth,len(names)),expand(P.select([pth]))==names,str(P.select([pth])))
+    check('select：%s 展开全部登记入口'%pth,expand(P.select([pth]))==names,str(P.select([pth])))
+# 用真实 runner 的 BEGIN 记录核每个登记入口只执行一次。
+manifest = ''.join('|'.join((row[0],row[1],'echo manifest:ran',row[3]))+'\n' for row in REAL_CASES)
+(FIX/'tests/run-tests.sh').write_text(RUNNER[:start]+"CASES='\n"+manifest+"'\n"+RUNNER[end:])
+shutil.copyfile(ROOT/'tests/plugin-deps.py',FIX/'tests/plugin-deps.py')
+(FIX/'plugin-bin').mkdir()
+for exe in ('node','npm'):
+    path=FIX/'plugin-bin'/exe
+    path.write_text('#!/bin/sh\necho 22.20.0\n')
+    path.chmod(0o755)
+code,out=rt('select',stdin=json.dumps(P.select(['tests/run-tests.sh'])),
+            env=dict(HOSTILE,PLUGIN_NODE_BIN=str(FIX/'plugin-bin')))
+begins=re.findall(r'^==== BEGIN (\S+) ',out,re.M)
+check('select：真实登记入口在 runner 内各执行一次',
+      code==0 and set(begins)==names and len(begins)==len(names),out[-400:])
+(FIX/'tests/run-tests.sh').write_text(FIXED)
 check('select：普通未映射正文只 smoke',P.select(['README.md'])==[['smoke']])
 check('select：插件源码只命中本插件',P.select(['tools/paseo-agent-setup/server/config.ts'])==[['smoke'],['case','test-paseo-agent-setup.sh']] and P.select(['tools/paseo-tools/client/web.ts'])==[['smoke'],['case','test-paseo-tools.sh']])
 check('select：插件 README、平台说明与运行端专题文档只 smoke',all(P.select([p])==[['smoke']] for p in ('tools/paseo-agent-setup/README.md','tools/paseo-tools/README.md','platforms/paseo/README.md','skills/luno-platform/references/runtime-host.md','skills/luno-platform/references/runtime-codex.md','skills/luno-platform/references/runtime-claude.md','skills/luno-platform/references/runtime-paseo.md')))
 check('select：目录适配器只命中 catalog，不误触 host',P.select(['platforms/paseo/codex-catalog/catalog-server.mjs'])==[['smoke'],['case','catalog-server.mjs']])
 check('select：真实 prompt 命中插件与 host 两个消费者',P.select(['prompt/LUNO.md'])==[['smoke'],['case','test-link-install.py'],['case','test-paseo-agent-setup.sh']])
 check('select：prompt 下非 LUNO 文件只命中安装器整目录复制',P.select(['prompt/OTHER.md'])==[['smoke'],['case','test-link-install.py']])
+check('select：luno-ops 入口变化命中 privacy',['case','test-redact.py'] in P.select(['skills/luno-ops/SKILL.md']))
+check('select：目标登记变化命中 sync-all 包内校验',['case','sync-all.sh'] in P.select(['tools/sync-targets.json']))
+entries=sorted(str(p.relative_to(ROOT)) for p in (ROOT/'skills').glob('*/SKILL.md'))
+check('select：技能入口变化命中 sync-all 包内校验',bool(entries) and all(['case','sync-all.sh'] in P.select([p]) for p in entries))
+check('select：混合路径去重保序',P.select(['skills/luno-ops/SKILL.md','tools/sync-targets.json','skills/luno-ops/SKILL.md'])==P.select(['skills/luno-ops/SKILL.md','tools/sync-targets.json']))
 check('select：实现变更保留正文直测并加 Minis 验收，测试改动只跑 body',
       P.select(['tools/body_contract.py'])==[['smoke'],['case','test-body-contract.py'],['case','test-minis-verify.py']]
       and P.select(['tests/test-body-contract.py'])==[['smoke'],['case','test-body-contract.py']])
@@ -164,8 +207,6 @@ check('select：退役的 lh 专项删除 diff 仍可选路且都落到 full',al
 try:P.select(['tests/nope.py']);ok=False
 except ValueError:ok=True
 check('select：未知 tests 路径拒绝',ok)
-code,out=rt('select-paths',stdin='tests/test-pack-skill-zip.py\0tests/test_paths.py\0')
-check('select-paths：重命名的旧新两路径都参与选路',code==0 and out.count('["full"]')==1 and '["group", "auth"]' in out,out)
 check('select-paths：无命中只给 smoke',P.select([])==[['smoke']])
 code,out=rt('select-paths',stdin='tests/unregistered.py\0')
 check('select-paths：未登记测试路径拒绝',code==2,out)
@@ -223,7 +264,11 @@ def ci(ev,pre=None,**kw):
                           capture_output=True,text=True,timeout=120)
 def plan(r):return [l[9:] for l in r.stdout.splitlines() if l.startswith('selector ')][-1]
 (R2/'tests').mkdir();shutil.copyfile(ROOT/'tests/test_paths.py',R2/'tests/test_paths.py')
-(R2/'tests/run-tests.sh').write_text('cat > selected.json\n')
+(R2/'tests/run-tests.sh').write_text(
+    'if [ "$1" = select-paths ]; then exec python3 -I -B tests/test_paths.py select-paths; fi\n'
+    'cat > selected.json\n')
+(R2/'tests/plugin-deps.py').write_text('import os,sys\nopen("deps-tools.txt","w").write(os.environ.get("PLUGIN_NODE_BIN",""))\nsys.stdin.read()\n')
+(R2/'.gitignore').write_text('selected.json\ndeps-tools.txt\n')
 g('init','-q','-b','main');(R2/'README.md').write_text('b\n');C1=cm('c1')
 (R2/'tools').mkdir(exist_ok=True);(R2/'tools/check-rules.py').write_text('g\n');C2=cm('c2')
 g('checkout','-q','-b','feat',C1);(R2/'skills/luno-core/references').mkdir(parents=True)
@@ -249,20 +294,69 @@ g('replace','-d',C1)
 for kw,label in ((dict(BASE_SHA=C2,HEAD_SHA=C3,MERGE_SHA='a'*40),'缺对象'),(dict(BEFORE_SHA='0'*40,AFTER_SHA=D2),'全零')):
     r=ci('push' if 'BEFORE_SHA' in kw else 'pull_request',**kw)
     check('CI：%s阻断且不得到成功 smoke'%label,r.returncode==2 and 'smoke' not in r.stdout and not (R2/'selected.json').exists(),r.stderr[-200:])
-# CI 插件依赖安装器：只给安装器子进程前置已解析的 Node/npm 目录，其它入口白名单不变。
-(R2/'tests/plugin-deps.py').write_text('import os,sys\nopen("deps-path.txt","w").write(os.environ.get("PATH",""))\nsys.stdin.read()\n')
+# CI 安装与运行沿用同一显式 Node/npm 目录，是否安装由安装器自行展开计划。
 (R2/'tools/paseo-tools/server').mkdir(parents=True,exist_ok=True)
 (R2/'tools/paseo-tools/server/probe.ts').write_text('x\n')
 g('add','tests/plugin-deps.py','tools/paseo-tools/server/probe.ts');g('commit','-q','-m','p');E1=g('rev-parse','HEAD')
 for extra,want in ((dict(PLUGIN_NODE_BIN='/opt/fake-node'),True),(dict(),False)):
-    (R2/'deps-path.txt').unlink(missing_ok=True)
+    (R2/'deps-tools.txt').unlink(missing_ok=True)
     r=ci('push',BEFORE_SHA=D2,AFTER_SHA=E1,**extra)
-    got=(R2/'deps-path.txt').read_text() if (R2/'deps-path.txt').exists() else ''
-    check('CI：插件安装器%s前置已解析 Node 目录'%('' if want else '未提供时'),r.returncode==0 and (got.startswith('/opt/fake-node:') if want else not got.startswith('/opt/fake-node')),r.stderr[-200:]+got[:80])
+    got=(R2/'deps-tools.txt').read_text()
+    check('CI：安装器保留显式工具目录%s'%('' if want else '的缺省状态'),
+          r.returncode==0 and got==('/opt/fake-node' if want else ''),r.stderr[-200:]+got)
+# B05：真实合成 Git rename，两个真实消费者不同，CI 的 --no-renames 两端均命中。
+g('checkout','-q','-b','rename-case',C1)
+(R2/'tools').mkdir(exist_ok=True)
+(R2/'tools/auth-call.py').write_text('same content\n' * 40)
+RN0=cm('rename base')
+g('mv','tools/auth-call.py','tools/minis-verify.py')
+RN1=cm('real rename')
+r=ci('push',BEFORE_SHA=RN0,AFTER_SHA=RN1)
+check('CI：真实 rename 下 --no-renames 两端都命中',
+      r.returncode==0 and ['case','test-auth-call.py'] in json.loads(plan(r))
+      and ['case','test-minis-verify.py'] in json.loads(plan(r)),
+      plan(r)+r.stderr[-200:])
+
+# 复用 Paseo 的实际 select 命令，观察 tracked 工作树选择器。
+select_command=json.loads((ROOT/'paseo.json').read_text())['scripts']['select']['command']
+def local_plan():
+    result=subprocess.run(['sh','-c',select_command],cwd=R2,env=G,capture_output=True,text=True)
+    assert result.returncode==0,result.stderr
+    return json.loads((R2/'selected.json').read_text())
+g('update-ref','refs/remotes/origin/main',RN0)
+g('checkout','-q','--detach',RN0)
+old=R2/'tools/auth-call.py'; new=R2/'tools/minis-verify.py'
+old.rename(new)
+check('本地 select：未跟踪的移动目标不命中，只选择已跟踪的源路径',
+      local_plan()==[['smoke'],['case','test-auth-call.py']])
+g('add','tools/minis-verify.py')
+check('本地 select：暂存的新增目标与未暂存的源删除均命中',
+      local_plan()==[['smoke'],['case','test-auth-call.py'],['case','test-minis-verify.py']])
+g('add','-u','tools/auth-call.py')
+check('本地 select：完整暂存的移动两端均命中',
+      local_plan()==[['smoke'],['case','test-auth-call.py'],['case','test-minis-verify.py']])
 
 # ── 收尾：正常/失败/TERM 都只观察夹具自建的精确路径，不扫 /tmp ──
 left=lambda:sorted(p.name for p in (FIX/'tmp').iterdir())
 check('清理：正常与失败轮均删本轮 WORK 根',not left(),str(left()))
+# B04：EOF 后入口仍在运行时，TERM 仍须停止本轮进程组并清理；自然退出恢复 rc0。
+code,out=rt('case','eofrun',timeout=15)
+check('runner：stdout EOF 后入口自然退出仍正常回收',code==0 and 'cleanup 完成' in out and not left(),'rc=%d\n%s'%(code,out[-300:]))
+p=subprocess.Popen(['sh','tests/run-tests.sh','case','eofhold'],cwd=str(FIX),env=HOSTILE,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+ready=FIX/'ready-hold'
+for _ in range(300):
+    if ready.exists() and ready.stat().st_size:break
+    time.sleep(0.02)
+entry_pid=int(ready.read_text())
+p.terminate()
+try:
+    o=p.communicate(timeout=8)[0].decode('utf-8','replace')
+    stopped=p.returncode==143 and 'cleanup 完成' in o and not left()
+except subprocess.TimeoutExpired:
+    os.kill(entry_pid,signal.SIGTERM)
+    o=p.communicate(timeout=8)[0].decode('utf-8','replace')
+    stopped=False
+check('runner：stdout EOF 后入口仍在运行时 TERM 停止进程组并清理',stopped,'rc=%d left=%s\n%s'%(p.returncode,left(),o[-400:]))
 p=subprocess.Popen(['sh','tests/run-tests.sh','case','slow'],cwd=str(FIX),env=HOSTILE,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
 time.sleep(3);p.terminate();o=p.communicate(timeout=120)[0].decode('utf-8','replace')
 check('清理：TERM 停本轮进程组、删根并以 143 退出',p.returncode==143 and not left() and 'cleanup 完成' in o,'rc=%d %s'%(p.returncode,left()))

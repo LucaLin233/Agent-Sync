@@ -77,6 +77,7 @@ const MESSAGES: Record<string, string> = {
   session_moved: "所选会话已移到其他工作区，未修改任何标题。",
   settings_unavailable: "设置不可用，请检查插件设置后重试。",
   internal_failed: "生成失败，请重试。",
+  state_save_failed: "本地状态保存失败。",
   provider_unavailable: "标题模型不可用，未修改原标题；检查插件设置里的 provider 后重试。",
   model_failed: "标题模型未返回可用结果，未修改原标题；可以重试。",
   helper_failed: "辅助会话本轮没有正常结束（报错或等待授权），未修改原标题；可以重试。",
@@ -259,7 +260,7 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
     };
   }, [theme, compact, running, selectedId, accent.action, accent.actionText]);
 
-  const applyResult = useCallback((result: RegenerateResultPayload) => {
+  const applyResult = useCallback((result: RegenerateResultPayload, scope?: Scope) => {
     if (result.status === "preview") {
       // A generation only proposes here. Nothing is written until the user
       // presses 应用标题, which is a separate RPC with no model call.
@@ -290,13 +291,24 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
         ...(result.coverage ? { coverage: coverageNote(result.coverage) } : {}),
       });
     } else if (result.status === "partial") {
+      const failedReason = MESSAGES[result.reason ?? ""] ?? "另一处未写入。";
+      const retryRemaining = workspace
+        ? "所选会话未更新，可只选「仅所选会话」重试。"
+        : "工作区未更新，可只选「仅工作区」重试。";
+      const message = result.reason === "state_save_failed"
+        ? `新标题为「${title}」。${writtenTargets(workspace, session)}已更新，本地状态保存失败。` +
+          (scope === "both" && workspace !== session ? retryRemaining : "")
+        : workspace && session
+          ? `新标题为「${title}」。工作区和所选会话都已更新，但本地状态保存失败。`
+          : workspace
+            ? `新标题为「${title}」。工作区已更新；所选会话未更新：${failedReason}可只选「仅所选会话」重试。`
+            : `新标题为「${title}」。所选会话已更新；工作区未更新：${failedReason}可只选「仅工作区」重试。`;
       setPhase({
         kind: "partial",
         title,
         workspace,
         session,
-        message: `新标题为「${title}」。${MESSAGES[result.reason ?? ""] ?? "另一处未写入。"}可选择范围后重试。` +
-          (result.coverage ? ` ${coverageNote(result.coverage)}` : ""),
+        message: message + (result.coverage ? ` ${coverageNote(result.coverage)}` : ""),
       });
     } else if (result.status === "busy") {
       setPhase({ kind: "busy" });
@@ -377,7 +389,7 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
           setPhase({ ...phase, draft, error: MESSAGES.invalid_title });
           return;
         }
-        applyResult(result);
+        applyResult(result, preview.scope);
         if (result.status === "done" || result.status === "partial") setRefreshKey((value) => value + 1);
       },
       () => {

@@ -152,6 +152,9 @@ case('包资源登记不能跨出所属包',1,'包资源不属于本包',
      lambda p:register(p,'luno-core','tools/sync-targets.json'))
 case('包资源登记形态损坏不能跳过',1,'包资源登记结构',
      lambda p:skill_obj(p,lambda o:o.__setitem__('resources',None)))
+def duplicate_skill_source(p):
+    registry(p,lambda d:d['objects'].append(dict(next(o for o in d['objects'] if o['type']=='skill'))))
+case('技能源重复不能静默覆盖',1,'技能源重复',duplicate_skill_source)
 def unregistered_skill(p):
     target=p/'skills/luno-new';target.mkdir()
     (target/'SKILL.md').write_text('---\nname: luno-new\n---\n正文\n')

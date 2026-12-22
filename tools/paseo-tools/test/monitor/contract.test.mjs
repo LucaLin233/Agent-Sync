@@ -206,3 +206,100 @@ test("an idle stop still ends the loop after the grace window", async () => {
     mock.timers.reset();
   }
 });
+
+test("a direct RPC pass invalidated by stopSampler commits no latest, history, disk or baseline", async () => {
+  await withLoop(async ({ control, readHostResources }) => {
+    const { __test } = await import("../../server/monitor/sample.ts");
+    const before = __test.state();
+    const pending = readHostResources({}, {});
+    await flush();
+    assert.equal(control.passes, 1);
+    // Stop while the first pass is still in flight.
+    const { stopSampler } = await import("../../server/monitor/sample.ts");
+    stopSampler();
+    control.settleAll();
+    const value = await pending;
+    assert.notEqual(value.sampledAt, "s1", "the stale pass is never returned as fresh");
+    assert.deepEqual(__test.state(), before, "no stale commit after the stop");
+  });
+});
+
+test("a loop pass invalidated by stopSampler does not resurrect latest or history", async () => {
+  mock.timers.enable({ apis: ["setTimeout"], now: 0 });
+  try {
+    await withLoop(async ({ control, readHostResources }) => {
+      const { __test, stopSampler } = await import("../../server/monitor/sample.ts");
+      const first = readHostResources({}, {});
+      await flush();
+      control.settleAll();
+      await first;
+      const committed = __test.state();
+      assert.equal(committed.latest, "s1");
+      // Let the chained loop start its own pass.
+      mock.timers.tick(2_000);
+      await flush();
+      assert.equal(control.passes, 2);
+      stopSampler();
+      control.settleAll();
+      await flush();
+      const after = __test.state();
+      assert.equal(after.latest, null, "stopped state stays cleared");
+      assert.deepEqual(after.history, [], "the old pass added no history point");
+      assert.equal(after.baseline, false, "the old pass left no baseline");
+      assert.equal(control.passes, 2, "the stale pass did not start another");
+    });
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a waiting direct RPC returns empty after stop even if a new generation publishes first", async () => {
+  mock.timers.enable({ apis: ["setTimeout"], now: 0 });
+  try {
+    await withLoop(async ({ control, readHostResources }) => {
+      const { stopSampler, __test } = await import("../../server/monitor/sample.ts");
+      // Loop pass in flight; a direct RPC waits on it.
+      const first = readHostResources({}, {});
+      await flush();
+      control.settleAll();
+      await first;
+      mock.timers.tick(2_000);
+      await flush();
+      assert.equal(control.passes, 2, "loop pass in flight");
+      control.advance(6_001);
+      let waiting = true;
+      const waiter = readHostResources({}, {}).then((value) => {
+        waiting = false;
+        return value;
+      });
+      await flush();
+      assert.equal(waiting, true, "the caller is waiting on the in-flight sample");
+      stopSampler();
+      control.settleAll();
+      await flush();
+      const fresh = readHostResources({}, {});
+      await flush();
+      assert.equal(control.passes, 3);
+      control.settleAll();
+      const value = await fresh;
+      assert.equal(value.sampledAt, "s3");
+      mock.timers.tick(50);
+      const abandoned = await waiter;
+      assert.equal(abandoned.cpuPercent, null, "the old caller gets an empty reading");
+      assert.notEqual(abandoned.sampledAt, "s3");
+      assert.equal(control.passes, 3, "the old caller starts no sample");
+      assert.equal(__test.loop().running, true);
+    });
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("tick itself refuses to commit when its generation predicate turns false", async () => {
+  const { __test, stopSampler } = await import("../../server/monitor/sample.ts");
+  stopSampler();
+  const before = __test.state();
+  const value = await __test.tick(() => false);
+  assert.equal(value, null);
+  assert.deepEqual(__test.state(), before, "no latest, history, disk or baseline from a stale tick");
+});

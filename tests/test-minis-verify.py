@@ -21,6 +21,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(os.path.dirname(HERE), "tools", "minis-verify.py")
 SOUL = "---\nname: Other\nicon: y\n---\nSOUL 正文\n"
+P_BODY = "SOUL 正文\n"
 SKILL1 = "---\nname: alpha\ndescription: d\n---\n正文\n"
 SKILL2 = SKILL1 + "更多\n"
 
@@ -173,12 +174,11 @@ class MinisVerify(unittest.TestCase):
         return path
 
     def body(self):
-        path = os.path.join(self.fx["repo"], "prompt/P.md")
-        return load_tool()._load_body().body_bytes(open(path, "rb").read()).decode("utf-8")
+        return P_BODY
 
     # 1 正常纵切片
     def test_live_slice_and_shapes(self):
-        proj = self.write_projection(projection(self.body(), "instructions body"))
+        proj = self.write_projection(projection(P_BODY, "instructions body"))
         rc, doc, text = self.run_tool(objects=("alpha", "prompt/P.md", "subagents/S.md"),
                                      projection_path=proj, real=True)
         self.assertEqual(rc, 0, doc["issues"])
@@ -196,7 +196,12 @@ class MinisVerify(unittest.TestCase):
         rc, doc, _text = self.run_tool(objects=("alpha",), real=True)
         self.assertEqual(rc, 0)
         self.assertEqual({c["object"] for c in doc["checks"]}, {"alpha"})
-        self.assertEqual(len(doc["checks"]), 9)
+        self.assertEqual({check["item"] for check in doc["checks"]}, {
+            'file:skills/alpha/SKILL.md', 'exec:skills/alpha/SKILL.md',
+            'file:skills/alpha/references/a.md', 'exec:skills/alpha/references/a.md',
+            'file:skills/alpha/references/empty.md', 'exec:skills/alpha/references/empty.md',
+            'file:skills/alpha/scripts/run.sh', 'exec:skills/alpha/scripts/run.sh', 'package-set',
+        })
 
     # 2 Git 历史与 pack
     def test_git_history_pack_and_missing(self):

@@ -209,3 +209,188 @@ test("入口把导入根固定在 Paseo home，导入与删除共用同一技能
   await rm(dir, { recursive: true, force: true });
   await rm(home, { recursive: true, force: true });
 });
+
+test("首次会话装配前等待已保存设置初始化，初读失败或非法时不回落默认配置", async () => {
+  const { mkdir, readFile, rm } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "paseo-init-home-"));
+  const dir = await mkdtemp(join(tmpdir(), "paseo-init-"));
+  const startup = join(dir, "startup.md");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你测试。");
+  await mkdir(join(home, "managed", "luno-core"), { recursive: true });
+  await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
+  const configPath = join(dir, "agent-setup.json");
+  await writeFile(configPath, JSON.stringify({
+    version: 1,
+    providers: ["codex-cchp"],
+    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed"), startupArtifact: startup },
+    mcp: { enabled: true, servers: {
+      plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
+    } },
+  }));
+  process.env.PASEO_AGENT_SETUP_CONFIG = configPath;
+  process.env.PASEO_HOME = home;
+
+  let releaseRead;
+  let readState;
+  const listeners = new Set();
+  const handlers = new Map();
+  const hooks = [];
+  const pendingRead = new Promise((resolve) => { releaseRead = () => resolve(readState); });
+  const settings = {
+    read: () => pendingRead,
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+  };
+  const server = {
+    registerSettings() { return settings; },
+    handle(contract, handler) { handlers.set(contract.name, handler); },
+    addHook(name, handler) { hooks.push([name, handler]); return () => {}; },
+  };
+  const cleanup = contribute(server);
+  const hook = hooks[0][1];
+  const request = () => ({ provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [], background: false, purpose: "interactive" });
+
+  try {
+    // 初读挂起时，首次会话等待而不是按默认配置装配 MCP。
+    const pending = hook({ request: request() });
+    const race = await Promise.race([
+      pending.then(() => "resolved"),
+      new Promise((resolve) => setTimeout(() => resolve("pending"), 20)),
+    ]);
+    assert.equal(race, "pending");
+    const exclusions = await Promise.race([
+      Promise.all([
+        hook({ request: { ...request(), purpose: "history" } }),
+        hook({ request: { ...request(), background: true } }),
+        hook({ request: { ...request(), provider: "other-provider" } }),
+      ]),
+      new Promise((resolve) => setImmediate(() => resolve("pending"))),
+    ]);
+    assert.deepEqual(exclusions, [undefined, undefined, undefined]);
+    readState = { status: "ready", revision: "r1", values: { servers: [{ id: "plain", enabled: false }] } };
+    releaseRead();
+    const out = await pending;
+    assert.equal(out, undefined, "保存为关闭后不再注入默认 MCP");
+
+    // 元数据也等待初始化并给出采用的保存值。
+    const meta = await handlers.get("setup-metadata")({});
+    assert.equal(meta.settings.servers[0].enabled, false);
+    assert.equal(meta.settingsError, null);
+    assert.equal(meta.settingsAvailable, true);
+
+    // 初读失败且无成功快照：hook 不调用 applySetup 默认配置。
+    const listeners2 = new Set();
+    const handlers2 = new Map();
+    const hooks2 = [];
+    const server2 = {
+      registerSettings() {
+        return {
+          read: async () => { throw new Error("private detail"); },
+          subscribe(listener) { listeners2.add(listener); return () => listeners2.delete(listener); },
+        };
+      },
+      handle(contract, handler) { handlers2.set(contract.name, handler); },
+      addHook(name, handler) { hooks2.push([name, handler]); return () => {}; },
+    };
+    const logged = [];
+    const originalError = console.error;
+    console.error = (...args) => logged.push(args.join(" "));
+    let cleanup2;
+    try {
+      cleanup2 = contribute(server2);
+      await assert.rejects(() => hooks2[0][1]({ request: request() }), { code: "settings_unavailable" });
+    } finally {
+      console.error = originalError;
+    }
+    assert.ok(logged.some((line) => line.includes("settings_read_failed")), "固定诊断码");
+    assert.equal(logged.some((line) => line.includes("private detail")), false, "不记录原始异常文本");
+    const metaFailed = await handlers2.get("setup-metadata")({});
+    assert.deepEqual(metaFailed.settings.servers.map((entry) => entry.id), ["plain"]);
+    assert.equal(metaFailed.settings.servers[0].enabled, true, "元数据仍按受信配置展示，未采用保存值");
+    assert.equal(metaFailed.settingsError, "settings_read_failed");
+    assert.equal(metaFailed.settingsAvailable, false);
+    // 未命中受管范围的请求保持原合同（不抛错、不装配）。
+    const unrelated = { ...request(), provider: "other-provider" };
+    assert.equal(await hooks2[0][1]({ request: unrelated }), undefined);
+    // 历史请求始终不处理。
+    assert.equal(await hooks2[0][1]({ request: { ...request(), purpose: "history" } }), undefined);
+    cleanup2();
+    cleanup();
+  } finally {
+    delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    delete process.env.PASEO_HOME;
+    await rm(dir, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("订阅新快照后迟到的初读成功或失败都不覆写有效值与状态", async () => {
+  const { mkdir, rm } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "paseo-race-home-"));
+  const dir = await mkdtemp(join(tmpdir(), "paseo-race-"));
+  const startup = join(dir, "startup.md");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你测试。");
+  await mkdir(join(home, "managed", "luno-core"), { recursive: true });
+  await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
+  const configPath = join(dir, "agent-setup.json");
+  await writeFile(configPath, JSON.stringify({
+    version: 1,
+    providers: ["codex-cchp"],
+    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed"), startupArtifact: startup },
+    mcp: { enabled: true, servers: {
+      plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
+    } },
+  }));
+  process.env.PASEO_AGENT_SETUP_CONFIG = configPath;
+  process.env.PASEO_HOME = home;
+
+  const listeners = new Set();
+  const handlers = new Map();
+  const hooks = [];
+  let releaseRead;
+  const settings = {
+    read: () => new Promise((resolve) => { releaseRead = resolve; }),
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+  };
+  const server = {
+    registerSettings() { return settings; },
+    handle(contract, handler) { handlers.set(contract.name, handler); },
+    addHook(name, handler) { hooks.push([name, handler]); return () => {}; },
+  };
+  const cleanup = contribute(server);
+  const hook = hooks[0][1];
+  const request = () => ({ provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [], background: false, purpose: "interactive" });
+
+  try {
+    // 订阅先推送新快照（MCP 关）。
+    for (const listener of listeners) {
+      await listener({ status: "ready", revision: "new", values: { servers: [{ id: "plain", enabled: false }] } });
+    }
+    // 迟到初读携带旧快照（MCP 开）与失败各一次，都不能覆写。
+    releaseRead({ status: "ready", revision: "old", values: { servers: [{ id: "plain", enabled: true }] } });
+    const out = await hook({ request: request() });
+    assert.equal(out, undefined, "新快照 MCP 关后不注入");
+    const meta = await handlers.get("setup-metadata")({});
+    assert.equal(meta.settings.servers[0].enabled, false);
+    assert.equal(meta.settingsError, null);
+    assert.equal(meta.settingsAvailable, true);
+
+    // 订阅再推送非法组合：保留上一有效快照（仍为 MCP 关），不改变值。
+    for (const listener of listeners) {
+      await listener({ status: "ready", revision: "bad", values: {
+        publicServers: [{ id: "pub", enabled: true, providers: ["codex-cchp"], url: "http://pub.example.invalid/mcp" }],
+      } });
+    }
+    const afterBad = await hook({ request: request() });
+    assert.equal(afterBad, undefined, "非法更新保留上一有效快照（MCP 关）");
+    const rejected = await handlers.get("setup-metadata")({});
+    assert.equal(rejected.settings.servers[0].enabled, false);
+    assert.equal(rejected.settingsRevision, "new");
+    assert.equal(rejected.settingsError, "settings_rejected");
+    cleanup();
+  } finally {
+    delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    delete process.env.PASEO_HOME;
+    await rm(dir, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});

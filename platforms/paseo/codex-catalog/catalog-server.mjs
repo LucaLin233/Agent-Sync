@@ -524,7 +524,7 @@ function startMetadata(metadata, deadline) {
   };
 }
 
-function extractIds(payload) {
+function extractIds(payload, allowIds = null) {
   let parsed;
   try {
     parsed = JSON.parse(payload);
@@ -538,6 +538,7 @@ function extractIds(payload) {
   for (const item of list) {
     const id = item && typeof item.id === 'string' ? item.id.trim() : '';
     if (!ID_RE.test(id) || seen.has(id)) continue;
+    if (allowIds && !allowIds.includes(id)) continue;
     seen.add(id);
     ids.push(id);
     if (ids.length >= CONFIG.limits.maxModels) break;
@@ -567,9 +568,9 @@ function startSupplement(route, token, deadline) {
         } catch {}
         return [];
       }
-      const ids = extractIds(await readLimited(response, CONFIG.limits.maxBodyBytes));
-      if (!ids) return [];
-      return ids.filter((id) => route.supplement.allowIds.includes(id));
+      const ids = extractIds(await readLimited(response, CONFIG.limits.maxBodyBytes),
+        route.supplement.allowIds);
+      return ids || [];
     } catch {
       return [];
     }

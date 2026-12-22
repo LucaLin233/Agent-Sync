@@ -23,7 +23,7 @@
 #   正文契约测试与实现直测 → body
 #   Surge 包内文件、登记或包态测试 → surge 包态
 #   Surge 脚本或脚本测试 → surge 脚本
-#   脱敏实现与读取模板 → privacy
+#   脱敏实现、读取模板与 luno-ops 入口 → privacy
 #   署名机械检查器、其测试与署名规则 → identity
 #   Minis 本端验收工具或工具测试 → minis-verify
 #   目录适配器源码、配置样例、说明或测试 → catalog
@@ -46,8 +46,8 @@
 #   运行器、选路表或 CI 测试 workflow → catalog 消费者
 #   运行器、选路表或 CI 测试 workflow → 插件（agent-setup）消费者
 #   运行器、选路表或 CI 测试 workflow → 插件（tools）消费者
-#   运行器、信号与选路回归 → runner
-#   按需包内校验（结构守卫＋技能包校验）与运行器变更 → 包内校验
+#   运行器、信号与本地选路回归 → runner
+#   按需包内校验（结构守卫＋技能包校验）、技能入口与运行器变更 → 包内校验
 #   运行器、选路表或 CI 测试 workflow → runner 消费者
 #   运行器与聚合入口 → full
 # <<<
@@ -104,6 +104,20 @@ pick() {  # pick KIND [ARG]：把一个选择器展开为用例名，每行一�
 
 want=' '
 add() {  # 选不到任何入口的选择器按用法错误处理，不当作“已跑”
+    if [ "$1" = group ]; then
+        list=${2:-}
+        case ",$list," in
+            *,,*) echo "组选择器含空项：${list:-<空>}" >&2; exit 2 ;;
+        esac
+        rest=$list
+        while [ -n "$rest" ]; do
+            case $rest in
+                *,*) g=${rest%%,*}; rest=${rest#*,} ;;
+                *) g=$rest; rest= ;;
+            esac
+            [ -n "$(pick group "$g")" ] || { echo "选择器未选中任何入口：group $g" >&2; exit 2; }
+        done
+    fi
     hit=$(pick "$@")
     [ -n "$hit" ] || { echo "选择器未选中任何入口：$*" >&2; exit 2; }
     for n in $hit; do
@@ -142,7 +156,6 @@ EOF
     -h|--help|help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
-
 command -v python3 >/dev/null 2>&1 || { echo "运行基础设施不可用：缺少 python3" >&2; exit 2; }
 # 监督段：独占 WORK 的创建/信号/清理与逐例原证都在这一个内联标准库进程里，不落持久日志。
 exec python3 -I -B - "$mode" "$arg" "$want" "$CASES" "$ROOT" <<'PYEOF'
@@ -407,12 +420,10 @@ def stop_own():
     return ok
 
 
-# CI 只在既有 runner-node 步骤里解析一次 Node 绝对路径，按既有变量名传入；
-# 目录适配器复用同一个变量，不改 workflow，也不放宽白名单里其它变量。
+# CI 的 runner-node 解析 Node 绝对路径；目录适配器沿用同一变量。
 NODE_ENTRIES = ('test-paseo-observatory.py', 'catalog-server.mjs')
 PLUGIN_ENTRIES = ('test-paseo-agent-setup.sh', 'test-paseo-tools.sh')
-# 插件入口只前置 CI 已解析并核实的 Node/npm 目录；目录缺失或不可执行时不加前缀，
-# 入口自身据本地 PATH 明确失败，不借系统 npm 的其它版本或登录态假绿。
+# 插件入口与安装器共用 require_tools，确认同一对 Node/npm。
 PLUGIN_BINDIR = None
 
 
@@ -426,9 +437,7 @@ def entry_env(name):
     其他入口用原白名单。
     """
     if name in PLUGIN_ENTRIES:
-        # 插件入口只前置 CI 已解析的 Node/npm 目录；未提供时不加前缀，由入口按本地 PATH 明确失败。
-        prefix = (PLUGIN_BINDIR + ':') if PLUGIN_BINDIR else ''
-        return dict(child_env, PATH=prefix + child_env['PATH'])
+        return dict(child_env, PATH=PLUGIN_BINDIR + ':' + child_env['PATH'])
     if name not in NODE_ENTRIES:
         return child_env
     node = os.environ.get('OBSERVATORY_TEST_NODE') or ''
@@ -448,19 +457,24 @@ def run_entry(cmd, name):
     ACTIVE.append(p)
     fd = p.stdout.fileno()
     chunks = []
+    eof = False
     while True:
         if STOP:
             halt(p)
             drain(p, chunks, 5)
             break
-        r, _, _ = select.select([fd], [], [], 0.2)
-        if r:
-            b = os.read(fd, 65536)
-            if not b:
-                break
-            chunks.append(b)
-            OUT.write(b)
-            OUT.flush()
+        if not eof:
+            r, _, _ = select.select([fd], [], [], 0.2)
+            if r:
+                b = os.read(fd, 65536)
+                if not b:
+                    eof = True
+                else:
+                    chunks.append(b)
+                    OUT.write(b)
+                    OUT.flush()
+        else:
+            time.sleep(0.05)
         if p.poll() is not None:
             # 入口已退出但后代仍持 stdout：先按本轮登记组确证停止，再限时读到 EOF；任一失败保留 WORK。
             if not confirm_stopped(p.pid, signal.SIGTERM):
@@ -586,13 +600,12 @@ try:
         _fd = os.open(_d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=RF1)
         os.close(_fd)
     child_env = build_child_env()
-    # 插件入口的 Node/npm 只取 CI 解析并核实的目录；缺失或不可执行时不加前缀，
-    # 让入口按本地 PATH 以「npm 不可用」失败，而不是借用未核实的系统 npm 登录态。
-    _pb = os.environ.get('PLUGIN_NODE_BIN') or ''
-    if (os.path.isabs(_pb) and os.path.isdir(_pb)
-            and all(os.path.isfile(os.path.join(_pb, x)) and os.access(os.path.join(_pb, x), os.X_OK)
-                    for x in ('node', 'npm'))):
-        PLUGIN_BINDIR = _pb
+    if any(row[0] in PLUGIN_ENTRIES for row in selected):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('plugin_deps', os.path.join(ROOT, 'tests/plugin-deps.py'))
+        deps = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(deps)
+        PLUGIN_BINDIR = deps.require_tools()
     emit_header()
     for name, grp, cmd, _full in selected:
         if STOP:

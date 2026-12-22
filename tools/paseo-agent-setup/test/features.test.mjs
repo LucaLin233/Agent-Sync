@@ -47,6 +47,27 @@ async function fixture() {
   return { root, base: baseWithImport, importedRoot, startup };
 }
 
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const TREE = "89abcdef0123456789abcdef0123456789abcdef";
+const COMMIT_URL = "https://api.github.com/repos/o/r/commits/main";
+const TREE_URL = `https://api.github.com/repos/o/r/git/trees/${TREE}?recursive=1`;
+const RAW_PREFIX = `https://raw.githubusercontent.com/o/r/${COMMIT}/`;
+
+function snapshotFetch(tree, files, commit = COMMIT) {
+  return async (input, options) => {
+    assert.equal(options.redirect, "error");
+    const url = String(input);
+    if (url === COMMIT_URL) return Response.json({ sha: commit, commit: { tree: { sha: TREE } } });
+    if (url === TREE_URL) return Response.json({ tree });
+    const prefix = `https://raw.githubusercontent.com/o/r/${commit}/`;
+    if (url.startsWith(prefix)) {
+      const path = decodeURIComponent(url.slice(prefix.length));
+      if (Object.hasOwn(files, path)) return new Response(files[path]);
+    }
+    return new Response("not found", { status: 404 });
+  };
+}
+
 test("四种开关组合：启动与索引互不读取，两开保持启动在前", async () => {
   const { root, base, startup } = await fixture();
   try {
@@ -183,19 +204,14 @@ test("通过公开 GitHub 目录导入时保留 references", async () => {
   const { root, importedRoot } = await fixture();
   const originalFetch = globalThis.fetch;
   try {
-    globalThis.fetch = async (input) => {
-      const url = String(input);
-      if (url === "https://api.github.com/repos/o/r/git/trees/main?recursive=1") {
-        return Response.json({ tree: [
-          { path: "skills/demo/SKILL.md", type: "blob", mode: "100644", size: 40 },
-          { path: "skills/demo/references", type: "tree", mode: "040000" },
-          { path: "skills/demo/references/guide.md", type: "blob", mode: "100644", size: 8 },
-        ] });
-      }
-      if (url.endsWith("/skills/demo/SKILL.md")) return new Response("---\nname: demo-skill\n---\n正文");
-      if (url.endsWith("/references/guide.md")) return new Response("资料");
-      return new Response("not found", { status: 404 });
-    };
+    globalThis.fetch = snapshotFetch([
+      { path: "skills/demo/SKILL.md", type: "blob", mode: "100644", size: 40 },
+      { path: "skills/demo/references", type: "tree", mode: "040000" },
+      { path: "skills/demo/references/guide.md", type: "blob", mode: "100644", size: 8 },
+    ], {
+      "skills/demo/SKILL.md": "---\nname: demo-skill\n---\n正文",
+      "skills/demo/references/guide.md": "资料",
+    });
     const result = await importSkill({ managedRoot: SKILLS, importedRoot,
       url: "https://github.com/o/r/tree/main/skills/demo" });
     assert.equal(result.name, "demo-skill");
@@ -226,9 +242,9 @@ test("导入失败或来源非法时不发布半包", async (t) => {
     for (const url of ["https://example.com/skill", "http://github.com/o/r/tree/main/x"]) {
       await assert.rejects(() => importSkill({ managedRoot: SKILLS, importedRoot, url }), { code: "skill_url_invalid" });
     }
-    globalThis.fetch = async () => Response.json({ tree: [
+    globalThis.fetch = snapshotFetch([
       { path: "skills/missing/references", type: "tree", mode: "040000" },
-    ] });
+    ], {});
     await assert.rejects(() => importSkill({ managedRoot: SKILLS, importedRoot,
       url: "https://github.com/o/r/tree/main/skills/missing" }), { code: "skill_md_missing" });
     assert.deepEqual((await readdir(importedRoot).catch(() => [])), [], "失败不留下技能或暂存目录");
@@ -243,14 +259,16 @@ test("导入同名拒绝，名称与受管技能冲突，成功后可以删除�
   const originalFetch = globalThis.fetch;
   try {
     const names = ["remove-skill"];
-    globalThis.fetch = async (input) => {
+    globalThis.fetch = async (input, options) => {
       const url = String(input);
-      if (url.startsWith("https://api.github.com/")) {
+      assert.equal(options.redirect, "error");
+      if (url === COMMIT_URL) return Response.json({ sha: COMMIT, commit: { tree: { sha: TREE } } });
+      if (url === TREE_URL) {
         return Response.json({ tree: [
           { path: "skills/x/SKILL.md", type: "blob", mode: "100644", size: 40 },
         ] });
       }
-      if (url.endsWith("/SKILL.md")) {
+      if (url.startsWith(RAW_PREFIX + "skills/x/SKILL.md")) {
         const name = names.shift() ?? "remove-skill";
         return new Response("---\nname: " + name + "\n---\n正文");
       }
@@ -278,16 +296,9 @@ test("停用已导入技能后索引不再列出该项", async () => {
   const { root, base, importedRoot } = await fixture();
   const originalFetch = globalThis.fetch;
   try {
-    globalThis.fetch = async (input) => {
-      const url = String(input);
-      if (url.startsWith("https://api.github.com/")) {
-        return Response.json({ tree: [
-          { path: "skills/x/SKILL.md", type: "blob", mode: "100644", size: 40 },
-        ] });
-      }
-      if (url.endsWith("/SKILL.md")) return new Response("---\nname: toggle-skill\n---\n正文");
-      return new Response("not found", { status: 404 });
-    };
+    globalThis.fetch = snapshotFetch([
+      { path: "skills/x/SKILL.md", type: "blob", mode: "100644", size: 40 },
+    ], { "skills/x/SKILL.md": "---\nname: toggle-skill\n---\n正文" });
     await importSkill({ managedRoot: SKILLS, importedRoot, url: "https://github.com/o/r/tree/main/skills/x" });
     const enabled = resolveSettings(base, { sharedEnabled: false, skillsEnabled: true }).config;
     assert.match((await applySetup(enabled, request(), noBridge)).appendSystemPrompt[0], /toggle-skill/);
@@ -342,21 +353,109 @@ test("skills.sh 用技能声明定位异名目录，并保留目录内容", asyn
       const url = String(input);
       assert.equal(options.redirect, "error");
       if (url === "https://api.github.com/repos/o/r") return Response.json({ default_branch: "release" });
-      if (url === "https://api.github.com/repos/o/r/git/trees/release?recursive=1") {
+      if (url === "https://api.github.com/repos/o/r/commits/release") {
+        return Response.json({ sha: COMMIT, commit: { tree: { sha: TREE } } });
+      }
+      if (url === TREE_URL) {
         return Response.json({ tree: [
           { path: "skills/different-directory/SKILL.md", type: "blob", mode: "100644", size: 50 },
           { path: "skills/different-directory/reference.md", type: "blob", mode: "100644", size: 5 },
         ] });
       }
-      if (url === "https://raw.githubusercontent.com/o/r/release/skills/different-directory/SKILL.md") {
+      if (url === RAW_PREFIX + "skills/different-directory/SKILL.md") {
         return new Response("---\nname: public-skill\n---\nTest");
       }
-      if (url.endsWith("/reference.md")) return new Response("guide");
+      if (url === RAW_PREFIX + "skills/different-directory/reference.md") return new Response("guide");
       throw new Error("Unexpected download URL");
     };
     const result = await importSkill({ managedRoot: SKILLS, importedRoot, url: "https://skills.sh/o/r/public-skill" });
     assert.equal(result.name, "public-skill");
     assert.equal(await readFile(join(result.path, "reference.md"), "utf8"), "guide");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("目录导入先解析提交与树，正文始终用提交 SHA 下载", async () => {
+  const { root, importedRoot } = await fixture();
+  const originalFetch = globalThis.fetch;
+  try {
+    const seen = [];
+    globalThis.fetch = async (input, options) => {
+      const url = String(input);
+      seen.push(url);
+      assert.equal(options.redirect, "error");
+      if (url === COMMIT_URL) return Response.json({ sha: COMMIT, commit: { tree: { sha: TREE } } });
+      if (url === TREE_URL) {
+        return Response.json({ tree: [
+          { path: "skills/demo/SKILL.md", type: "blob", mode: "100644", size: 40 },
+          { path: "skills/demo/guide.md", type: "blob", mode: "100644", size: 5 },
+        ] });
+      }
+      if (url === RAW_PREFIX + "skills/demo/SKILL.md") return new Response("---\nname: pinned-skill\n---\n正文");
+      if (url === RAW_PREFIX + "skills/demo/guide.md") return new Response("guide");
+      throw new Error("Unexpected download URL: " + url);
+    };
+    const result = await importSkill({ managedRoot: SKILLS, importedRoot,
+      url: "https://github.com/o/r/tree/main/skills/demo" });
+    assert.equal(result.name, "pinned-skill");
+    assert.deepEqual(seen.slice(0, 2), [COMMIT_URL, TREE_URL]);
+    assert.equal(seen.includes(`https://api.github.com/repos/o/r/git/trees/main?recursive=1`), false);
+    assert.equal(seen.some((url) => url.includes("/raw.githubusercontent.com/") && url.includes("/main/")), false);
+    assert.equal(await readFile(join(result.path, "guide.md"), "utf8"), "guide");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("固定提交 SHA 链接同样经 Get a Commit 解析树，再按该 SHA 下载正文", async () => {
+  const { root, importedRoot } = await fixture();
+  const originalFetch = globalThis.fetch;
+  try {
+    const seen = [];
+    globalThis.fetch = async (input, options) => {
+      const url = String(input);
+      seen.push(url);
+      assert.equal(options.redirect, "error");
+      if (url === `https://api.github.com/repos/o/r/commits/${COMMIT}`) {
+        return Response.json({ sha: COMMIT, commit: { tree: { sha: TREE } } });
+      }
+      if (url === TREE_URL) {
+        return Response.json({ tree: [
+          { path: "skills/demo/SKILL.md", type: "blob", mode: "100644", size: 40 },
+        ] });
+      }
+      if (url === RAW_PREFIX + "skills/demo/SKILL.md") {
+        return new Response("---\nname: sha-skill\n---\n正文");
+      }
+      throw new Error("Unexpected download URL: " + url);
+    };
+    const result = await importSkill({ managedRoot: SKILLS, importedRoot,
+      url: `https://github.com/o/r/tree/${COMMIT}/skills/demo` });
+    assert.equal(result.name, "sha-skill");
+    assert.deepEqual(seen.slice(0, 2), [
+      `https://api.github.com/repos/o/r/commits/${COMMIT}`,
+      TREE_URL,
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("目录包正文下载失败不留下半包", async () => {
+  const { root, importedRoot } = await fixture();
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = snapshotFetch([
+      { path: "skills/demo/SKILL.md", type: "blob", mode: "100644", size: 40 },
+      { path: "skills/demo/guide.md", type: "blob", mode: "100644", size: 5 },
+    ], { "skills/demo/SKILL.md": "---\nname: broken-skill\n---\n正文" });
+    await assert.rejects(() => importSkill({ managedRoot: SKILLS, importedRoot,
+      url: "https://github.com/o/r/tree/main/skills/demo" }), { code: "skill_download_failed" });
+    assert.deepEqual(await readdir(importedRoot).catch(() => []), [], "失败不留下技能或暂存目录");
   } finally {
     globalThis.fetch = originalFetch;
     await rm(root, { recursive: true, force: true });

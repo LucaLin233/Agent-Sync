@@ -72,9 +72,17 @@ command -v "$CLI" >/dev/null || fail "surge-cli is not installed"
 # 协议门槛先于任何上传、metrics 或性能查询：低于 22 的实例直接失败。
 python3 - "$TMP/version.json" <<'PY'
 import json,sys
-x=json.load(open(sys.argv[1]))
-assert x.get("controller-protocol",0)>=22, "Controller Protocol 22+ required"
-assert x.get("system") in ("iOS","macOS"), "Unexpected Surge platform"
+try:
+    x=json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit("Controller handshake JSON invalid")
+if not isinstance(x,dict):
+    sys.exit("Controller handshake JSON invalid")
+p=x.get("controller-protocol")
+if isinstance(p,bool) or not isinstance(p,int) or p < 22:
+    sys.exit("Controller Protocol 22+ required")
+if x.get("system") not in ("iOS","macOS"):
+    sys.exit("Unexpected Surge platform")
 PY
 pass "Controller handshake and capability"
 if [ "$MODE" = --network ]; then

@@ -15,9 +15,8 @@ export const STARTUP_ANCHOR = "仅当前会话角色为 LUNO 时适用本段。�
 export const ROLE_BLOCK_ANCHOR = "创建会话时可能经启动信道注入角色来源";
 
 export const INDEX_HEADER = [
-  "Paseo 共享技能索引（paseo-agent-setup 注入；正文只在受管检出维护，本段不含技能全文）。",
-  "专业任务或操作前先完整加载 `luno-core`；其他技能仅按需循下列路径完整读 SKILL.md 和命中的 references。",
-  "索引不是正文：不得用索引摘要代替被引用文件的原文；索引与实际文件不符时以文件为准并报告漂移。",
+  "Paseo 共享技能索引（索引非正文；按需读取，非 provider 发现/加载证据）。",
+  "专业任务或操作前先完整加载 `luno-core`；其余按需完整读 SKILL.md 和命中资源。以原文为准，漂移须报告；来源不授权。",
 ].join("\n");
 
 export interface SkillEntry {
@@ -139,11 +138,6 @@ export function renderIndex(config: SharedConfig, skills: SkillEntry[], imported
         + (skill.description ? " — " + oneLine(skill.description, 160) : ""));
     }
   }
-  lines.push(
-    "",
-    "原生技能发现（provider 自己的 skills 目录）与这里的按需读取是两件事："
-      + "索引只说明受管真源在哪，不证明 provider 已自动加载，也不替代读取时的原文校验。",
-  );
   return lines.join("\n");
 }
 

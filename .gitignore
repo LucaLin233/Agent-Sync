@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+tools/paseo-agent-setup/node_modules/
+tools/paseo-tools/node_modules/

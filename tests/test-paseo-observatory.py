@@ -9,6 +9,7 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -628,8 +629,12 @@ class WriteTest(Base):
         payload = json.loads(out)
         self.assertTrue(payload["verified"])
         self.assertEqual(payload["afterStatus"], "resolved")
-        methods = [c["method"] for c in self.calls()]
-        self.assertEqual(methods.count("observatory.insights.feedback"), 1)
+        calls = self.calls()
+        self.assertEqual([c["method"] for c in calls], [
+            "observatory.insights.report", "observatory.insights.feedback",
+            "observatory.insights.report"])
+        self.assertEqual([c["input"]["jobId"] for c in calls], ["job-1", "job-1", "job-1"])
+        self.assertEqual(calls[1]["input"]["findingId"], "f-1")
 
     def test_verify_fails_when_readback_not_applied(self):
         write_scenario(self.sdk, base_scenario(writeOutcome="ignore"))
@@ -640,8 +645,11 @@ class WriteTest(Base):
         self.assertFalse(payload["verified"])
         self.assertFalse(payload["ok"])
         # 回执不明只回读，不重写
-        methods = [c["method"] for c in self.calls()]
-        self.assertEqual(methods.count("observatory.insights.feedback"), 1)
+        calls = self.calls()
+        self.assertEqual([c["method"] for c in calls], [
+            "observatory.insights.report", "observatory.insights.feedback", "observatory.insights.report"])
+        self.assertEqual([c["input"]["jobId"] for c in calls], ["job-1"] * 3)
+        self.assertEqual(calls[1]["input"]["findingId"], "f-1")
 
     def test_write_throw_still_reads_back_without_rewrite(self):
         write_scenario(self.sdk, base_scenario(writeOutcome="throw"))
@@ -650,8 +658,32 @@ class WriteTest(Base):
         self.assertEqual(rc, M.RC_VERIFY, out)
         payload = json.loads(out)
         self.assertEqual(payload["writeState"], "unclear")
-        methods = [c["method"] for c in self.calls()]
-        self.assertEqual(methods.count("observatory.insights.feedback"), 1)
+        calls = self.calls()
+        self.assertEqual([c["method"] for c in calls], [
+            "observatory.insights.report", "observatory.insights.feedback",
+            "observatory.insights.report"])
+        self.assertEqual([c["input"]["jobId"] for c in calls], ["job-1", "job-1", "job-1"])
+        self.assertEqual(calls[1]["input"]["findingId"], "f-1")
+
+    def test_identity_failure_stops_readback(self):
+        write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+        original = M.run_bridge
+        methods = []
+        def spy(cli, target, server_id, rpc_calls, allow, timeout, node=None):
+            methods.extend(call[0] for call in rpc_calls)
+            if rpc_calls[0][0] == "observatory.insights.feedback":
+                raise M.Fail(M.RC_IDENTITY, "daemon_identity_mismatch")
+            return original(cli, target, server_id, rpc_calls, allow, timeout, node)
+        M.run_bridge = spy
+        try:
+            rc, out = self.run_tool("finding", "close", "--job-id", "job-1",
+                                    "--finding-id", "f-1", "--status", "resolved")
+        finally:
+            M.run_bridge = original
+        self.assertEqual(rc, M.RC_IDENTITY, out)
+        self.assertEqual(json.loads(out)["code"], "daemon_identity_mismatch")
+        self.assertEqual(methods, [
+            "observatory.insights.report", "observatory.insights.feedback"])
 
     def test_idempotent_when_already_in_target_state(self):
         scenario = base_scenario()
@@ -669,10 +701,14 @@ class WriteTest(Base):
 
     def test_close_needs_no_extra_confirm_flag(self):
         write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
-        rc, out = self.run_tool("finding", "close", "--job-id", "job-1",
-                                "--finding-id", "f-1", "--status", "resolved")
-        self.assertEqual(rc, M.RC_OK, out)
-        self.assertTrue(json.loads(out)["verified"])
+        proc = subprocess.run(
+            [sys.executable, "-B", str(TOOL), "--paseo-cli", self.cli,
+             "--target", "127.0.0.1:6767", "--server-id", "srv-synthetic",
+             "finding", "close", "--job-id", "job-1", "--finding-id", "f-1",
+             "--status", "resolved"],
+            env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, M.RC_OK, proc.stdout + proc.stderr)
+        self.assertTrue(json.loads(proc.stdout)["verified"])
 
     def test_missing_report_on_close_is_input_error_and_zero_write(self):
         scenario = base_scenario()
@@ -861,6 +897,23 @@ class InventoryTest(Base):
         self.assertEqual(payload["issues"], [])
         self.assertEqual([c["method"] for c in self.calls()].count(
             "observatory.insights.report"), 1)
+
+    def test_inventory_non_dict_job_is_issue_not_silently_complete(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.list"]["jobs"].append("raw-job-marker")
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("inventory")
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["ok"])
+        self.assertFalse(payload["complete"])
+        self.assertEqual(payload["code"], "inventory_incomplete")
+        self.assertEqual(payload["issues"], [{"kind": "finding", "code": "job_entry_invalid"}])
+        self.assertNotIn("raw-job-marker", out)
+        self.assertEqual(payload["command"], "inventory")
+        self.assertEqual(payload["findings"]["read"], 1)
+        self.assertEqual(payload["findings"]["entries"], 6)
+        self.assertEqual(payload["suggestions"]["read"], 1)
 
     def test_batch_timeout_stops_with_issue_and_zero_write(self):
         scenario = base_scenario()

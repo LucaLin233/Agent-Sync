@@ -146,6 +146,16 @@ def list_keys():
     raw_keys = d.get("keys")
     if not isinstance(raw_keys, list):
         diag("bad_shape", 3, "action=listProviderKeyPage cli_rc=0")
+    # 空 id 拒绝是脚本构造单对象作用域 provider_key:<id> 的执行前置；
+    # 固定官方 OpenAPI ProviderKeyView 只声明 id 为 string，并未说非空。
+    for k in raw_keys:
+        if not isinstance(k, dict):
+            diag("bad_shape", 3, "action=listProviderKeyPage cli_rc=0")
+        if (not isinstance(k.get("id"), str) or not k.get("id")
+                or not isinstance(k.get("name"), str)
+                or isinstance(k.get("priority"), bool) or not isinstance(k.get("priority"), int)
+                or not isinstance(k.get("status"), str)):
+            diag("bad_shape", 3, "action=listProviderKeyPage cli_rc=0")
     keys, skipped = skip_revoked(raw_keys)
     if skipped:
         print("跳过已撤销 key %d 个（revoked_at 非空或 status=revoked）。" % skipped)
@@ -335,7 +345,7 @@ def apply_all(rows, dry_run):
 
 
 def self_test():
-    global read_state, write_one
+    global api, read_state, write_one
 
     def k(i, p, n, s="active"):
         return {"id": i, "priority": p, "name": n, "status": s}
@@ -529,6 +539,44 @@ def self_test():
     check("执行错误无退出码时固定类别",
           code == 3 and "command_error" in err and "cli_rc=" not in err
           and "synthetic-boom" not in out + err)
+
+    old_api = api
+    expected_bad_shape = "错误[bad_shape] 退出码=3 action=listProviderKeyPage cli_rc=0\n"
+    try:
+        api = lambda args, body=None, run=subprocess.run: {"data": {"keys": [
+            {"id": "k1", "priority": 11, "name": "A", "status": "active"}, "raw-key-marker"]}}
+        code, out, err = capture(list_keys)
+        check("列表混合坏项固定 bad_shape 且不跳过",
+              code == 3 and out == "" and err == expected_bad_shape
+              and "raw-key-marker" not in out and "Traceback" not in err)
+        api = lambda args, body=None, run=subprocess.run: {"data": {"keys": [
+            {"id": "k1", "priority": 11, "name": "A", "status": "active"},
+            {"id": "k2", "name": "B", "status": "active"}]}}
+        code, out, err = capture(list_keys)
+        check("列表缺必要字段固定 bad_shape",
+              code == 3 and out == "" and err == expected_bad_shape
+              and "Traceback" not in err)
+        for label, item in (
+                ("空 ID", {"id": "", "priority": 11, "name": "A", "status": "active"}),
+                ("布尔 priority=True", {"id": "k1", "priority": True, "name": "A", "status": "active"}),
+                ("布尔 priority=False", {"id": "k1", "priority": False, "name": "A", "status": "active"})):
+            api = lambda args, body=None, run=subprocess.run, item=item: {"data": {"keys": [item]}}
+            code, out, err = capture(list_keys)
+            check("列表拒绝 %s 固定 bad_shape" % label,
+                  code == 3 and out == "" and err == expected_bad_shape
+                  and "Traceback" not in err)
+        api = lambda args, body=None, run=subprocess.run: {"data": {"keys": [
+            {"id": "k1", "priority": 11, "name": "", "status": "active"}]}}
+        got = list_keys()
+        check("列表空 name 合法", len(got) == 1 and got[0]["id"] == "k1" and got[0]["name"] == "")
+        api = lambda args, body=None, run=subprocess.run: {"data": {"keys": [
+            {"id": "k2", "priority": 12, "name": "B", "status": "active"},
+            {"id": "k1", "priority": 11, "name": "A", "status": "active"}]}}
+        got = list_keys()
+        check("列表合法项仍按优先级和名称排序",
+              [k["id"] for k in got] == ["k1", "k2"])
+    finally:
+        api = old_api
 
     # 写：非零、坏 JSON、失败包都先回读，达到期望才继续；未达期望以 3 停止。
     old_read, old_write = read_state, write_one

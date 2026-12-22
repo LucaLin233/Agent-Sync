@@ -4,17 +4,20 @@
 
 ## 现查资料
 
-仅查官网公开功能或行为且不依赖 CLI 或规范时，直接查下列官网文档和发布说明，不执行本机命令。其余 CCHP 任务先完整核读下列来源的官方技能入口和命中资源。官方示例按本文件的安全、授权和实例操作约定采用。
+仅查官网公开功能或行为且不依赖 CLI 或规范时，直接查官网文档和发布说明，不执行本机命令。其余 CCHP 任务先完整读 `references/cchp.md`〈CLI 与规范取证〉，再完整核读其中指定的官方技能入口和命中资源。官方示例按本文件的安全、授权和实例操作约定采用。
 
 官方的脱敏输出不替代总控的源头投影：按 schema、字段名、类型和元数据先确认非秘密白名单，嵌套字段也要限定；未知 data、审计 payload、规则值和 status 身份字段不得直接展示或先全量落盘再脱敏。分别捕获 stdout、stderr 和退出码。
 
+- 产品行为查[官网文档](https://cch-plus.com/zh-CN/docs/cli)与[发布说明](https://cch-plus.com/zh-CN/release-notes)。确需 CLI 且本端安全和缓存写入授权允许时，可用 `cchp docs` 检索或阅读，引用公开原文。其他情形直读官网。只向官方公开站点发送公开术语或已知公开 URL，不得外发秘密、实例地址、内部 ID、内部字段值或请求内容。公开查询不运行 `status` 或 `login`。
+- 实例版本、权限、生效值及其来源，只能在当次授权范围内取证；官网、发布说明和本机 schema 均不证明实例状态。
+
+## CLI 与规范取证
+
 - 需要官方技能原文时，先用当前环境的 `cchp version` 核 CLI 与内置规范标识；`spec.tag` 为空时，记录 `spec.commit`，结合匹配发行的官方说明核定规范来源，不据空标签判定规范缺失或推断服务端版本。再查 `cchp skill show --help`，支持时用 `cchp skill show` 完整读取内置入口，按入口的相对路径以 `cchp skill show --file <相对路径>` 读取命中资源。具体命令与参数查该子命令的 `--help`，本机内置操作契约查 `cchp schema <operationId>`。读取原文不安装技能；已核发行的具体标识与文件比对记录见仓库 skills-sources.md〈cchp〉。
 - CLI 缺失、版本无法核实、子命令不支持、原文不全或不能安全执行时，已核本机 CLI 版本的，从 [CCHP 官方 CLI 发行页](https://github.com/CCH-HQ/cchp-cli/releases) 定位匹配发行，核对标签对应的提交后读取该提交的官方技能入口及命中资源。无可核本机 CLI 版本时，直接完整读取 [v0.2.5 固定提交的官方技能入口](https://raw.githubusercontent.com/CCH-HQ/cchp-cli/4279ea17d41017841b656562a7de4b2be5ab38fd/skills/cchp/SKILL.md)，并沿该入口的相对链接读取同一提交的命中资源。远端原文仅作官方资料，本机命令、内置契约和实例状态须分别核实。所需原文仍不可得时，只停依赖项。
-- 产品行为查[官网文档](https://cch-plus.com/zh-CN/docs/cli)与[发布说明](https://cch-plus.com/zh-CN/release-notes)。确需 CLI 且本端安全和缓存写入授权允许时，可用 `cchp docs` 检索或阅读，引用公开原文。其他情形直读官网。只向官方公开站点发送公开术语或已知公开 URL，不得外发秘密、实例地址、内部 ID、内部字段值或请求内容。公开查询不运行 `status` 或 `login`。
 - CLI 资料查询从最外层使用无凭据的最小白名单，不读保存登录态。对有启动探测的版本，显式设 `CCHP_CREDENTIAL_STORE=file` 以跳过钥匙串探测。2026-11-23 在 Linux amd64 实测，不提供 `HOME` 或 `XDG_*` 时，显式设 `CCHP_CONFIG_DIR=/dev/null`、`CCHP_CACHE_DIR=/dev/null` 后，v0.2.0 与 v0.2.1 的 `version`、`schema` 均成功，v0.2.1 缺前两项会启动即报找不到配置或缓存目录。v0.2.1 的纯帮助、`skill show` 及 5 个引用文件也已在无凭据模式核对。2026-11-27 同法核对了 v0.2.2 的 `version`、`schema`、纯帮助、`skill show` 及 5 个引用文件；2026-12-04 同法核对了 v0.2.5 的同一组命令，内置规范为 v1.0.18。只对已确认无需真实目录的离线命令使用 `/dev/null`，`docs`、`cache` 和实际更新按各自目录、写入及授权要求处理。
 - `update --check --json` 只做公开版本检查，实际执行更新仍需授权。v0.2.1 在本机 direct 安装、2026-11-23 Linux amd64 实测退出 0，`check_only` 为 true、`updated` 为 false；`install_method` 为 `direct` 仅是该安装端的识别结果，不外推到其他安装方式。
 - CLI v0.2.4 起普通身份查询走 `getAccountWhoami`（`GET /api/account/whoami`），仅该请求返回 404 时回退旧服的 `getWhoami`；401/403 不回退，按认证或权限问题处理。
-- 实例版本、权限、生效值及其来源，只能在当次授权范围内取证；官网、发布说明和本机 schema 均不证明实例状态。
 
 <a id="branch-cchp-common"></a>
 <!-- BEGIN cchp-common -->

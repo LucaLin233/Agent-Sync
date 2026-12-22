@@ -20,8 +20,7 @@ import {
   readLoadAverage,
   readLocalDisks,
   readMacMemory,
-  readMemory,
-  readMemoryDetail,
+  readMemoryWithDetail,
   readNetDev,
   readProcStatCpu,
   readPsiMemory,
@@ -112,7 +111,7 @@ let ticking = false;
 let loopGeneration = 0;
 let lastDemandMono = 0;
 /** The pass used by the loop and direct reads; tests substitute a controlled one. */
-type SamplePass = () => Promise<HostResources | null>;
+type SamplePass = (isCurrent?: () => boolean) => Promise<HostResources | null>;
 let samplePass: SamplePass = tick;
 
 async function readCpu(): Promise<{ source: "proc" | "os"; times: CpuTimes } | null> {
@@ -134,18 +133,17 @@ async function readDaemonProcess(): Promise<{ pid: number; ticks: number; startT
   return readProcess(DAEMON_PID).catch(() => null);
 }
 
-async function readMemorySnapshot(): Promise<{ totalBytes: number; availableBytes: number | null; basis: "available" | "free" }> {
-  if (process.platform === "linux") {
-    const memory = await readMemory().catch(() => null);
-    if (memory) return { ...memory, basis: "available" };
-  }
-  if (process.platform === "darwin") {
-    const mac = await readMacMemory().catch(() => null);
-    if (mac?.usedBytes != null) {
-      // Activity Monitor's Memory Used: app + wired + compressor. Cache is
-      // reported separately, never folded into the used figure.
-      return { totalBytes: os.totalmem(), availableBytes: Math.max(0, os.totalmem() - mac.usedBytes), basis: "available" };
-    }
+type MacMemory = Awaited<ReturnType<typeof readMacMemory>>;
+
+function memorySnapshot(
+  linux: Awaited<ReturnType<typeof readMemoryWithDetail>> | null,
+  mac: MacMemory,
+): { totalBytes: number; availableBytes: number | null; basis: "available" | "free" } {
+  if (linux) return { totalBytes: linux.totalBytes, availableBytes: linux.availableBytes, basis: "available" };
+  if (mac?.usedBytes != null) {
+    // Activity Monitor's Memory Used: app + wired + compressor. Cache is
+    // reported separately, never folded into the used figure.
+    return { totalBytes: os.totalmem(), availableBytes: Math.max(0, os.totalmem() - mac.usedBytes), basis: "available" };
   }
   return { totalBytes: os.totalmem(), availableBytes: os.freemem(), basis: "free" };
 }
@@ -155,8 +153,8 @@ async function readMemorySnapshot(): Promise<{ totalBytes: number; availableByte
  * 2 s fast path never repeats a statfs. If a refresh fails, the previous rows
  * and root figure are reused rather than dropped; the flags say they are old.
  */
-async function refreshDisks(nowMono: number): Promise<DiskState> {
-  if (diskState && nowMono - diskState.atMono < DISK_MS) return diskState;
+async function refreshDisks(nowMono: number): Promise<{ disks: DiskState; changed: boolean }> {
+  if (diskState && nowMono - diskState.atMono < DISK_MS) return { disks: diskState, changed: false };
   const [entries, root] = await Promise.all([
     readLocalDisks().catch(() => null),
     readSystemDisk().catch(() => null),
@@ -169,8 +167,7 @@ async function refreshDisks(nowMono: number): Promise<DiskState> {
     root: root ?? diskState?.root ?? null,
     rootIsStale: root === null && diskState?.root != null,
   };
-  diskState = next;
-  return next;
+  return { disks: next, changed: true };
 }
 
 /** Aggregate disk figure with an explicit scope; the root fallback is labelled. */
@@ -186,22 +183,30 @@ function diskTotalValue(disks: DiskState): HostResources["diskTotal"] {
 }
 
 /** One pass over every counter. Returns null only if even CPU failed outright. */
-async function tick(): Promise<HostResources | null> {
+async function tick(isCurrent: () => boolean = () => true): Promise<HostResources | null> {
   const startedMono = monotonicMs();
   const firstCpu = await readCpu();
   const firstProcess = await readDaemonProcess();
-  const memory = await readMemorySnapshot();
-  const memoryDetail = process.platform === "linux" ? await readMemoryDetail().catch(() => null) : null;
+  // One meminfo read on Linux feeds both the main figure and its detail; one
+  // macOS read feeds the used figure and the cached/pressure fields.
+  const linuxMemory = process.platform === "linux" ? await readMemoryWithDetail().catch(() => null) : null;
+  const mac = process.platform === "darwin" ? await readMacMemory().catch(() => null) : null;
+  const memory = memorySnapshot(linuxMemory, mac);
+  const memoryDetail = linuxMemory?.detail ?? null;
   // PSI is optional: a kernel without CONFIG_PSI, a hidden file or a permission
   // error yields null and must never affect the rest of the sample.
   const memoryWaitPercent = process.platform === "linux" ? await readPsiMemory().catch(() => null) : null;
-  // One macOS read feeds both the used figure and the cached/pressure fields.
-  const mac = process.platform === "darwin" ? await readMacMemory().catch(() => null) : null;
   // Failures stay isolated per collector: no counter can null out another.
   const network = await readNetDev().catch(() => null);
   const uptimeSeconds = await readUptime().catch(() => null);
   const loadAverage = await readLoadAverage().catch(() => null);
-  const disks = await refreshDisks(startedMono);
+  const diskRefresh = await refreshDisks(startedMono);
+  // A stop/restart may have happened during any of the reads above. The stale
+  // pass must not touch diskState, history or baseline.
+  if (!isCurrent()) return null;
+  if (diskRefresh.changed) diskState = diskRefresh.disks;
+  const disks = diskRefresh.disks;
+  let nextHistory: HistoryPoint[] | null = null;
 
   const record = (previous: CounterBaseline | null, cpu: typeof firstCpu, daemon: typeof firstProcess): HostResources | null => {
     const atMono = monotonicMs();
@@ -260,7 +265,7 @@ async function tick(): Promise<HostResources | null> {
           ]
         : null;
 
-    history = pushBounded(
+    const appended = pushBounded(
       history,
       {
         at: new Date().toISOString(),
@@ -276,7 +281,7 @@ async function tick(): Promise<HostResources | null> {
     // Drop points outside the three-minute window as well as by count, so a
     // resume after an idle stop cannot splice old points onto the new curve.
     const cutoff = Date.now() - HISTORY_WINDOW_MS;
-    history = history.filter((point) => Date.parse(point.at) >= cutoff);
+    nextHistory = appended.filter((point) => Date.parse(point.at) >= cutoff);
 
     return {
       sampledAt: new Date().toISOString(),
@@ -312,7 +317,7 @@ async function tick(): Promise<HostResources | null> {
           : null,
       memoryPressure: mac?.pressure ?? null,
       memoryWaitPercent,
-      history: { intervalMs, samples: history.slice() },
+      history: { intervalMs, samples: nextHistory.slice() },
       process: processValue,
     };
   };
@@ -323,6 +328,7 @@ async function tick(): Promise<HostResources | null> {
     await new Promise((resolve) => setTimeout(resolve, PRIME_MS));
     const secondCpu = await readCpu();
     const secondProcess = await readDaemonProcess();
+    if (!isCurrent()) return null;
     const value = record(
       {
         source: firstCpu.source,
@@ -337,6 +343,8 @@ async function tick(): Promise<HostResources | null> {
       secondProcess,
     );
     const stored = secondCpu ?? firstCpu;
+    if (!isCurrent()) return null;
+    if (nextHistory) history = nextHistory;
     baseline = {
       source: stored.source,
       times: stored.times,
@@ -350,6 +358,8 @@ async function tick(): Promise<HostResources | null> {
   }
 
   const value = record(baseline, firstCpu, firstProcess);
+  if (!isCurrent()) return null;
+  if (nextHistory) history = nextHistory;
   if (firstCpu) {
     baseline = {
       source: firstCpu.source,
@@ -399,11 +409,13 @@ function scheduleNext(generation: number): void {
       return;
     }
     ticking = true;
+    const passGeneration = generation;
+    const isCurrent = () => running && passGeneration === loopGeneration;
     try {
-      const value = await samplePass();
+      const value = await samplePass(isCurrent);
       // A sampler stopped or restarted while this pass ran must not resurrect
       // the payload, and its chain must not arm a second timer.
-      if (value && running && generation === loopGeneration) {
+      if (value && isCurrent()) {
         latest = value;
         latestMono = monotonicMs();
       }
@@ -464,26 +476,33 @@ export function stopSampler(): void {
 export async function readHostResources(_input: unknown, _context: PluginHandlerContext): Promise<HostResources> {
   lastDemandMono = monotonicMs();
   ensureLoop();
+  const generation = loopGeneration;
   // Serve the shared payload only while it is current; after an idle stop it is
   // stale, so the caller waits for a fresh pass instead of seeing old numbers.
   if (latest && monotonicMs() - latestMono <= maxDeltaMs()) return latest;
   // First caller waits for the initial pass instead of inventing an empty one.
-  // Only a caller that actually waited may reuse that pass's payload: a stale
-  // payload left by an idle stop must fall through to a fresh pass.
-  if (ticking) {
-    while (ticking) await new Promise((resolve) => setTimeout(resolve, 50));
-    if (latest) return latest;
+  // Re-check the generation on every wake-up: a stop/restart while waiting
+  // makes this caller stale too, so it abandons instead of publishing the old
+  // pass or starting a pass for a stopped module.
+  while (ticking) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // A stale waiter must never receive a payload from the new generation.
+    if (generation !== loopGeneration) return emptyReading();
   }
+  // The pass we waited for may have produced a current payload.
+  if (latest && monotonicMs() - latestMono <= maxDeltaMs()) return latest;
   ticking = true;
+  const isCurrent = () => generation === loopGeneration;
   try {
-    const value = await samplePass();
-    if (value) {
+    const value = await samplePass(isCurrent);
+    if (value && isCurrent()) {
       latest = value;
       latestMono = monotonicMs();
     }
   } finally {
     ticking = false;
   }
+  if (generation !== loopGeneration) return emptyReading();
   return latest ?? emptyReading();
 }
 
@@ -530,5 +549,14 @@ export const __test = {
   /** The loop's observable state, without touching the daemon or the host. */
   loop(): { running: boolean; timer: boolean } {
     return { running, timer: loopTimer !== null };
+  },
+  /** The shared sampler's committed state, for stale-pass assertions. */
+  state(): { latest: string | null; history: string[]; baseline: boolean; diskAtMono: number | null } {
+    return {
+      latest: latest?.sampledAt ?? null,
+      history: history.map((point) => point.at),
+      baseline: baseline !== null,
+      diskAtMono: diskState?.atMono ?? null,
+    };
   },
 };

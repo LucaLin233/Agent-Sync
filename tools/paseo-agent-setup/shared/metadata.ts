@@ -19,7 +19,7 @@ const serverView = z.object({
   command: z.string().nullable(),
   /** 该服务原本许可的 provider；设置里的绑定只能取其子集。 */
   allowedProviders: z.array(z.string()),
-  /** 固定为只可改开关与 provider 绑定；目标、变量、命令都由受信配置决定。 */
+  /** 界面只可改开关；目标、变量、命令、provider 绑定都由受信配置决定。 */
   editable: z.object({ enabled: z.boolean(), providers: z.boolean(), target: z.boolean() }),
 });
 
@@ -49,6 +49,12 @@ export const setupMetadataSchema = z.object({
   settings: settingsView,
   /** 服务端实际忽略的客户端条目，界面照实反馈。 */
   ignored: z.array(z.object({ id: z.string(), reason: z.string() })),
+  /** 设置初始化或更新失败时的固定诊断码；null 表示当前有效。 */
+  settingsError: z.string().nullable().optional(),
+  /** 是否已有成功采用的设置快照；false 时元数据只是受信配置视图。 */
+  settingsAvailable: z.boolean().optional(),
+  /** 服务端实际采用的设置 revision；无有效快照时为 null。 */
+  settingsRevision: z.string().nullable().optional(),
   shared: z.object({
     enabled: z.boolean(),
     includeSkillIndex: z.boolean(),
@@ -111,6 +117,6 @@ export function emptyMetadata(): SetupMetadata {
 
 export const setupMetadataRpc = defineRpc({
   name: "setup-metadata",
-  input: z.object({}),
+  input: z.object({ reload: z.boolean().optional() }),
   output: setupMetadataSchema,
 });
