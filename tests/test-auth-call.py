@@ -72,7 +72,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(names, ['GH_TOKEN'])
         req = op.calls[0]
         self.assertEqual(req.get_header("Authorization"), "bearer " + TOKEN)
-        self.assertEqual(req.full_url, A.GRAPHQL_URL)
+        self.assertEqual(req.full_url, 'https://api.github.com/graphql')
         self.assertEqual(req.get_method(), 'POST')
         self.assertEqual(json.loads(req.data)['variables'], dict(owner='owner', name='repo', number=7))
         self.assertEqual(set(json.loads(req.data)), {'query', 'variables'})

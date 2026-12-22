@@ -293,8 +293,8 @@ class FamilyTest(Base):
         cases = []
         for name, mail in FAMILIES:
             pair = (name, mail)
-            cases.append((name + ' author', pair, pair, 'subject\n', 0, ()))
-            cases.append((name + ' committer', pair, pair, 'subject\n', 0, ()))
+            cases.append((name + ' author', pair, FORGE, 'subject\n', 0, ()))
+            cases.append((name + ' committer', FORGE, pair, 'subject\n', 0, ()))
             cases.append((name + ' coauthor', FORGE, FORGE,
                           'subject\n\nCo-authored-by: %s <%s>\n' % pair, 0, ()))
         self.batch(cases)
@@ -502,6 +502,20 @@ class RulesTest(Base):
         for kw in values:
             with self.subTest(**kw):
                 self.verdict(self.run_rules(rule_text(**kw)), 2, '形态非法')
+
+    def test_default_rules_entry_positive_and_negative(self):
+        # 默认入口按仓库根定位 skills/luno-core/references/review.md；缺文件失败，补齐规则后通过。
+        base, head = self.repo.line()
+        proc = call_tool(['--base', base, '--head', head], self.repo.dir)
+        self.verdict(proc, 2, '规则文件不可读')
+        target = self.repo.dir / 'skills/luno-core/references/review.md'
+        target.parent.mkdir(parents=True)
+        target.write_bytes((ROOT / 'skills/luno-core/references/review.md').read_bytes())
+        proc = self.repo.run(base, head, rules=False, process=True)
+        self.verdict(proc, 0, '通过')
+        _base, bad = self.repo.line(author=OTHER)
+        proc = self.repo.run(_base, bad, rules=False, process=True)
+        self.verdict(proc, 1, 'author')
 
     def test_rule_change_takes_effect(self):  # 真实子进程：守住 0／1 退出码与 stdout 的进程边界
         self.verdict(self.run_rules(process=True), 0, '通过')

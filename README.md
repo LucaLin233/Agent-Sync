@@ -311,7 +311,9 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 用法、选路及白名单环境见 `tests/run-tests.sh` 头部与实现；准入和成本见 `skills/luno-core/references/test-authoring.md`。结构守卫退出码见 `tools/check-rules.py` 头部；测试将任何非零记为失败，`sync-all.sh` 只阻断 rc=1/3。结构通过不代替行为审查。
 
-仓库根的 `paseo.json` `select` 以 `git merge-base origin/main HEAD` 为基线，对当前 Git 工作树的 tracked diff（`--no-renames --no-ext-diff --no-textconv -z`）选路，因此未提交的已跟踪修改也会命中；新增文件必须先 `git add` 才会进入该 diff，CI 仍按已提交的 B→M 差分选路。
+仓库根的 `paseo.json` `select` 以 `git merge-base origin/main HEAD` 为基线，对当前 Git 工作树的 tracked diff（`--no-renames --no-ext-diff --no-textconv -z`）选路，因此未提交的已跟踪修改和已暂存新增也会命中；普通未跟踪文件及仅移动未跟踪文件不进入该 diff，CI 仍按已提交的 B→M 差分选路。
+
+选路覆盖技能入口的脱敏与包内校验消费者。组选择器逐项拒绝未知组和空项，测试入口按登记顺序去重执行。入口关闭输出后，运行器仍能响应中断并停止其进程组。CI 安装器统一展开插件选择计划，安装与测试共用 `PLUGIN_NODE_BIN` 指定的 Node/npm 目录。未指定时解析 PATH 中 Node 的同目录 npm，缺工具或版本不支持即失败。本地测试继续使用预装依赖。
 
 CI（`.github/workflows/tests.yml`）只用一个 job 和一个 `selected` 步骤，选路表与测试都取受测 checkout：`pull_request` 以事件 base 为 B、merge 提交为 M，显式检出 M 后核 HEAD=M 且 M 的双亲恰为 [B, head]，取 `git diff B M` 并测试 M（base 自己前进不算 PR 变化，冲突 PR 无合并结果）；`push` 取 before→after。事件值经 env 传入并校验事件名与 40 位 hex，diff 以 NUL bytes 经 `select-paths` 内存串接，缺对象、全零或上游失败都阻断，不静默 fetch、不以空树或 full 兜底。运行器、选路表或该 workflow 变更命中所有把 runner 当消费者的组，与 full 取并集后为登记表展开的全部入口各跑一次；普通未映射正文仍只跑 smoke。
 

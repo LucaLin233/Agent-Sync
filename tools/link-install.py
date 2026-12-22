@@ -236,7 +236,7 @@ ROLE_SOURCE_BODY_HEAD = (
 ROLE_SOURCE_BODY_TAIL = (
     "同样须在开始任务前完整读取并遵循对应的已部署受管原文。"
     "角色为 LUNO 且已注入完整形态时，下文标为仅 LUNO 适用的职责段与注入段相同，只适用一次。"
-    "LENS、FORGE 按其角色原文的加载义务执行；LUNO 仍按本文件原规则，仅专业任务或操作前按需加载 `luno-core`。"
+    "LENS、FORGE 按其角色原文的加载义务执行。"
     "LENS 原文位于 `{lens}`，FORGE 原文位于 `{forge}`。"
     "角色不授予权限，也不作为独立资格证据。\n\n"
 )

@@ -851,6 +851,7 @@ module.main(sys.argv[2:])
                 "test-paseo-agent-setup.sh|plugin-agent-setup|echo setup:ran|0\n")
         (tests / "run-tests.sh").write_text(runner[:start] + "CASES='\n" + rows + "'\n" + runner[end:])
         shutil.copyfile(ROOT / "tests/test_paths.py", tests / "test_paths.py")
+        shutil.copyfile(ROOT / "tests/plugin-deps.py", tests / "plugin-deps.py")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         command = json.loads((ROOT / "paseo.json").read_text())["scripts"]["select"]["command"]
 
@@ -869,6 +870,21 @@ module.main(sys.argv[2:])
         self.assertEqual(ran(), {"smoke", "host", "setup"})
         self.git("add", "tools/link-install.py")
         self.assertEqual(ran(), {"smoke", "host", "setup"})
+        # 本地政策是 tracked-only：普通未跟踪不进入选路，新增已暂存进入；仅移动未跟踪仍不进入。
+        self.git("reset", "-q", "HEAD", "tools/link-install.py")
+        self.git("checkout", "--", "tools/link-install.py")
+        self.assertEqual(ran(), {"smoke"})
+        extra = self.checkout / "prompt/OTHER.md"
+        extra.write_text("untracked\n", encoding="utf-8")
+        self.assertEqual(ran(), {"smoke"})
+        self.git("add", "prompt/OTHER.md")
+        self.assertEqual(ran(), {"smoke", "host"})
+        self.git("reset", "-q", "HEAD", "prompt/OTHER.md")
+        extra.unlink()
+        moved = self.checkout / "prompt/MOVE1.md"
+        moved.write_text("move untracked\n", encoding="utf-8")
+        moved.rename(self.checkout / "prompt/MOVE2.md")
+        self.assertEqual(ran(), {"smoke"})
 
 
     PASEO_SOURCE = ("--ends", "codex", "--codex-global-source", "paseo-append-system-prompt")
@@ -1020,9 +1036,15 @@ module.main(sys.argv[2:])
                 value = values[gateway + "-" + role]
                 self.assertEqual(value, "受管会话角色：" + role.upper() + "。\n\n" + body)
                 self.assertEqual(value, value.strip())
-        # LUNO 只取职责段：不带 SOUL 前言，也不带后续段落。
-        self.assertTrue(values["cchp-luno"].endswith("用户指定只对指定对象和阶段有效。"))
-        self.assertNotIn("LUNO｜", values["cchp-luno"])
+        # LUNO 只取职责段：不带 SOUL 前言，也不带后续段落；边界从源文件现算，不钉死措辞。
+        luno_raw = (self.checkout / "prompt/LUNO.md").read_text()
+        start = luno_raw.index("你是 LUNO，")
+        end = luno_raw.find("\n\n", start)
+        self.assertGreater(start, 0)
+        self.assertGreater(end, start)
+        self.assertTrue(values["cchp-luno"].startswith("受管会话角色：LUNO。\n\n你是 LUNO，"))
+        self.assertNotIn(luno_raw[:start].strip(), values["cchp-luno"])
+        self.assertNotIn(luno_raw[end:].strip(), values["cchp-luno"])
 
     def test_profile_prompt_values_trim_outside_and_keep_inner_bytes(self):
         # Paseo 在配置边界 trim：源文件首尾空白按同口径去掉，内部字节与源文件保持原样。
