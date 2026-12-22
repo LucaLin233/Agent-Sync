@@ -1,4 +1,4 @@
-分支：http-api、http-sections。读法见 luno-core 入口〈加载〉。
+分支：http-api、http-probes、http-sections。后两者均以 http-api 为共同前置。读法见 luno-core 入口〈加载〉。
 
 <a id="branch-http-api"></a>
 <!-- BEGIN http-api -->
@@ -18,6 +18,13 @@ HTTP API 仍须满足入口的实例、认证、平台和版本门槛：默认�
 
 分节读取、编辑、恢复，以及相关方案和判断之前，完整读 `references/http-api.md`〔分支 http-sections〕，并按其中要求读 `references/command-reference.md`〔分支 platform-compatibility〕；缺失就停止依赖它的部分。
 
+测未配置节点、使用描述符助手或查询 Metrics 前，另完整读 `references/http-api.md`〔分支 http-probes〕。
+<!-- END http-api -->
+
+<a id="branch-http-probes"></a>
+<!-- BEGIN http-probes -->
+先完整读 `references/http-api.md`〔分支 http-api〕。
+
 ## 用 `policy-descriptor` 测未配置的节点
 
 `POST /v1/policies/test` 只接受已配置的策略名。想不动 Profile 测新节点，可以执行一个 cron 脚本，让它的 `$httpClient` 请求带一条完整的 Surge 策略行作为 `policy-descriptor`（**优先于** `policy`）。它会发真实请求，不修改 Profile 不等于没有副作用。用自带的助手（`<技能根>` 按 `luno-platform`〈运行端〉当前端〈技能根〉）：
@@ -30,7 +37,7 @@ python3 <技能根>/scripts/test_policy_descriptor.py \
 - **描述符含密码或 PSK**：经 stdin 送一行（`--descriptor-file -`），不落盘、不进 shell history、不写进 Profile。它只引用任务已授权、执行环境已注入的指定变量，缺失就停；不接受聊天里粘贴的秘密，不读凭据文件。`--descriptor-file <path>` 是脚本能力，不是获准的来源。
 - 助手只从 `SURGE_API_KEY` 读 key，调用 `/v1/scripting/evaluate`，报告探针的状态、响应体、延迟和错误，**不打印描述符**。
 - **目标实例**：指向用户当次授权连接的实例时，用单条命令的环境赋值 `SURGE_HTTP_API_BASE=http://<trusted-host>:6171`，不持久化，不静默换主机。只接受 HTTP(S)，拒绝 URL 里的 userinfo；主机不在 `127.0.0.1`、`localhost`、`::1` 这个精确名单里时，还要在同一条命令里设置 `SURGE_ALLOW_REMOTE=1`。这个开关只在获得目标连接的当次授权后设置；环境里已有的 base 或开关不等于授权。
-- 解释探针失败之前先按〈引擎状态预检〉预检：Suspend 是通用的网络诊断考虑，不是 `policy-descriptor` 特有的限制。
+- 解释探针失败之前先按 http-api〈引擎状态预检〉预检：Suspend 是通用的网络诊断考虑，不是 `policy-descriptor` 特有的限制。
 
 ## Metrics（iOS 5.22.0+）
 
@@ -41,7 +48,7 @@ python3 <技能根>/scripts/surge_ios.py metrics
 ```
 
 2026-09-02 在正式版 iOS 5.22.0 build 3830 上实测过这个端点（不代表当前版本）。流量计数器在引擎重启时归零。Prometheus 用 `x-key` 查询参数抓取时，这个 key 不得进入聊天、日志或共享配置。
-<!-- END http-api -->
+<!-- END http-probes -->
 
 <a id="branch-http-sections"></a>
 <!-- BEGIN http-sections -->

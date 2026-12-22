@@ -17,7 +17,7 @@ description: 当前运行端（Minis、宿主端 Codex、Claude Code 及 paseo�
 - Codex 或 Claude Code 端检索或写入宿主经验日志，或对其规划、审查前，另完整读取 `references/runtime-host.md`〔分支 host-memory〕。
 - Claude Code 端的安装器安装、同步、`CLAUDE.md` 渲染或角色启动核验前，另完整读取 `references/runtime-claude.md`〔分支 claude-install〕。
 - Codex 或 Claude Code 端通过 Paseo 派发、追问、处理子代理审批或核验角色前，完整读取 `references/runtime-paseo.md`〔分支 paseo-dispatch〕。
-- Paseo 的查询、管理、配置或恢复前，完整读取 `references/runtime-paseo.md`〔分支 paseo-operations〕。观测台任务另完整读取 `references/runtime-paseo.md`〔分支 paseo-observatory〕。
+- 派发所需的 Profile、provider 和原任务状态查询按派发分支及其前置，不因此加载产品管理规则。另做 Paseo 的查询、管理、配置或恢复前，完整读取 `references/runtime-paseo.md`〔分支 paseo-operations〕。观测台任务另完整读取 `references/runtime-paseo.md`〔分支 paseo-observatory〕。
 - Paseo 场景要交付或比较明确画板/可视化草图、线框、原型，或迭代已有画板时，完整读取 `references/runtime-paseo.md`〔分支 paseo-operations〕；纯文字方案取舍和按定稿实现不触发。
 - 接续 Paseo 主会话前，完整读取 `references/runtime-paseo.md`〔分支 paseo-resume〕。涉及子代理操作时同时读取〔分支 paseo-dispatch〕。
 
@@ -31,7 +31,7 @@ description: 当前运行端（Minis、宿主端 Codex、Claude Code 及 paseo�
 ## 管理产品
 
 - Minis 配置或运行时任务，完整读 `references/minis.md`〔分支 minis〕。
-- 仅查 CCHP 公开功能、文档或离线 CLI 帮助时，完整读取 `references/cchp.md`〈现查资料〉，不走管理面。其余 CCHP 任务（含实例、操作建议、部署、认证、写入、副作用判断或范围不明）完整读取 `references/cchp.md` 全文。
+- 仅查 CCHP 公开功能、文档或离线 CLI 帮助，不涉及实例、操作建议或副作用判断时，完整读取 `references/cchp.md`〈现查资料〉，不走管理面。其余 CCHP 任务（含部署、认证和写入）先完整读取 `references/cchp.md`〔分支 cchp-common〕及其指定分节；范围不明读全文。
 
 跨产品取并集。
 
