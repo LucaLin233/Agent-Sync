@@ -31,7 +31,7 @@ description: 当前运行端（Minis、宿主端 Codex、Claude Code 及 paseo�
 ## 管理产品
 
 - Minis 配置或运行时任务，完整读 `references/minis.md`〔分支 minis〕。
-- CCHP 功能、公开文档、CLI 用法或控制面任务，完整读 `references/cchp.md`。仅查公开资料不走管理面。
+- 仅查 CCHP 公开功能、文档或离线 CLI 帮助时，完整读取 `references/cchp.md`〈现查资料〉，不走管理面。其余 CCHP 任务（含实例、操作建议、部署、认证、写入、副作用判断或范围不明）完整读取 `references/cchp.md` 全文。
 
 跨产品取并集。
 

@@ -98,9 +98,17 @@ REQUIRED_READS = (
     ('skills/luno-platform/references/runtime-paseo.md',
      '两分支均与 `references/runtime-paseo.md`〔分支 paseo-dispatch〕及〈共同前置〉合读。'),
     ('skills/luno-platform/references/runtime-paseo.md',
+     'paseo-long、paseo-heartbeat、paseo-follow 也由 paseo-dispatch 触发，均与该分支及〈共同前置〉合读。'),
+    ('skills/luno-platform/references/runtime-paseo.md',
      '定位工作区或项目、登记或克隆主检出、创建工作区或核验新工作区前，先完整读取 `references/runtime-paseo.md`〔分支 paseo-workspace〕。'),
     ('skills/luno-platform/references/runtime-paseo.md',
-     '选择或使用 SDK 角色入口、按 SDK 角色验收取证或恢复该类派发前，先完整读取 `references/runtime-paseo.md`〔分支 paseo-sdk〕。'))
+     '选择或使用 SDK 角色入口、按 SDK 角色验收取证或恢复该类派发前，先完整读取 `references/runtime-paseo.md`〔分支 paseo-sdk〕。'),
+    ('skills/luno-platform/references/runtime-paseo.md',
+     '预计审查或长时任务会跨越较大的上下文窗口时，创建会话前完整读取 `references/runtime-paseo.md`〔分支 paseo-long〕。'),
+    ('skills/luno-platform/references/runtime-paseo.md',
+     '父轮将结束且届时若仍无通知就需要检查时，先完整读取 `references/runtime-paseo.md`〔分支 paseo-heartbeat〕，再决定是否安排检查；未确认调度不承诺后台复查。'),
+    ('skills/luno-platform/references/runtime-paseo.md',
+     '追问、纠偏、续派或处理子会话断流、不透明回包、投递或执行状态不明前，完整读取 `references/runtime-paseo.md`〔分支 paseo-follow〕。先核原会话、投递和实际执行，未核清不得重发或重派。'))
 # 合并资源的分支指针：`references/x.md`〔分支 y〕或 [文字](x.md#branch-y)；目标须有锚点及 BEGIN/END 定界。
 BRANCH_PTR_RE = re.compile(r'`?((?:luno-[a-z0-9-]+/)?references/[A-Za-z0-9_./-]+\.md)`?〔分支 ([A-Za-z0-9_-]+)〕')
 BRANCH_LINK_RE = re.compile(r'\]\(([A-Za-z0-9_.-]+\.md)#branch-([A-Za-z0-9_-]+)\)')
