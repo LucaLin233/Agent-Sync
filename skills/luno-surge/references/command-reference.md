@@ -1,4 +1,24 @@
-分支：command-reference、command-observation、command-network、command-inspection、command-mutation、command-automation、command-environment、output-safety、controller-cli、platform-compatibility、diagnostics、diagnostics-coredevice。读法见 luno-core 入口〈加载〉。
+分支：engine-check、profile-config、command-reference、command-observation、command-network、command-inspection、command-mutation、command-automation、command-environment、output-safety、controller-cli、platform-compatibility、diagnostics、diagnostics-coredevice。读法见 luno-core 入口〈加载〉。
+
+<a id="branch-engine-check"></a>
+<!-- BEGIN engine-check -->
+## 实例预检与异常
+
+按入口 §2 触发。先用已核实且能在源头限定非秘密字段的入口核对当前实例的引擎、VPN 和 Suspend 状态；没有这样的入口时，请用户在 Surge 界面核对并报告必要状态，不先完整读取 `environment` 或 `status` 再过滤。遇到 EOF 或超时后重新核对；切换策略、模块或功能之前，先确认目标存在。
+
+Controller 或 API 能响应，不等于引擎在正常处理流量：要核对 Suspend 和 VPN/引擎状态，不假定暂停字段的名字；证据不够就标「未确认」，请用户看界面。EOF 或超时也不能证明是暂停、节点、凭据或目标的故障；不要自行恢复、重启、换模式或换实例。获准后重读状态再试，仍失败再依次查路由、DNS、节点和目标；不默认全量读取 `dump policy`、日志或 Profile。
+<!-- END engine-check -->
+
+<a id="branch-profile-config"></a>
+<!-- BEGIN profile-config -->
+## 配置核对与交付
+
+逐项核对：section 和行语法、选项、最低版本和平台、策略和策略组成员、hostname 引用（MITM、Rewrite、Script）、远程资源格式、规则顺序和 `FINAL`、DNS 循环和绕过、模块的 `%APPEND%`/`%INSERT%`、脚本的 `$done()` 路径，以及有没有无关的数据收集。
+
+改动要最小并保持原有的路由意图，交付完整文件或精确定位的 patch。模块语法与参数按官方 [Module](https://manual.nssurge.com/profile/module.md)；本仓库约定参数名带 `<面板名>_` 前缀。模块保持单一目的、可逆，说明覆盖、插入或追加及前提条件；多值参数用 `|` 避免默认值中的逗号。没有 Controller 时的验证流程：导入或应用 → 查 parser warning → 复现 → 在请求查看器核对命中的规则和策略；交付时附验证和回滚方法。
+
+模块只推到用户自有的 `LucaLin233/Proxy` 源：推送前完整读 `luno-ops/references/github.md`，凭据不进 argv；Git 推送只在总控及 GitHub 分支的秘密来源窄例外条件满足时执行。推送和发布分别核授权，以远端回读为准，CDN 延迟不算成功。
+<!-- END profile-config -->
 
 <a id="branch-command-reference"></a>
 <!-- BEGIN command-reference -->
@@ -300,7 +320,7 @@ External Controller 是以 CRLF 分隔的命令和结果流：
 <!-- BEGIN diagnostics -->
 # Surge 按需诊断
 
-只在实际排查对应功能时读取，并先按入口 §2 做完引擎状态预检。命令语法、key-path 和响应字段先按 [共同前置与任务目录](command-reference.md#branch-command-reference) 完整读取命中分支，协议门槛和平台限制以 [平台与协议门槛](command-reference.md#branch-platform-compatibility) 为准。这里只写 Surge 特有的行为，不用其他代理软件的语法代替。
+按入口触发读取；实际排查前按入口 §2 做完引擎状态预检。纯文档、离线帮助不连接实例。命令语法、key-path 和响应字段先按 [共同前置与任务目录](command-reference.md#branch-command-reference) 完整读取命中分支，协议门槛和平台限制以 [平台与协议门槛](command-reference.md#branch-platform-compatibility) 为准。这里只写 Surge 特有的行为，不用其他代理软件的语法代替。
 
 ## 流量与多帧输出
 
