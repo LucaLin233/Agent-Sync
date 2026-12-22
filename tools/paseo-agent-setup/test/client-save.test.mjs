@@ -75,3 +75,33 @@ test("保存前错误走返回错误，不以同步异常冒泡", () => {
   assert.equal(long.payload, null);
   assert.match(long.error, /超过受信配置的 65536 字节上限/);
 });
+
+test("共享正文长度按规范化 payload 的 UTF-8 字节计算，覆盖中文与 emoji", () => {
+  const limited = structuredClone(meta);
+  limited.shared.maxStartupBytes = 6;
+  // 两个汉字 = 6 bytes，通过；三个汉字 = 9 bytes，拒绝。
+  const ok = prepareSave({ draft: draft(), meta: limited, promptDraft: "汉字" });
+  assert.equal(ok.error, null);
+  const tooLong = prepareSave({ draft: draft(), meta: limited, promptDraft: "汉字字" });
+  assert.equal(tooLong.payload, null);
+  assert.match(tooLong.error, /超过受信配置的 6 字节上限/);
+  // 两个 emoji = 8 bytes（各 4 bytes），不能按 2 个字符放行。
+  const emoji = prepareSave({ draft: draft(), meta: limited, promptDraft: "😀😀" });
+  assert.equal(emoji.payload, null);
+  // 空白规范化为空串，不因超长草稿误拒。
+  const blank = prepareSave({ draft: draft(), meta: limited, promptDraft: "   " });
+  assert.equal(blank.error, null);
+  assert.equal(blank.payload.sharedPrompt, "");
+  // 与受信默认正文相同也规范化为空串，不受上限影响。
+  const defaultDraft = prepareSave({ draft: draft(), meta: limited, promptDraft: limited.shared.startup.defaultText });
+  assert.equal(defaultDraft.error, null);
+  assert.equal(defaultDraft.payload.sharedPrompt, "");
+});
+
+test("UTF-8 计长把孤立代理项按 3 bytes 计，与 Buffer 一致", async () => {
+  const { utf8ByteLength } = await import("../shared/settings.ts");
+  for (const sample of ["a", "汉字", "😀", "a汉字😀", "\ud800", "\udc00", "a\ud800b", "\ud800\ud800", "é"]) {
+    assert.equal(utf8ByteLength(sample), Buffer.byteLength(sample, "utf8"), JSON.stringify(sample));
+  }
+  assert.equal(utf8ByteLength("\ud800"), 3);
+});

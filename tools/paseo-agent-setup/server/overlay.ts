@@ -266,7 +266,7 @@ export function setupMetadata(base: SetupConfig, values: AgentSetupSettings = {}
         command: spec.command ?? null,
         /** 该服务原本许可的 provider；界面的绑定选择不能超出它。 */
         allowedProviders: [...spec.providers],
-        editable: { enabled: true, providers: true, target: false },
+        editable: { enabled: true, providers: false, target: false },
       })),
     },
   };

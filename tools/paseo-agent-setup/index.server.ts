@@ -2,7 +2,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_PATH_ENV, loadConfig, type SetupConfig } from "./server/config";
+import { CONFIG_PATH_ENV, ConfigError, loadConfig, type SetupConfig } from "./server/config";
 import { applySetup } from "./server/context";
 import { createBridgeSockets } from "./server/socket";
 import { resolveSettings, setupMetadata } from "./server/overlay";
@@ -39,33 +39,71 @@ export default function contribute(server: PluginServerContext) {
 
   // 有机会话使用的合并结果。设置保存后由订阅就地替换；已打开的会话保持原指令。
   let config: SetupConfig = resolveSettings(base, {}).config;
-  const adopt = (values: AgentSetupSettings) => {
-    try {
-      config = resolveSettings(base, values).config;
-    } catch (error) {
-      // 非法组合（例如未配置共享却要求开启）不切换，新会话继续用上一份有效结果。
-      console.error("paseo-agent-setup: settings rejected: "
-        + (error instanceof Error ? error.message : String(error)));
-    }
-  };
-
   // 保存过的设置值；元数据用它给出当前生效值与首次表单值。
   let stored: AgentSetupSettings = {};
-  const adoptState = (state: Awaited<ReturnType<typeof settings.read>>) => {
-    if (state.status !== "ready") return;
-    stored = state.values;
-    adopt(stored);
+  // 最近一次成功合并采用的 revision；初读迟到或非法更新都不能覆写已有效快照。
+  let appliedRevision: string | null = null;
+  let diagnostic: string | null = null;
+  const report = (code: string) => {
+    diagnostic = code;
+    console.error("paseo-agent-setup: " + code);
   };
-  server.handle(setupMetadataRpc, () => setupMetadata(base, stored));
+  const adoptState = (state: Awaited<ReturnType<typeof settings.read>>) => {
+    if (state.status === "invalid") {
+      report("settings_invalid");
+      return;
+    }
+    if (state.status !== "ready") return;
+    if (appliedRevision !== null && state.revision === appliedRevision) return;
+    try {
+      // 先完成合并，再一次性采用 values/config/revision；非法组合保留上一有效快照。
+      const next = resolveSettings(base, state.values);
+      stored = state.values;
+      config = next.config;
+      appliedRevision = state.revision;
+      diagnostic = null;
+    } catch {
+      report("settings_rejected");
+    }
+  };
+  server.handle(setupMetadataRpc, async () => {
+    await initialized;
+    const meta = setupMetadata(base, stored);
+    return { ...meta, settingsError: diagnostic, settingsAvailable: appliedRevision !== null };
+  });
   // 导入只接收公开链接，导入根由 daemon 固定；删除只接受已导入目录名。
   server.handle(importSkillRpc, ({ url }) => importSkill({ managedRoot, importedRoot, url }));
   server.handle(removeSkillRpc, ({ name }) => removeSkill({ managedRoot, importedRoot, name }));
-  void settings.read().then(adoptState).catch(() => undefined);
+  // 先订阅再读，且初读迟到时若订阅已采用新快照就完全不覆写其值或诊断。
   const unsubscribe = settings.subscribe(adoptState);
+  const initialized = settings.read()
+    .then((state) => {
+      if (appliedRevision !== null) return;
+      adoptState(state);
+    })
+    .catch(() => {
+      if (appliedRevision !== null) return;
+      report("settings_read_failed");
+    });
 
-  const remove = server.addHook("agent.open.before", async ({ request }) => (
-    applySetup(config, request, bridges.open)
-  ));
+  // 本请求是否本应由插件装配：受信配置的 base 开关可能为 false 而保存设置开启，
+  // 所以只按受信配置可证明「永不装配」的边界排除：历史、受信名单外、后台且不允许后台共享。
+  const expectsManaged = (request: { purpose?: string; provider: string; background?: boolean }) => {
+    if (request.purpose === "history") return false;
+    if (!base.providers.includes(request.provider)) return false;
+    if (request.background && !base.shared.includeBackground) return false;
+    // 受信配置完全没有共享路径和任何 MCP 服务时，保存设置也无法装配。
+    return base.shared.checkout !== "" || base.shared.skillsRoot !== "" || base.mcp.servers.length > 0;
+  };
+  // 首次会话装配前等待初读完成；无有效快照时，本应受管的请求明确失败，未命中的终端保持原合同。
+  const remove = server.addHook("agent.open.before", async ({ request }) => {
+    await initialized;
+    if (appliedRevision === null) {
+      if (expectsManaged(request)) throw new ConfigError("settings_unavailable");
+      return;
+    }
+    return applySetup(config, request, bridges.open);
+  });
   return () => {
     unsubscribe();
     remove();

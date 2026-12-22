@@ -69,3 +69,17 @@ export const agentSetupSettings = defineSettings({
 });
 
 export type AgentSetupSettings = z.infer<typeof agentSetupSettings.schema>;
+
+/**
+ * UTF-8 字节数（与 TextEncoder/Buffer.byteLength 同口径）：
+ * 按码点计 1/2/3/4 字节，孤立代理项按替换字符 U+FFFD 自然计 3 字节；
+ * 不依赖运行时全局 TextEncoder。
+ */
+export function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (const character of value) {
+    const code = character.codePointAt(0)!;
+    bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+  }
+  return bytes;
+}

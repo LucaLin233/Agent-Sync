@@ -475,3 +475,32 @@ test("脏草稿时导入技能仍刷新技能清单且保留草稿", async () =>
     await close();
   }
 });
+
+test("设置状态固定诊断：无有效快照提示与禁用保存，有旧快照保留诊断但允许修正后提交", async () => {
+  const { renderer, h, close, act } = await mount((harness) => {
+    const load = harness.state.rpcs["setup-metadata"];
+    harness.state.rpcs["setup-metadata"] = async () => ({
+      ...(await load()), settingsError: "settings_read_failed", settingsAvailable: false,
+    });
+  });
+  try {
+    const rows = renderer.root.findAll((node) => node.type === "SettingsRow" && node.props.label === "设置状态");
+    assert.ok(rows.some((node) => /尚无有效设置快照/.test(node.props.hint)));
+    assert.equal(byLabel(renderer.root, "保存")[0].props.disabled, true, "无快照时禁用保存");
+  } finally {
+    await close();
+  }
+  const { renderer: r2, h: h2, close: c2, act: a2 } = await mount((harness) => {
+    const load = harness.state.rpcs["setup-metadata"];
+    harness.state.rpcs["setup-metadata"] = async () => ({
+      ...(await load()), settingsError: "settings_rejected", settingsAvailable: true,
+    });
+  });
+  try {
+    const rows = r2.root.findAll((node) => node.type === "SettingsRow" && node.props.label === "设置状态");
+    assert.ok(rows.some((node) => /沿用上一有效快照/.test(node.props.hint)));
+    assert.equal(byLabel(r2.root, "保存")[0].props.disabled, false, "有旧快照时允许修正后提交");
+  } finally {
+    await c2();
+  }
+});

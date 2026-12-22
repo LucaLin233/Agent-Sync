@@ -218,7 +218,7 @@ function ReadySettings({
       return {
         ...current,
         servers: existing.some((entry) => entry.id === id)
-          ? existing.map((entry) => (entry.id === id ? { id, enabled } : entry))
+          ? existing.map((entry) => (entry.id === id ? { ...entry, enabled } : entry))
           : [...existing, { id, enabled }],
       };
     });
@@ -529,6 +529,14 @@ function ReadySettings({
       </SettingsSection>
 
       <SettingsCard>
+        {meta.settingsError && (
+          <SettingsRow
+            label="设置状态"
+            hint={meta.settingsAvailable
+              ? "保存设置更新失败（" + meta.settingsError + "），当前沿用上一有效快照；可修正后重试或重载。"
+              : "尚无有效设置快照（" + meta.settingsError + "），当前仅显示受信配置；请重载或恢复受信配置。"}
+          />
+        )}
         {error && <SettingsRow label="保存失败" hint={error} />}
         {importError && <SettingsRow label="技能操作失败" hint={importError} />}
         {importNotice && <SettingsRow label={importNotice} />}
@@ -536,7 +544,7 @@ function ReadySettings({
         <SettingsAction
           label="保存设置"
           actionLabel={settings.saving || saveBusy ? "保存中…" : "保存"}
-          disabled={settings.saving || saveBusy}
+          disabled={settings.saving || saveBusy || meta.settingsAvailable === false}
           onPress={() => { void save(); }}
         />
         <SettingsAction label="重新读取" actionLabel="重载"

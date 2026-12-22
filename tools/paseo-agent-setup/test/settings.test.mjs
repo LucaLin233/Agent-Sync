@@ -185,7 +185,7 @@ test("只读元数据只给出变量名与配对目标，不含认证值", () =>
   assert.deepEqual(keep.auth, {
     tokenEnv: "SYNTH_KEEP_KEY", header: "X-API-Key", prefix: "", url: "https://api.example.invalid/mcp",
   });
-  assert.deepEqual(keep.editable, { enabled: true, providers: true, target: false });
+  assert.deepEqual(keep.editable, { enabled: true, providers: false, target: false });
   const serialized = JSON.stringify(meta);
   assert.equal(serialized.includes("SYNTH_KEEP_KEY="), false);
   assert.equal(serialized.includes("/managed/agent-sync"), true);

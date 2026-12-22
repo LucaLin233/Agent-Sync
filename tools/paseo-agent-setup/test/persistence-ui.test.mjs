@@ -183,3 +183,116 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保留，不扩大到全集", { skip: STORE ? false : "需要 PASEO_SERVER_SETTINGS_STORE" }, async () => {
+  const { PluginSettingsStore } = await import(pathToFileURL(STORE).href);
+  const root = await mkdtemp(join(tmpdir(), "paseo-persist-narrow-"));
+  const home = join(root, "home");
+  await mkdir(home, { recursive: true });
+  const startup = join(root, "startup.md");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你测试。");
+  const configPath = join(home, "agent-setup.json");
+  await writeFile(configPath, JSON.stringify({
+    version: 1,
+    providers: ["codex-cchp", "claude-cchp"],
+    shared: { enabled: false, checkout: "/managed", skillsRoot: SKILLS, startupArtifact: startup },
+    mcp: { enabled: true, servers: {
+      plain: { transport: "http", enabled: true, providers: ["codex-cchp", "claude-cchp"], url: "https://plain.example.invalid/mcp" },
+    } },
+  }));
+  process.env.PASEO_AGENT_SETUP_CONFIG = configPath;
+  process.env.PASEO_HOME = home;
+  const dir = join(home, "plugin-settings", "paseo-agent-setup");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "paseo-agent-setup.json"), JSON.stringify({
+    version: 1,
+    values: {
+      sharedEnabled: false, skillsEnabled: false, disabledSkills: [],
+      servers: [{ id: "plain", enabled: true, providers: ["codex-cchp"] }],
+      publicServers: [{ id: "pub", enabled: true, providers: ["claude-cchp"], url: "https://pub.example.invalid/mcp" }],
+    },
+  }));
+
+  const store = new PluginSettingsStore(dir, () => {});
+  const registered = store.register(agentSetupSettings);
+  const { server, hooks, handlers } = fakeServer(registered.settings);
+  const cleanup = contribute(server);
+  await new Promise((resolve) => setImmediate(resolve));
+  const initial = await registered.read.handle({});
+  assert.equal(initial.status, "ready");
+  const settings = {
+    status: "ready", values: initial.values, revision: initial.revision,
+    saving: false, saveError: null,
+    async save(values, revision) {
+      const result = await registered.write.handle({ revision, values });
+      if (result.status === "saved") {
+        settings.revision = result.revision; settings.values = result.values; return true;
+      }
+      settings.saveError = result.error; return false;
+    },
+    async reload() {
+      const result = await registered.read.handle({});
+      assert.equal(result.status, "ready");
+      settings.revision = result.revision; settings.values = result.values;
+    },
+    async reset() { return false; },
+  };
+  globalThis.__PASEO_SETTINGS_HARNESS__ = {
+    settings,
+    rpcs: {
+      "setup-metadata": async () => handlers.get("setup-metadata")({}),
+      "skills.import": async () => { throw new Error("unused"); },
+      "skills.remove": async () => { throw new Error("unused"); },
+    },
+    toast: { show() {}, error() {} },
+  };
+  const { AgentSetupSettings, close } = await loadSettings();
+  const { create, act } = await import("react-test-renderer");
+  const React = await import("react");
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  let renderer;
+  await act(async () => {
+    renderer = create(React.createElement(AgentSetupSettings, { theme: { colors: {} }, layout: { compact: true } }));
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  const hook = hooks.find(([name]) => name === "agent.open.before")[1];
+  const request = (provider) => ({ provider, mcpServers: {}, appendSystemPrompt: [], background: false, purpose: "interactive" });
+  const switches = () => renderer.root.findAll((node) => node.type === "SettingsSwitch");
+  try {
+    assert.deepEqual(Object.keys((await hook({ request: request("codex-cchp") })).mcpServers), ["mcp_env_plain"]);
+    assert.deepEqual(Object.keys((await hook({ request: request("claude-cchp") })).mcpServers), ["mcp_env_pub"]);
+
+    await act(async () => { switches().find((node) => node.props.label === "plain").props.onValueChange(false); });
+    await act(async () => { switches().find((node) => node.props.label === "pub").props.onValueChange(false); });
+    await act(async () => { switches().find((node) => node.props.label === "pub").props.onValueChange(true); });
+    await act(async () => { switches().find((node) => node.props.label === "plain").props.onValueChange(true); });
+    await act(async () => {
+      clickable(renderer.root, "保存")[0].props.onPress(pressEvent);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    const saved = await waitForFile(join(dir, "paseo-agent-setup.json"));
+    assert.deepEqual(saved.values.servers, [{ id: "plain", enabled: true, providers: ["codex-cchp"] }],
+      "旧收窄 providers 保留");
+    assert.deepEqual(saved.values.publicServers,
+      [{ id: "pub", enabled: true, providers: ["claude-cchp"], url: "https://pub.example.invalid/mcp" }],
+      "公开服务旧收窄 providers 保留");
+
+    await act(async () => {
+      renderer.unmount();
+      const reread = await registered.read.handle({});
+      settings.revision = reread.revision; settings.values = reread.values;
+      renderer = create(React.createElement(AgentSetupSettings, { theme: { colors: {} }, layout: { compact: true } }));
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    assert.equal(switches().find((node) => node.props.label === "plain").props.value, true);
+    assert.equal(switches().find((node) => node.props.label === "pub").props.value, true);
+    assert.deepEqual(Object.keys((await hook({ request: request("codex-cchp") })).mcpServers), ["mcp_env_plain"]);
+    assert.deepEqual(Object.keys((await hook({ request: request("claude-cchp") })).mcpServers), ["mcp_env_pub"]);
+  } finally {
+    cleanup();
+    await close();
+    delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    delete process.env.PASEO_HOME;
+    await rm(root, { recursive: true, force: true });
+  }
+});
