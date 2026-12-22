@@ -61,9 +61,11 @@ Paseo 的插件设置按**插件 ID** 分目录存放（`plugin-settings/<插件
 
 | 段 | 总开关 | 其余设置 |
 | --- | --- | --- |
-| 自动命名 | 启用中文标题 | 新项目侧栏名称、新工作区标题、新会话标题；Provider / Model / Thinking 档位；名称长度；paseo CLI 路径 |
+| 自动命名 | 启用中文标题 | 新项目侧栏名称、新工作区标题、新会话标题；Provider / Model / Thinking 档位 |
 | 工作区用量 | 启用工作区用量 | 累计统计、高级设置（限定 workspace 名单、Codex home、Claude home） |
 | 宿主机资源 | 启用宿主机资源 | 采样间隔（2/5/10 秒）、在底栏显示网速 |
+
+中文标题的设置页只列出总开关、三项自动命名开关以及 Provider / Model / Thinking 档位；名称长度（`projectMaxChars`、`titleMaxChars`）和 paseo CLI 路径（`paseoBin`）仍是可保存的设置键，只通过设置文档的高级键配置，不在设置页显示。
 
 所有值都保存在所选 daemon 的 host 作用域（`scope: "host"`），只影响这一份安装；连接同一 daemon 的所有客户端看到同一组值，多 daemon 各自独立生效。
 

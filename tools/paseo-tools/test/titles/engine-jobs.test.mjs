@@ -220,8 +220,11 @@ test("a failing state save names the save step and keeps the selected session", 
     const done = await settle(engine, started.jobId);
     // The run itself succeeded and wrote the title; only the save threw.
     assert.equal(done.status, "done");
-    assert.equal(done.result.status, "error", JSON.stringify(done.result));
-    assert.equal(done.result.reason, "internal_failed");
+    assert.equal(done.result.status, "partial", JSON.stringify(done.result));
+    assert.equal(done.result.reason, "state_save_failed");
+    assert.equal(done.result.workspaceUpdated, true, "the verified write stays marked");
+    assert.equal(done.result.sessionUpdated, false);
+    assert.equal(done.result.title, "排查标题超时并改为后台生成");
     assert.deepEqual(state.workspaceWrites, ["排查标题超时并改为后台生成"]);
     assert.equal(warn.mock.callCount(), 1);
     const args = warn.mock.calls[0].arguments;
@@ -389,4 +392,251 @@ test("applyPreview starts no CLI rename once the last re-read used the remaining
     Date.now = realNow;
     await engine.dispose();
   }
+});
+
+async function failingStateSaveSandbox(t, run) {
+  const { ChineseTitlesEngine } = await import("../../server/titles/engine.ts");
+  const root = await fs.mkdtemp(join(tmpdir(), "chinese-titles-state-save-"));
+  const previous = { HOME: process.env.HOME, PASEO_HOME: process.env.PASEO_HOME };
+  const paseoHome = join(root, "paseo-home");
+  const namespace = createHash("sha256").update(paseoHome).digest("hex").slice(0, 32);
+  const dataDir = join(root, ".paseo", "plugin-data", "paseo-chinese-titles", "daemons", namespace);
+  await fs.mkdir(join(dataDir, "state.json"), { recursive: true });
+  await fs.writeFile(join(dataDir, "state.json", "occupied"), "x");
+  const warn = t.mock.method(console, "warn", () => {});
+  process.env.HOME = root;
+  process.env.PASEO_HOME = paseoHome;
+  try {
+    return await run({ ChineseTitlesEngine, root, warn });
+  } finally {
+    if (previous.HOME === undefined) delete process.env.HOME; else process.env.HOME = previous.HOME;
+    if (previous.PASEO_HOME === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previous.PASEO_HOME;
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
+test("a save failure after a verified partial write keeps both flags and reports the save step", async (t) => {
+  await failingStateSaveSandbox(t, async ({ ChineseTitlesEngine, warn }) => {
+    const { state, settings, paseo, helperPaseo } = makeEngineHarness();
+    const engine = new ChineseTitlesEngine(settings, {
+      renameAgent: async () => ({ ok: false, failure: "failed" }),
+    });
+    try {
+      await engine.usePaseo(paseo);
+      const started = engine.startRegeneration("w1", helperPaseo, "a1", "both");
+      assert.equal(started.status, "started");
+      const done = await settle(engine, started.jobId);
+      assert.equal(done.status, "done");
+      assert.equal(done.result.status, "partial", JSON.stringify(done.result));
+      assert.equal(done.result.reason, "state_save_failed");
+      assert.equal(done.result.workspaceUpdated, true, "the verified workspace write is kept");
+      assert.equal(done.result.sessionUpdated, false, "the failed session write is not claimed");
+      assert.deepEqual(state.workspaceWrites, ["排查标题超时并改为后台生成"]);
+      assert.equal(warn.mock.callCount(), 1);
+      const line = JSON.parse(warn.mock.calls[0].arguments[0].slice("[paseo-chinese-titles] regeneration job failed ".length));
+      assert.equal(line.stage, "state_save");
+      assert.equal(line.agentId, "a1");
+    } finally {
+      await engine.dispose();
+    }
+  });
+});
+
+test("a preview never touches the failing state save and stays a read-only proposal", async (t) => {
+  await failingStateSaveSandbox(t, async ({ ChineseTitlesEngine, warn }) => {
+    const { state, settings, paseo, helperPaseo } = makeEngineHarness();
+    const engine = new ChineseTitlesEngine(settings);
+    try {
+      await engine.usePaseo(paseo);
+      const started = engine.startRegeneration("w1", helperPaseo, "a1", "both", true);
+      assert.equal(started.status, "started");
+      const done = await settle(engine, started.jobId);
+      assert.equal(done.status, "done");
+      assert.equal(done.result.status, "preview", JSON.stringify(done.result));
+      assert.equal(done.result.preview?.proposed, "排查标题超时并改为后台生成");
+      assert.equal(done.result.workspaceUpdated, false);
+      assert.equal(done.result.sessionUpdated, false);
+      assert.deepEqual(state.workspaceWrites, []);
+      assert.equal(warn.mock.callCount(), 0, "a preview is not a failure");
+    } finally {
+      await engine.dispose();
+    }
+  });
+});
+
+test("applyPreview keeps verified write flags when only the state save fails", async (t) => {
+  await failingStateSaveSandbox(t, async ({ ChineseTitlesEngine, warn }) => {
+    const { state, settings, paseo } = makeEngineHarness();
+    const engine = new ChineseTitlesEngine(settings, {
+      renameAgent: async (_settings, agentId, title) => {
+        state.agents.find((entry) => entry.id === agentId).title = title;
+        return { ok: true };
+      },
+    });
+    try {
+      await engine.usePaseo(paseo);
+      const result = await engine.applyPreview(paseo, {
+        workspaceId: "w1",
+        agentId: "a1",
+        scope: "both",
+        workspaceOriginal: state.workspace.title,
+        sessionOriginal: state.agents[0].title,
+        title: "排查标题超时问题",
+      });
+      assert.equal(result.status, "partial", JSON.stringify(result));
+      assert.equal(result.reason, "state_save_failed");
+      assert.equal(result.workspaceUpdated, true);
+      assert.equal(result.sessionUpdated, true);
+      assert.deepEqual(state.workspaceWrites, ["排查标题超时问题"]);
+      assert.equal(state.agents[0].title, "排查标题超时问题");
+      // No job wrapper exists for applyPreview, so it does not log a job line.
+      assert.equal(warn.mock.callCount(), 0);
+    } finally {
+      await engine.dispose();
+    }
+  });
+});
+
+// --- project naming lifecycle (reconcile -> model -> re-read -> CLI -> verify) ---
+
+async function projectSandbox(t, run) {
+  const { ChineseTitlesEngine } = await import("../../server/titles/engine.ts");
+  const root = await fs.mkdtemp(join(tmpdir(), "chinese-titles-project-"));
+  const previous = { HOME: process.env.HOME, PASEO_HOME: process.env.PASEO_HOME };
+  const paseoHome = join(root, "paseo-home");
+  await fs.mkdir(paseoHome, { recursive: true, mode: 0o700 });
+  process.env.HOME = root;
+  process.env.PASEO_HOME = paseoHome;
+  const bin = join(root, "fake-paseo");
+  await fs.writeFile(bin, `#!/bin/sh\n# project rename <id> <name> --json\nprintf '%s' "$6" > "$PASEO_HOME/renamed-$5"\nprintf '{}'\n`, { mode: 0o755 });
+  const namespace = createHash("sha256").update(paseoHome).digest("hex").slice(0, 32);
+  const dataDir = join(root, ".paseo", "plugin-data", "paseo-chinese-titles", "daemons", namespace);
+  await fs.mkdir(dataDir, { recursive: true, mode: 0o700 });
+  await fs.writeFile(join(dataDir, "state.json"), JSON.stringify({
+    version: 1, initialized: true, installedAt: "2026-12-23T00:00:00.000Z",
+    projects: { p1: { status: "pending", at: "2026-12-23T00:00:00.000Z" } }, workspaces: {}, agents: {},
+  }), { mode: 0o600 });
+  const settings = {
+    read: async () => ({
+      status: "ready",
+      values: {
+        autoNameProjects: true, autoNameWorkspaces: false, autoNameSessions: false,
+        provider: "", model: "", thinkingOptionId: "",
+        projectMaxChars: 20, titleMaxChars: 28, paseoBin: bin,
+      },
+    }),
+  };
+  const state = {
+    project: {
+      projectId: "p1", projectDisplayName: "Paseo",
+      projectRootPath: "/synthetic/project", projectCustomName: null,
+    },
+    lists: 0,
+    modelGate: null,
+    reReadGate: null,
+    verifyGate: null,
+    renamedArgs: [],
+  };
+  const paseo = {
+    projects: {
+      list: async () => {
+        state.lists += 1;
+        if (state.lists === 2 && state.reReadGate) await state.reReadGate;
+        if (state.lists === 3 && state.verifyGate) await state.verifyGate;
+        const name = await fs.readFile(join(paseoHome, "renamed-p1"), "utf8").catch(() => null);
+        return { projects: [{ ...state.project, ...(name ? { projectCustomName: name } : {}) }] };
+      },
+    },
+    workspaces: {
+      list: async () => ({ entries: [] }),
+      create: async () => {
+        if (state.modelGate) await state.modelGate;
+        return {
+          agents: {
+            create: async () => ({
+              run: async () => ({ status: "idle", lastMessage: "项目中文名称" }),
+              archive: async () => ({}),
+            }),
+          },
+          archive: async () => ({}),
+        };
+      },
+    },
+    agents: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }) },
+    config: { get: async () => ({ config: { providers: { codex: {} } } }) },
+    providers: {
+      snapshot: async () => ({ entries: [{ provider: "codex", status: "ready", enabled: true, models: [{ id: "m1", label: "M", isDefault: true }] }] }),
+      listModels: async () => ({ models: [] }),
+    },
+  };
+  const engine = new ChineseTitlesEngine(settings);
+  try {
+    await engine.usePaseo(paseo);
+    return await run({ engine, state, paseo, paseoHome, dataDir });
+  } finally {
+    await engine.dispose();
+    if (previous.HOME === undefined) delete process.env.HOME; else process.env.HOME = previous.HOME;
+    if (previous.PASEO_HOME === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previous.PASEO_HOME;
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
+const flushProject = () => new Promise((resolve) => setImmediate(resolve));
+
+test("disposing during the project model call prevents any rename", async (t) => {
+  await projectSandbox(t, async ({ engine, state, paseo, paseoHome }) => {
+    let release;
+    state.modelGate = new Promise((resolve) => { release = resolve; });
+    const scan = engine.reconcile(paseo);
+    for (let i = 0; i < 20 && state.lists < 1; i += 1) await flushProject();
+    await engine.dispose();
+    release();
+    const summary = await scan;
+    assert.equal(summary.ok, false, "a disposed reconcile is not reported as ok");
+    assert.equal(await fs.readFile(join(paseoHome, "renamed-p1"), "utf8").catch(() => null), null, "no CLI rename after dispose");
+  });
+});
+
+test("disposing during the pre-rename re-read prevents the CLI rename", async (t) => {
+  await projectSandbox(t, async ({ engine, state, paseo, paseoHome }) => {
+    let release;
+    state.reReadGate = new Promise((resolve) => { release = resolve; });
+    const scan = engine.reconcile(paseo);
+    for (let i = 0; i < 50 && state.lists < 2; i += 1) await flushProject();
+    assert.equal(state.lists, 2, "reached the pre-rename re-read");
+    await engine.dispose();
+    release();
+    await scan;
+    assert.equal(await fs.readFile(join(paseoHome, "renamed-p1"), "utf8").catch(() => null), null, "no CLI rename after dispose");
+  });
+});
+
+test("a rename already sent is still verified after dispose, and no late state is saved", async (t) => {
+  await projectSandbox(t, async ({ engine, state, paseo, paseoHome, dataDir }) => {
+    let release;
+    state.verifyGate = new Promise((resolve) => { release = resolve; });
+    const scan = engine.reconcile(paseo);
+    for (let i = 0; i < 80 && state.lists < 3; i += 1) await flushProject();
+    assert.equal(state.lists, 3, "reached post-rename verification");
+    assert.equal(await fs.readFile(join(paseoHome, "renamed-p1"), "utf8"), "项目中文名称", "the CLI rename was sent");
+    await engine.dispose();
+    release();
+    await scan;
+    // The verification read happened, but the disposed engine saved nothing.
+    const saved = JSON.parse(await fs.readFile(join(dataDir, "state.json"), "utf8"));
+    assert.equal(saved.projects.p1.status, "generating", "no late done snapshot was saved");
+  });
+});
+
+test("a project with an existing custom title is skipped without a model call or rename", async (t) => {
+  await projectSandbox(t, async ({ engine, state, paseo, paseoHome }) => {
+    state.project.projectCustomName = "用户自定义项目名";
+    let modelCalled = false;
+    const originalCreate = paseo.workspaces.create;
+    paseo.workspaces.create = async () => { modelCalled = true; return originalCreate(); };
+    const summary = await engine.reconcile(paseo);
+    assert.equal(summary.ok, true);
+    assert.equal(modelCalled, false);
+    assert.equal(await fs.readFile(join(paseoHome, "renamed-p1"), "utf8").catch(() => null), null);
+  });
 });

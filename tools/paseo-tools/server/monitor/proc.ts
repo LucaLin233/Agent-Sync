@@ -29,6 +29,18 @@ export async function readMemory(): Promise<{ totalBytes: number; availableBytes
   return parseMeminfo(await readFile("/proc/meminfo", "utf8"));
 }
 
+/** One /proc/meminfo read feeds both the main figure and its cached/buffers detail. */
+export async function readMemoryWithDetail(): Promise<{
+  totalBytes: number;
+  availableBytes: number | null;
+  detail: { cachedBytes: number; buffersBytes: number } | null;
+} | null> {
+  const text = await readFile("/proc/meminfo", "utf8");
+  const main = parseMeminfo(text);
+  if (!main) return null;
+  return { ...main, detail: parseMeminfoDetail(text) };
+}
+
 /**
  * Optional /proc/pressure/memory read. Kernels without CONFIG_PSI, containers
  * that hide the file, or a permission error all return null; the caller keeps

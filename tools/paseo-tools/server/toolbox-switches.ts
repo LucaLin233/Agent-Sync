@@ -9,8 +9,12 @@ import type { ZodType, output as ZodOutput } from "zod";
  */
 export interface MasterSwitch {
   enabled(): boolean;
-  /** Calls `listener` now and on every later change; returns the unsubscribe. */
-  watch(listener: (enabled: boolean) => void): () => void;
+  /**
+   * Calls `listener` now (unless `immediate: false`) and on every later change;
+   * returns the unsubscribe. `immediate: false` lets one caller push the first
+   * combined snapshot itself while still following later changes.
+   */
+  watch(listener: (enabled: boolean) => void, options?: { immediate?: boolean }): () => void;
 }
 
 export function trackSwitch<Schema extends ZodType>(
@@ -43,9 +47,9 @@ export function trackSwitch<Schema extends ZodType>(
 
   return {
     enabled: () => value,
-    watch(listener) {
+    watch(listener, options) {
       listeners.add(listener);
-      if (settled) {
+      if (settled && options?.immediate !== false) {
         try {
           listener(value);
         } catch {

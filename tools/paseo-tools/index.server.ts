@@ -22,8 +22,11 @@ export default function contribute(server: PluginServerContext) {
     // `attempt` only changes a client's subscription identity after a drop.
     void input;
     // Watch and abort handling come first: a toggle during the snapshot push
-    // is not lost, and an already-aborted signal never waits for one.
-    const unsubscribers = modules.map((module) => module.switch.watch(() => void context.push(state())));
+    // is not lost, and an already-aborted signal never waits for one. The
+    // initial snapshot is pushed once below; the watches only report changes.
+    const unsubscribers = modules.map((module) =>
+      module.switch.watch(() => void context.push(state()), { immediate: false }),
+    );
     try {
       await context.push(state());
       if (context.signal.aborted) return;

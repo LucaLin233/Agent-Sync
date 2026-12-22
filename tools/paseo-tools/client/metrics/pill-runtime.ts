@@ -245,15 +245,14 @@ export function startPillRuntime(
       .requestCumulative({ workspaceId, agentIds, refresh })
       .then((result) => {
         if (!live()) return;
+        // The hub subscription already reconciles on an accepted publish.
         hub.publish(workspaceId, ticket, { rate: result.rate, error: result.error });
-        reconcile();
       })
       .catch(() => {
         if (!live()) return;
         // Failure and success take the same ordering gate: only a reply newer
         // than the last adopted one can change what is shown.
         hub.publish(workspaceId, ticket, { rate: null, error: "累计用量读取失败" });
-        reconcile();
       })
       .finally(() => {
         if (inflight.get(workspaceId)?.task === task) inflight.delete(workspaceId);

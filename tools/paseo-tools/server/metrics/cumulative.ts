@@ -228,14 +228,6 @@ class BoundedLruCache<K, V> {
   }
 }
 
-function isToken(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null ? value as Record<string, unknown> : null;
-}
-
 interface ProjectedEvent {
   eventType: string | null;
   payloadType: string | null;

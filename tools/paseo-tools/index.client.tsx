@@ -4,6 +4,7 @@ import { startChineseTitles } from "./client/titles/module";
 import { startWorkspaceMetrics } from "./client/metrics/module";
 import { startHostMonitor } from "./client/monitor/module";
 import { toolboxSwitchesSubscription, type ToolboxSwitches } from "./shared/toolbox";
+import { createSubscriptionRetry } from "./client/metrics/subscription-retry";
 
 /** One starter per module; a module starts once and its cleanup stops it. */
 const STARTERS = {
@@ -39,7 +40,44 @@ export default function contribute(client: PluginClientContext) {
     }
   };
 
-  const switches = client.subscribe(toolboxSwitchesSubscription, {}, (event) => sync(event));
+  // The host releases a subscription on an explicit close or an initial
+  // rejection and does not reopen it; only plain transport reconnects are
+  // restored by its owned observer. Reuse the shared backoff on onClosed only,
+  // releasing the old handle before opening a new attempt identity.
+  let releaseSwitches: (() => void) | null = null;
+  let attempt = 0;
+  const retry = createSubscriptionRetry({
+    schedule(callback, delayMs) {
+      const timer = setTimeout(callback, delayMs);
+      return { cancel: () => clearTimeout(timer) };
+    },
+    retry() {
+      attempt += 1;
+      openSwitches();
+    },
+  });
+  const openSwitches = () => {
+    if (disposed) return;
+    releaseSwitches?.();
+    releaseSwitches = null;
+    const handle = client.subscribe(
+      toolboxSwitchesSubscription,
+      { attempt },
+      (event) => {
+        retry.opened();
+        sync(event);
+      },
+      {
+        onClosed: () => {
+          if (!disposed) retry.closed();
+        },
+      },
+    );
+    releaseSwitches = () => {
+      handle();
+    };
+  };
+  openSwitches();
 
   const removeSettings = client.addSettingsScreen({
     id: "toolbox-settings",
@@ -50,7 +88,9 @@ export default function contribute(client: PluginClientContext) {
 
   return () => {
     disposed = true;
-    switches();
+    retry.dispose();
+    releaseSwitches?.();
+    releaseSwitches = null;
     removeSettings();
     for (const stop of running.values()) stop();
     running.clear();
