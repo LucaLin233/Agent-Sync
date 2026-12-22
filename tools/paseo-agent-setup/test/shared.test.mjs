@@ -108,8 +108,8 @@ test("索引只列路径与一行描述，不含技能正文", () => {
   assert.ok(text.includes("受管技能索引"));
   assert.ok(text.includes("受管检出（只读）：/managed/agent-sync"));
   assert.ok(text.includes("技能根（只读）：" + SKILLS));
-  assert.ok(text.includes("原生技能发现（provider 自己的 skills 目录）"));
-  assert.ok(text.includes("不证明 provider 已自动加载"));
+  assert.ok(text.includes("索引非正文"));
+  assert.ok(text.includes("非 provider 发现/加载证据"));
   assert.ok(text.includes("luno-core"));
   assert.ok(text.includes("专业任务或操作前先完整加载 `luno-core`"));
   for (const skill of skills) {
@@ -259,6 +259,8 @@ test("真实渲染器：无导入五技能与有导入两种固定首尾的 UTF-
     assert.ok(skill.skillMd.startsWith("/"), "绝对 SKILL.md 路径");
     if (skill.description) assert.ok(managedOnly.includes(skill.description.split("\n")[0].slice(0, 20)));
   }
-  // 固定首尾（INDEX_HEADER + 原生发现提示）约 240+195 字节，不含导入内容。
+  // 固定首部不再重复旧尾句：同一 fixture 的完整渲染由外部前后对比核对。
   assert.ok(Buffer.byteLength(managedOnly, "utf8") - Buffer.byteLength(skills.map((s) => "- " + s.name + ": " + s.skillMd + (s.description ? " — " + s.description : "")).join("\n"), "utf8") < 1000);
+  // 旧尾句不得再出现（重复已删除）。
+  assert.equal(managedOnly.includes("原生技能发现（provider 自己的 skills 目录）"), false);
 });
