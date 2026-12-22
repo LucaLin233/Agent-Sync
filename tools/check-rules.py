@@ -33,6 +33,10 @@ REQUIRED_LOADS = (('prompt/LUNO.md', 'luno-core'),
 # 改写判定时报必需加载降级；措辞有意改动时同步更新这里。
 REQUIRED_READS = (
     ('skills/luno-platform/references/runtime-paseo.md',
+     '派发、跟进和恢复前，先完整读 `references/runtime-paseo.md`〈状态与活动取证〉。'),
+    ('skills/luno-platform/references/runtime-paseo.md',
+     '查询会话状态、活动或历史前，先完整读 `references/runtime-paseo.md`〈状态与活动取证〉。'),
+    ('skills/luno-platform/references/runtime-paseo.md',
      '使用本机等待入口前完整读 `references/runtime-paseo.md`〈本机入口与认证〉'),
     ('skills/luno-platform/references/runtime-paseo.md',
      '桌面前台迁移验收先完整读 `references/runtime-paseo.md`〔分支 paseo-dispatch〕'),
@@ -147,7 +151,7 @@ PLATFORM_WORD_ALLOWED = (
     'skills/luno-surge/references/official-sources.md',
 )
 # __OBLIGATIONS__
-OBLIGATIONS = (('skills/luno-platform/references/cchp.md', '## 管理入口'), ('skills/luno-platform/SKILL.md', '## Minis执行能力'), ('skills/luno-core/references/review.md', '## 审查'), ('skills/luno-authoring/SKILL.md', '## 分支'), ('skills/luno-platform/references/minis.md', '## 资源与触发'), ('skills/luno-platform/references/minis.md', '## 上下文行为'), ('skills/luno-ops/SKILL.md', '## 资源与触发'), ('skills/luno-core/references/sync.md', '## 资源与触发'), ('skills/luno-core/SKILL.md', '## 执行闭环'), ('skills/luno-core/references/execution.md', '## 执行闭环'), ('skills/luno-core/references/execution.md', '## 授权与安全'), ('skills/luno-core/SKILL.md', '## 路由'), ('skills/luno-core/SKILL.md', '## 子代理角色与派发'), ('skills/luno-core/references/review.md', '## 任务归属'), ('skills/luno-platform/references/memory-common.md', '## 资源与触发'))
+OBLIGATIONS = (('skills/luno-platform/references/runtime-paseo.md', '## 状态与活动取证'), ('skills/luno-platform/references/cchp.md', '## 管理入口'), ('skills/luno-platform/SKILL.md', '## Minis执行能力'), ('skills/luno-core/references/review.md', '## 审查'), ('skills/luno-authoring/SKILL.md', '## 分支'), ('skills/luno-platform/references/minis.md', '## 资源与触发'), ('skills/luno-platform/references/minis.md', '## 上下文行为'), ('skills/luno-ops/SKILL.md', '## 资源与触发'), ('skills/luno-core/references/sync.md', '## 资源与触发'), ('skills/luno-core/SKILL.md', '## 执行闭环'), ('skills/luno-core/references/execution.md', '## 执行闭环'), ('skills/luno-core/references/execution.md', '## 授权与安全'), ('skills/luno-core/SKILL.md', '## 路由'), ('skills/luno-core/SKILL.md', '## 子代理角色与派发'), ('skills/luno-core/references/review.md', '## 任务归属'), ('skills/luno-platform/references/memory-common.md', '## 资源与触发'))
 
 class Guard:
     def __init__(self, root):

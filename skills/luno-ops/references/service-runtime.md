@@ -11,7 +11,7 @@
 - 先认托管方式（systemd、PM2 还是 Compose），再按症状分类取证，不混在一起试。日志用 `-n`、`--tail` 或 `--since` 限定窗口，**默认不用 `-f` 跟随**。
 - Web 请求逐跳核对（应用监听 → 反代 → DNS → TLS），每跳记下结论；末端 502 不等于 `proxy_pass` 写错了，不能据此直接改配置。
 - **先声明对象和获准字段**：环境仅核指定键的存在性和长度；配置按非秘密字段投影，不全取再脱敏。
-  - 容器或主机环境：只传当次获准且已声明的指定键，先核实键名都是合法变量名，在容器内只输出键名、长度和是否已设值，如 `docker exec <容器> sh -c 'for k in "$@"; do eval "v=\${$k}"; printf "%s len=%s state=%s\n" "$k" "${#v}" "$([ -n "$v" ] && echo set || echo unset)"; done' sh API_KEY DB_PASSWORD`
+  - 容器或主机环境：只传当次获准且已声明的指定键，先核实键名都是合法变量名，在容器内只输出键名、长度和设置状态（空值也算已设置），如 `docker exec <容器> sh -c 'for k in "$@"; do (eval "n=\${#$k} state=\${$k+set}"; printf "%s len=%s state=%s\n" "$k" "$n" "${state:-unset}"); done' sh API_KEY DB_PASSWORD`
   - 仅对明确获准列出全部键名、已确认无秘密的普通键值文档，可用 `awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/{print $1}' <文件>`。不适用于环境、env 文件或只授权部分键的文档。已确认无秘密的普通键值配置只核当次获准且已声明的指定键的长度时用 `awk -F= '$1=="KEY"{print $1, length(substr($0,index($0,"=")+1))}' <文件>`（按首个 `=` 分隔）。
   - **已确认不含凭据的 JSON 配置**，用目标上已有的工具（新安装另行确认）按逐个声明的字段路径投影：`jq '{port: .server.port, log_level: .logging.level}' <文件>`。
   - 凭据 env 文件不由助手解析取值，只通过配置持有方已有的投影接口核验（如 `docker compose config --quiet` 只校验可解析，`docker compose config --services` 只列服务名）；没有这类接口就停止依赖它的部分并报告缺口。
