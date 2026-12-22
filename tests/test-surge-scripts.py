@@ -1180,15 +1180,11 @@ class ControllerTierTest(unittest.TestCase):
             with self.subTest(protocol=protocol):
                 r, calls = self.run_tier(protocol, '--controller')
                 self.assertEqual(1, r.returncode)
-                self.assertIn('Controller Protocol 22+ required', r.stderr)
-                self.assertNotIn('Traceback', r.stderr)
-                self.assertNotIn(protocol, r.stderr)
+                self.assertEqual('Controller Protocol 22+ required\n', r.stderr)
                 self.assertEqual([['--raw', 'version']], calls)
         r, calls = self.run_tier('22', '--controller', system='linux')
         self.assertEqual(1, r.returncode)
-        self.assertIn('Unexpected Surge platform', r.stderr)
-        self.assertNotIn('Traceback', r.stderr)
-        self.assertNotIn('linux', r.stderr)
+        self.assertEqual('Unexpected Surge platform\n', r.stderr)
         self.assertEqual([['--raw', 'version']], calls)
 
     def test_acceptance_temp_root_is_cleaned(self):
