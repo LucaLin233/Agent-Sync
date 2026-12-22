@@ -263,6 +263,10 @@ class ReadSideContractTest(unittest.TestCase):
                       env={'API_KEY': M + '-1', 'DB_PASSWORD': M + '-2'})
         self.assertEqual(declared, {line.split()[0] for line in out.splitlines()})
         self.assertNotIn(M, out)
+        # service-runtime 的存在性投影：空值已设置，缺键才是 unset。
+        empty = self.sh(re.search(r"'([^']*)'", cmd).group(1), 'API_KEY', 'DB_PASSWORD',
+                        env={'API_KEY': ''})
+        self.assertEqual('API_KEY len=0 state=set\nDB_PASSWORD len=0 state=unset', empty)
         self.assert_rejected('env', "docker exec app sh -c '…' sh API_KEY DB_PASSWORD UNKNOWN_ONE",
                              declared, '字段超出声明面')
 

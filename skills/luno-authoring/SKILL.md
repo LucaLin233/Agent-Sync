@@ -15,4 +15,4 @@ description: 代码编写、修复、重构与回归；翻译润色、地区语�
 - **文字编辑**。翻译、润色、改写、地区适配、语气转换、文章编辑、标题、摘要与 SEO，完整读 `references/prose.md`〔分支 prose〕。
 - **WordPress/Gutenberg**。读写和发布完整读 `references/prose.md`〔分支 wordpress〕。涉及文章内容时连同 `references/prose.md`〔分支 prose〕。
 
-普通 CI 查询和实施侧自验按各自的任务入口处理。正式审查、独立判断、独立验收或独立放行（包括独立核验 CI）另完整读 `luno-core/references/review.md`〔分支 review〕，再按其触发读取后续资源。实施侧自验不能替代独立验收。
+仅查 CI、运行脚本或核对 Surge 配置引用不触发代码编写；修改脚本功能时与 `luno-ops` 及命中的 `luno-surge` 合读。实施侧自验按任务入口处理。正式审查、独立判断、独立验收或独立放行（包括独立核验 CI）另完整读 `luno-core/references/review.md`〔分支 review〕，再按其触发读取后续资源。实施侧自验不能替代独立验收。

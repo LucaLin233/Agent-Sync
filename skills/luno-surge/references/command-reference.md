@@ -12,7 +12,7 @@
 
 本地帮助足够的用法入口：status、summary、version、mode、global-policy、policy-group、rule、rule temp、profile、module、feature、dns、geoip、http、test、diagnostics、flush、log、logbook、benchmark、vmnet、kill、stop、environment、set、set-log-level。dump/watch/script 只给部分用法。capture-filter、capture-session、policy-avoid、profile section 和 module show 提供本地帮助；plugin 帮助仅列在线子命令及实现边界，个别参数仍须核当前官方 Mac 帮助，取不到就停止依赖参数的步骤。以下只补帮助未覆盖的知识，本地帮助不证明所连实例支持命令。
 
-本端 default 同机不授予远程连接权；IPv6 地址使用方括号加端口，参数含 CR/LF 会在本地拒绝。凭据只用入口允许的变量或 stdin，不采纳官方客户端的密码文件、其他凭据变量和交互提示。
+本端 default 同机不授予远程连接权；IPv6 地址使用方括号加端口，参数含 CR/LF 会在本地拒绝。凭据来源和传递方式按入口 §3，不采纳官方客户端的密码文件、其他凭据变量和交互提示。
 
 **本桥的纯帮助调用仅保证：无命令、以 `help` 为首个命令词，或 `-h`/`--help` 出现在首个命令词之前时，走本地帮助而不连接 Controller；不要混入 `--check`、远端或认证参数。命令词之后的 `-h`/`--help` 不保证本地截获，可能进入认证及 Controller 路径，禁止用这种位置做无连接帮助取证，例如不得为此执行 `version --help` 或 `rule match -h`。本地帮助不能证明远端支持该命令。** 不要换 `--raw` 绕过。需官方帮助时，在用户明确指定且获准的 Mac 上先确认是官方应用包内 `/Applications/Surge.app/Contents/Applications/surge-cli`、核应用身份/版本，再读该二进制的帮助；帮助是否需要远程认证由该工具实际契约决定，不自动连接或换实例。没有获准 Mac 时用 `references/official-sources.md` 路由的官方正文；取不到就停缺证部分。查帮助不豁免身份、平台、网络和秘密门禁。
 
@@ -228,7 +228,7 @@ External Controller 是以 CRLF 分隔的命令和结果流：
 
 `/usr/local/bin/surge-cli` 是指向 `scripts/surge_cli.py` 的符号链接；默认 Controller 是 `127.0.0.1:6170`，可以用 `SURGE_CLI_REMOTE` 或 `--remote` 覆盖。
 
-凭据按这个优先级取：先 `--password-stdin`，再 `SURGE_API_KEY`（Minis 推荐，存在「设置 → 环境变量」）。客户端非交互：不建也不读密码文件，不在 TTY 提示输入。`SURGE_API_KEY` 缺失时给出 Minis 环境变量的设置入口，不要让用户把密码发到聊天里。调用安全、危险操作再确认和数据最小化按入口 §3。
+客户端优先读 `--password-stdin`，其次读 `SURGE_API_KEY`；两种传法都只用入口 §3 获准的同一变量。客户端非交互：不建也不读密码文件，不在 TTY 提示输入。`SURGE_API_KEY` 缺失时给出 Minis 环境变量的设置入口，不要让用户把密码发到聊天里。调用安全、危险操作再确认和数据最小化按入口 §3。
 
 ## 远程管理
 
@@ -251,9 +251,9 @@ External Controller 是以 CRLF 分隔的命令和结果流：
 <!-- BEGIN platform-compatibility -->
 # 平台与协议门槛
 
-执行命令前只按本分支判断门槛；其他文件和官方原文里出现的协议号都不作门槛。下表数字取自官方 Mac 应用包内的命令参考（6.11.0 build 12680 起，2026-11-14 按 6.12.0 build 12810 复核），是能力条件，不是本端设备的验收结果。
+执行在线命令前只按本分支判断门槛；本桥纯本地帮助按 command-reference〈调用与证据〉，不连实例也不查在线版本；其他文件和官方原文里出现的协议号都不作门槛。下表数字取自官方 Mac 应用包内的命令参考（6.11.0 build 12680 起，2026-11-14 按 6.12.0 build 12810 复核），是能力条件，不是本端设备的验收结果。
 
-先跑 `surge-cli --raw version`，核对 Surge 版本、Core、平台和 Controller Protocol；App 发行版本和 Controller 内部版本是两回事。所需协议未知或不满足就不执行，不从发行版本反推协议号，也不因为命令出现在手册里就推定可用。
+在连接授权和认证条件满足后，在线核验先跑 `surge-cli --raw version`，核对 Surge 版本、Core、平台和 Controller Protocol；App 发行版本和 Controller 内部版本是两回事。所需协议未知或不满足就不执行，不从发行版本反推协议号，也不因为命令出现在手册里就推定可用。
 
 | 能力 | 最低 Controller Protocol | 平台 |
 |---|---|---|

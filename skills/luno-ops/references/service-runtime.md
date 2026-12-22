@@ -1,4 +1,4 @@
-分支：service-runtime、remote-files-backup、ssh。读法见 luno-core 入口〈加载〉。
+分支：service-runtime、service-change、remote-files-backup、ssh。读法见 luno-core 入口〈加载〉。
 
 <a id="branch-service-runtime"></a>
 <!-- BEGIN service-runtime -->
@@ -10,12 +10,18 @@
 
 - 先认托管方式（systemd、PM2 还是 Compose），再按症状分类取证，不混在一起试。日志用 `-n`、`--tail` 或 `--since` 限定窗口，**默认不用 `-f` 跟随**。
 - Web 请求逐跳核对（应用监听 → 反代 → DNS → TLS），每跳记下结论；末端 502 不等于 `proxy_pass` 写错了，不能据此直接改配置。
-- **读环境和配置只取声明的键**：只核声明的指定键是否存在和长度，不取全量再脱敏。
-  - 容器或主机环境：按声明的指定键，在容器内只输出键名、长度和是否已设值，如 `docker exec <容器> sh -c 'for k in "$@"; do eval "v=\${$k}"; printf "%s len=%s state=%s\n" "$k" "${#v}" "$([ -n "$v" ] && echo set || echo unset)"; done' sh API_KEY DB_PASSWORD`
-  - 普通的非凭据配置文件或 env 文件，只列键名 `awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/{print $1}' <文件>`，或只取声明的指定键的长度 `awk -F= '$1=="KEY"{print $1, length(substr($0,index($0,"=")+1))}' <文件>`（按第一个 `=` 之后的整段计长，值里含 `=` 也不会算错）。
+- **先声明对象和获准字段**：环境仅核指定键的存在性和长度；配置按非秘密字段投影，不全取再脱敏。
+  - 容器或主机环境：只传当次获准且已声明的指定键，先核实键名都是合法变量名，在容器内只输出键名、长度和设置状态（空值也算已设置），如 `docker exec <容器> sh -c 'for k in "$@"; do (eval "n=\${#$k} state=\${$k+set}"; printf "%s len=%s state=%s\n" "$k" "$n" "${state:-unset}"); done' sh API_KEY DB_PASSWORD`
+  - 仅对明确获准列出全部键名、已确认无秘密的普通键值文档，可用 `awk -F= '/^[A-Za-z_][A-Za-z0-9_]*=/{print $1}' <文件>`。不适用于环境、env 文件或只授权部分键的文档。已确认无秘密的普通键值配置只核当次获准且已声明的指定键的长度时用 `awk -F= '$1=="KEY"{print $1, length(substr($0,index($0,"=")+1))}' <文件>`（按首个 `=` 分隔）。
   - **已确认不含凭据的 JSON 配置**，用目标上已有的工具（新安装另行确认）按逐个声明的字段路径投影：`jq '{port: .server.port, log_level: .logging.level}' <文件>`。
   - 凭据 env 文件不由助手解析取值，只通过配置持有方已有的投影接口核验（如 `docker compose config --quiet` 只校验可解析，`docker compose config --services` 只列服务名）；没有这类接口就停止依赖它的部分并报告缺口。
   - 不用 `env`、`printenv`，不取 `docker inspect` 的 `.Config.Env` 全量，不整文件 `cat`。
+
+<!-- END service-runtime -->
+
+<a id="branch-service-change"></a>
+<!-- BEGIN service-change -->
+先完整读 `references/service-runtime.md`〔分支 service-runtime〕。
 
 ## 变更
 
@@ -29,7 +35,7 @@
 
 - 支持 Compose 就用 `docker compose`，不擅自迁移到 systemd（系统服务除外）。Compose 服务优先走内网：不发布端口或只绑 `127.0.0.1`（指请求发起端所在的命名空间），容器之间用服务名互通，管理端口不对外。
 - **带一次性迁移服务（one-shot migrate）的 Compose 项目**：watchtower 这类单容器更新器默认只重建镜像变了的运行中容器，不会重跑已退出的一次性服务。先核实更新器能否重建已退出的迁移容器，以及它是否按项目需要保证迁移与应用的启动顺序和等待。无法保证、且项目官方允许应用进程持有迁移所需权限并自行迁移时，才可依赖应用容器先迁移再 exec 主进程（watchtower 克隆容器自身的 Entrypoint/Cmd，这种写法能覆盖自动更新）；官方要求迁移独立、应用不得持有数据库属主密码时，不得把迁移并入应用启动命令，按该项目特例处理，见 `luno-platform/references/cchp.md`〈部署与升级〉。否则保留手动 Compose 流程：`docker compose pull` → `docker compose stop <app>` → `docker compose up -d`，并用应用自带的状态命令核对 schema 版本和健康检查。
-<!-- END service-runtime -->
+<!-- END service-change -->
 
 <a id="branch-remote-files-backup"></a>
 <!-- BEGIN remote-files-backup -->

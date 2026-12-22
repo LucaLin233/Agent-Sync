@@ -32,12 +32,34 @@ REQUIRED_LOADS = (('prompt/LUNO.md', 'luno-core'),
 # 必读入口：分支触发、端判定与合用指针按原句片段核对，漏掉、改为可选或
 # 改写判定时报必需加载降级；措辞有意改动时同步更新这里。
 REQUIRED_READS = (
+    ('skills/luno-platform/references/runtime-paseo.md',
+     '派发、跟进和恢复前，先完整读 `references/runtime-paseo.md`〈状态与活动取证〉。'),
+    ('skills/luno-platform/references/runtime-paseo.md',
+     '查询会话状态、活动或历史前，先完整读 `references/runtime-paseo.md`〈状态与活动取证〉。'),
+    ('skills/luno-platform/references/runtime-paseo.md',
+     '使用本机等待入口前完整读 `references/runtime-paseo.md`〈本机入口与认证〉'),
+    ('skills/luno-platform/references/runtime-paseo.md',
+     '桌面前台迁移验收先完整读 `references/runtime-paseo.md`〔分支 paseo-dispatch〕'),
+    ('skills/luno-core/SKILL.md',
+     '受派方另完整读取 `references/review.md`〔分支 assignment〕'),
+    ('skills/luno-core/references/sync.md',
+     '另读 `references/agent-document-writing.md`〔分支 skill-authoring〕'),
+    ('skills/luno-ops/SKILL.md',
+     '另完整读 `references/service-runtime.md`〔分支 service-change〕'),
+    ('skills/luno-ops/references/service-runtime.md',
+     '先完整读 `references/service-runtime.md`〔分支 service-runtime〕'),
+    ('skills/luno-platform/SKILL.md',
+     '先完整读取 `references/cchp.md`〔分支 cchp-common〕'),
+    ('skills/luno-platform/references/cchp.md',
+     '先完整读 `references/cchp.md`〈现查资料〉'),
+    ('skills/luno-surge/references/http-api.md',
+     '另完整读 `references/http-api.md`〔分支 http-probes〕'),
     ('skills/luno-core/references/execution.md',
      '涉及页面布局、视觉层级或主要交互时，先完整读取 `references/execution.md`〔分支 page〕。'),
     ('skills/luno-core/SKILL.md',
      '制稿、改稿、实施、实际派发、受派或正式独立判断前，先完整读取 `references/review.md`〔分支 delegation〕'),
     ('skills/luno-core/SKILL.md',
-     '负责人另完整读取 `references/review.md`〔分支 delegation-lead〕'),
+     '负责人在组织或跟进实际派发前另完整读取 `references/review.md`〔分支 delegation-lead〕'),
     ('skills/luno-core/SKILL.md',
      '写 Git 提交前另完整读取 `references/review.md`〔分支 git-signing〕'),
     ('skills/luno-core/references/review.md',
@@ -98,9 +120,9 @@ REQUIRED_READS = (
      '其余槽位 Codex 端按 `references/runtime-codex.md`〔分支 codex〕，Claude Code 端按 `references/runtime-claude.md`〔分支 claude〕，'
      '均与 `references/runtime-host.md`〔分支 host〕 合用'),
     ('skills/luno-platform/references/runtime-paseo.md',
-     '两分支均与 `references/runtime-paseo.md`〔分支 paseo-dispatch〕及〈共同前置〉合读。'),
+     '五个附加分支只在各自条件命中时完整读取，均与 `references/runtime-paseo.md`〔分支 paseo-dispatch〕及〈共同前置〉合读。'),
     ('skills/luno-platform/references/runtime-paseo.md',
-     'paseo-long、paseo-heartbeat、paseo-follow 也由 paseo-dispatch 触发，均与该分支及〈共同前置〉合读。'),
+     'paseo-workspace、paseo-sdk、paseo-long、paseo-heartbeat、paseo-follow 的触发条件分别见 paseo-dispatch。'),
     ('skills/luno-platform/references/runtime-paseo.md',
      '定位工作区或项目、登记或克隆主检出、创建工作区或核验新工作区前，先完整读取 `references/runtime-paseo.md`〔分支 paseo-workspace〕。'),
     ('skills/luno-platform/references/runtime-paseo.md',
@@ -129,7 +151,7 @@ PLATFORM_WORD_ALLOWED = (
     'skills/luno-surge/references/official-sources.md',
 )
 # __OBLIGATIONS__
-OBLIGATIONS = (('skills/luno-platform/references/cchp.md', '## 管理入口'), ('skills/luno-platform/SKILL.md', '## Minis执行能力'), ('skills/luno-core/references/review.md', '## 审查'), ('skills/luno-authoring/SKILL.md', '## 分支'), ('skills/luno-platform/references/minis.md', '## 资源与触发'), ('skills/luno-platform/references/minis.md', '## 上下文行为'), ('skills/luno-ops/SKILL.md', '## 资源与触发'), ('skills/luno-core/references/sync.md', '## 资源与触发'), ('skills/luno-core/SKILL.md', '## 执行闭环'), ('skills/luno-core/references/execution.md', '## 执行闭环'), ('skills/luno-core/references/execution.md', '## 授权与安全'), ('skills/luno-core/SKILL.md', '## 路由'), ('skills/luno-core/SKILL.md', '## 子代理角色与派发'), ('skills/luno-core/references/review.md', '## 任务归属'), ('skills/luno-platform/references/memory-common.md', '## 资源与触发'))
+OBLIGATIONS = (('skills/luno-platform/references/runtime-paseo.md', '## 状态与活动取证'), ('skills/luno-platform/references/cchp.md', '## 管理入口'), ('skills/luno-platform/SKILL.md', '## Minis执行能力'), ('skills/luno-core/references/review.md', '## 审查'), ('skills/luno-authoring/SKILL.md', '## 分支'), ('skills/luno-platform/references/minis.md', '## 资源与触发'), ('skills/luno-platform/references/minis.md', '## 上下文行为'), ('skills/luno-ops/SKILL.md', '## 资源与触发'), ('skills/luno-core/references/sync.md', '## 资源与触发'), ('skills/luno-core/SKILL.md', '## 执行闭环'), ('skills/luno-core/references/execution.md', '## 执行闭环'), ('skills/luno-core/references/execution.md', '## 授权与安全'), ('skills/luno-core/SKILL.md', '## 路由'), ('skills/luno-core/SKILL.md', '## 子代理角色与派发'), ('skills/luno-core/references/review.md', '## 任务归属'), ('skills/luno-platform/references/memory-common.md', '## 资源与触发'))
 
 class Guard:
     def __init__(self, root):
