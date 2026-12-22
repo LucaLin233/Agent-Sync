@@ -36,7 +36,7 @@ description: Surge配置、模块、规则、脚本与日志诊断；CLI/Externa
 
 配置核对、设计、修改、验证或模块推送前，完整读 `references/command-reference.md`〔分支 profile-config〕。
 
-分节读取、编辑、恢复或相关方案判断之前，完整读 `references/http-api.md`〔分支 http-sections〕及其共同前置，并按 `references/command-reference.md`〔分支 platform-compatibility〕 核对平台、版本和协议；官方支持分节编辑不代表本端已经实现。整节替换会触发校验和 reload，要按 §3 再单独确认；先合成验证不等于授权修改活动配置。
+分节读取、编辑、恢复或相关方案判断之前，完整读 `references/http-api.md`〔分支 http-sections〕及其共同前置，并按 `references/command-reference.md`〔分支 platform-compatibility〕 核对所用入口的平台、版本和适用的协议要求；官方支持分节编辑不代表本端已经实现。整节替换会触发校验和 reload，要按 §3 再单独确认；先合成验证不等于授权修改活动配置。
 
 ## 5. CLI
 
@@ -54,6 +54,6 @@ Controller 不可用、使用描述符助手或需要 `/v1/*` 端点、Prometheu
 
 ## 7. 交付
 
-本技能包安装、验收、取源、追新、打包、投递或恢复前，完整读 `references/SOURCE.md`〈共同前置〉及〈来源与许可范围〉；安装和验收另读〈安装和验收〉，取源和追新另读〈官方来源和追新〉，打包、投递和恢复另读〈打包、投递及恢复〉，跨项取并集。
+本技能包运行资料维护、安装、验收、取源、追新、打包、投递或恢复前，完整读 `references/SOURCE.md`〈共同前置〉及〈来源与许可范围〉；安装和验收另读〈安装和验收〉，取源和追新另读〈官方来源和追新〉，打包、投递和恢复另读〈打包、投递及恢复〉，跨项取并集。
 
 交付时给出结论、实际做了的修改或操作、验证结果和回滚注意事项；分清建议和实操、规则推演和端到端成功、版本快照和当前实测。

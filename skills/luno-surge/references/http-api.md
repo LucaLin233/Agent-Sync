@@ -56,7 +56,7 @@ python3 <技能根>/scripts/surge_ios.py metrics
 
 先完整读 `references/http-api.md`〔分支 http-api〕，满足共同前置；本资源不扩大实例连接、凭据、写入、真实流量或发布授权。
 
-接口契约见官方 [HTTP API](https://manual.nssurge.com/tools/http-api.md)〈Profile Sections〉和 [CLI](https://manual.nssurge.com/tools/cli.md)〈Editing Profile Sections〉（2026-11-12 读）：GET 取不带 header 的 content 和 revision，POST 提交 name、content、revision；服务端先校验完整 profile，再写承载文件并 reload；托管、企业、URL 来源、多文件拼接和自身行混 include 的节只读。两个入口的条件按各自契约判断，不推定完全相同。版本、协议和权益条件见 `references/command-reference.md`〔分支 platform-compatibility〕。
+接口契约见官方 [HTTP API](https://manual.nssurge.com/tools/http-api.md)〈Profile Sections〉和 [CLI](https://manual.nssurge.com/tools/cli.md)〈Editing Profile Sections〉（2026-11-12 读）：GET 取不带 header 的 content 和 revision，POST 提交 name、content、revision；服务端先校验完整 profile，再写承载文件并 reload；托管、企业、URL 来源、多文件拼接和自身行混 include 的节只读。两个入口的条件按各自契约判断，不推定完全相同。先完整读 `references/command-reference.md`〔分支 platform-compatibility〕，按〈Surge 6 新能力〉的 HTTP 分节门槛核对目标实例的平台、实际版本、build 和适用权益；写入还须核实下文〈本端入口〉及全部安全条件，不用 Controller 命令支持情况代替。
 
 ## 本端限制
 

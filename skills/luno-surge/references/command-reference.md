@@ -300,7 +300,8 @@ External Controller 是以 CRLF 分隔的命令和结果流：
 
 ## Surge 6 新能力
 
-- 分节编辑、内置 MCP、HTTP 抓包自动化、`policy-avoid`、`module show` 从 iOS 6.0.0 / Mac 6.11.0 起（官方手册的版本标注），仍要核对所连实例实际的平台、版本和 build。2026-11-03 时 iOS 6 只在 TestFlight 发布。
+- 官方 [HTTP API 手册](https://manual.nssurge.com/tools/http-api.md)〈Profile Sections〉标注 iOS 6.1.0+ / Mac 6.11.0+。上表的 Controller Protocol 31 是 `profile section` 命令门槛，不是该 HTTP 接口的版本条件。两者不能互证，达到版本门槛也不证明实例可用。
+- CLI 分节编辑、内置 MCP、HTTP 抓包自动化、`policy-avoid`、`module show` 从 iOS 6.0.0 / Mac 6.11.0 起（官方手册的版本标注），仍要核对所连实例实际的平台、版本和 build。2026-11-03 时 iOS 6 只在 TestFlight 发布。
 - iOS 6 的内置 MCP 还需要订阅已解锁或在有效试用期内；装了这个版本或有 TestFlight 资格，都不能证明有这项权益。
 - 这些新能力都没有设备实测，历史的只读和重启验收不扩大到它们。分节读取和安全写入按 `references/http-api.md`〔分支 http-api〕 和 `references/http-api.md`〔分支 http-sections〕。
 

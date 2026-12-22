@@ -51,7 +51,7 @@ REQUIRED_READS = (
     ('skills/luno-surge/SKILL.md',
      '分节读取、编辑、恢复或相关方案判断之前，完整读 `references/http-api.md`〔分支 http-sections〕及其共同前置'),
     ('skills/luno-surge/SKILL.md',
-     '本技能包安装、验收、取源、追新、打包、投递或恢复前，完整读 `references/SOURCE.md`〈共同前置〉及〈来源与许可范围〉'),
+     '本技能包运行资料维护、安装、验收、取源、追新、打包、投递或恢复前，完整读 `references/SOURCE.md`〈共同前置〉及〈来源与许可范围〉'),
     ('skills/luno-surge/references/SOURCE.md',
      '取源、构包或部署前完整读取 `luno-core/references/execution.md`〔分支 safety〕、`luno-core/references/sync.md`〔分支 sync〕'),
     ('skills/luno-platform/references/runtime-paseo.md',
