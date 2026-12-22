@@ -16,7 +16,7 @@ export const ROLE_BLOCK_ANCHOR = "创建会话时可能经启动信道注入角�
 
 export const INDEX_HEADER = [
   "Paseo 共享技能索引（paseo-agent-setup 注入；正文只在受管检出维护，本段不含技能全文）。",
-  "加载顺序：先加载 `luno-core` 入口；其他技能只在任务命中时按下面的路径读取完整 SKILL.md 及其 references。",
+  "专业任务或操作前先完整加载 `luno-core`；其他技能仅按需循下列路径完整读 SKILL.md 和命中的 references。",
   "索引不是正文：不得用索引摘要代替被引用文件的原文；索引与实际文件不符时以文件为准并报告漂移。",
 ].join("\n");
 
