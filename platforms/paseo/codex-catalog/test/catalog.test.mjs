@@ -22,6 +22,7 @@ describe('primary list and optional supplement error semantics', () => {
     gateway = await fixture((req, res) => {
       switch (req.url.split('?')[0]) {
         case '/alpha/primary': return behaviour.primary(req, res);
+        case '/alpha/primary-one': return behaviour.primaryOne(req, res);
         case '/alpha/supplement': return behaviour.supplement(req, res);
         case '/alpha/extras': return behaviour.extras(req, res);
         case '/alpha/supplement-500': return behaviour.supplement500(req, res);
@@ -36,6 +37,7 @@ describe('primary list and optional supplement error semantics', () => {
     });
     const ids = (list) => ({ data: list.map((id) => ({ id })) });
     behaviour.primary = (req, res) => json(res, ids(SUCCESS));
+    behaviour.primaryOne = (req, res) => json(res, ids(['gpt-example-large']));
     behaviour.supplement = (req, res) =>
       json(res, ids([...SUCCESS, 'text-embedding-3-small', 'unlisted-model']));
     behaviour.extras = (req, res) => json(res, ids(['extra-one', 'extra-two', 'extra-three']));
@@ -130,6 +132,34 @@ describe('primary list and optional supplement error semantics', () => {
       assert.equal(result.status, 200);
       assert.deepEqual(result.body.models.map((model) => model.slug),
         [...SUCCESS, 'extra-one', 'extra-two']);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test('supplement filters allowIds before its own maxModels truncation', async () => {
+    // Primary contributes one id; maxModels=2 leaves one supplement slot. The
+    // first two supplement ids are not allowed and must not consume the
+    // supplement cap, so the third allowed id still enters the result.
+    const server = await startServer({
+      listen: { host: '127.0.0.1', port: 0 },
+      limits: { maxModels: 2 },
+      routes: {
+        '/alpha/v1/models': {
+          gatewayLabel: 'Alpha',
+          upstream: `${gateway.url}/alpha/primary-one`,
+          supplement: {
+            url: `${gateway.url}/alpha/extras`,
+            allowIds: ['extra-three'],
+          },
+        },
+      },
+    });
+    try {
+      const result = await get(server.url);
+      assert.equal(result.status, 200);
+      assert.deepEqual(result.body.models.map((model) => model.slug),
+        ['gpt-example-large', 'extra-three']);
     } finally {
       await server.stop();
     }
