@@ -1,6 +1,6 @@
 # paseo 叠加适配
 
-分支为 paseo-operations、paseo-observatory、paseo-dispatch、paseo-workspace、paseo-sdk、paseo-long、paseo-heartbeat、paseo-follow、paseo-resume。paseo-workspace 和 paseo-sdk 由 paseo-dispatch 触发。两分支均与 `references/runtime-paseo.md`〔分支 paseo-dispatch〕及〈共同前置〉合读。paseo-long、paseo-heartbeat、paseo-follow 也由 paseo-dispatch 触发，均与该分支及〈共同前置〉合读。其余触发见 `luno-platform`〈运行端〉。paseo-dispatch 与 paseo-resume 共读〈共同前置〉，paseo-operations 与 paseo-observatory 不适用〈共同前置〉。〈本机入口与认证〉按指针另读。其余槽位 Codex 端按 `references/runtime-codex.md`〔分支 codex〕，Claude Code 端按 `references/runtime-claude.md`〔分支 claude〕，均与 `references/runtime-host.md`〔分支 host〕 合用。义务、授权和停止条件以引用处为准。
+分支为 paseo-operations、paseo-observatory、paseo-dispatch、paseo-workspace、paseo-sdk、paseo-long、paseo-heartbeat、paseo-follow、paseo-resume。paseo-workspace、paseo-sdk、paseo-long、paseo-heartbeat、paseo-follow 的触发条件分别见 paseo-dispatch。五个附加分支只在各自条件命中时完整读取，均与 `references/runtime-paseo.md`〔分支 paseo-dispatch〕及〈共同前置〉合读。其余触发见 `luno-platform`〈运行端〉。paseo-dispatch 与 paseo-resume 共读〈共同前置〉，paseo-operations 与 paseo-observatory 不适用〈共同前置〉。〈本机入口与认证〉按指针另读。其余槽位 Codex 端按 `references/runtime-codex.md`〔分支 codex〕，Claude Code 端按 `references/runtime-claude.md`〔分支 claude〕，均与 `references/runtime-host.md`〔分支 host〕 合用。义务、授权和停止条件以引用处为准。
 
 ## 共同前置
 
