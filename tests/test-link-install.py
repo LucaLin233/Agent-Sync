@@ -852,6 +852,14 @@ module.main(sys.argv[2:])
         (tests / "run-tests.sh").write_text(runner[:start] + "CASES='\n" + rows + "'\n" + runner[end:])
         shutil.copyfile(ROOT / "tests/test_paths.py", tests / "test_paths.py")
         shutil.copyfile(ROOT / "tests/plugin-deps.py", tests / "plugin-deps.py")
+        # 合成插件入口只需通过工具检查，不能依赖宿主 PATH 上的 Node/npm。
+        plugin_bin = self.root / "plugin-bin"
+        plugin_bin.mkdir()
+        for name in ("node", "npm"):
+            stub = plugin_bin / name
+            stub.write_text("#!/bin/sh\necho 22.20.0\n")
+            stub.chmod(0o700)
+        self.env["PATH"] = str(plugin_bin) + os.pathsep + self.env["PATH"]
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         command = json.loads((ROOT / "paseo.json").read_text())["scripts"]["select"]["command"]
 
