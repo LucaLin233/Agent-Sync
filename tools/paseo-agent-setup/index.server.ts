@@ -54,7 +54,10 @@ export default function contribute(server: PluginServerContext) {
       return;
     }
     if (state.status !== "ready") return;
-    if (appliedRevision !== null && state.revision === appliedRevision) return;
+    if (appliedRevision !== null && state.revision === appliedRevision) {
+      diagnostic = null;
+      return;
+    }
     try {
       // 先完成合并，再一次性采用 values/config/revision；非法组合保留上一有效快照。
       const next = resolveSettings(base, state.values);
@@ -66,42 +69,49 @@ export default function contribute(server: PluginServerContext) {
       report("settings_rejected");
     }
   };
-  server.handle(setupMetadataRpc, async () => {
+  server.handle(setupMetadataRpc, async ({ reload }) => {
     await initialized;
+    if (reload) await readSettings();
     const meta = setupMetadata(base, stored);
-    return { ...meta, settingsError: diagnostic, settingsAvailable: appliedRevision !== null };
+    return {
+      ...meta, settingsError: diagnostic,
+      settingsAvailable: appliedRevision !== null, settingsRevision: appliedRevision,
+    };
   });
   // 导入只接收公开链接，导入根由 daemon 固定；删除只接受已导入目录名。
   server.handle(importSkillRpc, ({ url }) => importSkill({ managedRoot, importedRoot, url }));
   server.handle(removeSkillRpc, ({ name }) => removeSkill({ managedRoot, importedRoot, name }));
-  // 先订阅再读，且初读迟到时若订阅已采用新快照就完全不覆写其值或诊断。
-  const unsubscribe = settings.subscribe(adoptState);
-  const initialized = settings.read()
-    .then((state) => {
-      if (appliedRevision !== null) return;
-      adoptState(state);
-    })
-    .catch(() => {
-      if (appliedRevision !== null) return;
-      report("settings_read_failed");
-    });
+  // 首次读取或手动重载期间，迟到的读回不能覆盖较新的订阅。
+  let updates = 0;
+  const unsubscribe = settings.subscribe((state) => {
+    updates += 1;
+    adoptState(state);
+  });
+  async function readSettings() {
+    const before = updates;
+    try {
+      const state = await settings.read();
+      if (before === updates) adoptState(state);
+    } catch {
+      if (before === updates) report("settings_read_failed");
+    }
+  }
+  const initialized = readSettings();
 
   // 本请求是否本应由插件装配：受信配置的 base 开关可能为 false 而保存设置开启，
-  // 所以只按受信配置可证明「永不装配」的边界排除：历史、受信名单外、后台且不允许后台共享。
+  // 甚至受信 MCP 列表为空也可保存公开 MCP，所以只按受信配置可证明「永不装配」的边界排除：
+  // 历史、受信名单外、后台且不允许后台共享。
   const expectsManaged = (request: { purpose?: string; provider: string; background?: boolean }) => {
     if (request.purpose === "history") return false;
     if (!base.providers.includes(request.provider)) return false;
     if (request.background && !base.shared.includeBackground) return false;
-    // 受信配置完全没有共享路径和任何 MCP 服务时，保存设置也无法装配。
-    return base.shared.checkout !== "" || base.shared.skillsRoot !== "" || base.mcp.servers.length > 0;
+    return true;
   };
-  // 首次会话装配前等待初读完成；无有效快照时，本应受管的请求明确失败，未命中的终端保持原合同。
+  // 未命中受管范围的请求不等待初始化；首次装配前等待初读完成，无有效快照时明确失败。
   const remove = server.addHook("agent.open.before", async ({ request }) => {
+    if (!expectsManaged(request)) return;
     await initialized;
-    if (appliedRevision === null) {
-      if (expectsManaged(request)) throw new ConfigError("settings_unavailable");
-      return;
-    }
+    if (appliedRevision === null) throw new ConfigError("settings_unavailable");
     return applySetup(config, request, bridges.open);
   });
   return () => {

@@ -257,6 +257,15 @@ test("首次会话装配前等待已保存设置初始化，初读失败或非�
       new Promise((resolve) => setTimeout(() => resolve("pending"), 20)),
     ]);
     assert.equal(race, "pending");
+    const exclusions = await Promise.race([
+      Promise.all([
+        hook({ request: { ...request(), purpose: "history" } }),
+        hook({ request: { ...request(), background: true } }),
+        hook({ request: { ...request(), provider: "other-provider" } }),
+      ]),
+      new Promise((resolve) => setImmediate(() => resolve("pending"))),
+    ]);
+    assert.deepEqual(exclusions, [undefined, undefined, undefined]);
     readState = { status: "ready", revision: "r1", values: { servers: [{ id: "plain", enabled: false }] } };
     releaseRead();
     const out = await pending;
@@ -373,7 +382,10 @@ test("订阅新快照后迟到的初读成功或失败都不覆写有效值与�
     }
     const afterBad = await hook({ request: request() });
     assert.equal(afterBad, undefined, "非法更新保留上一有效快照（MCP 关）");
-    assert.equal((await handlers.get("setup-metadata")({})).settings.servers[0].enabled, false);
+    const rejected = await handlers.get("setup-metadata")({});
+    assert.equal(rejected.settings.servers[0].enabled, false);
+    assert.equal(rejected.settingsRevision, "new");
+    assert.equal(rejected.settingsError, "settings_rejected");
     cleanup();
   } finally {
     delete process.env.PASEO_AGENT_SETUP_CONFIG;

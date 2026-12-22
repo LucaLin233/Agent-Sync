@@ -476,30 +476,67 @@ test("脏草稿时导入技能仍刷新技能清单且保留草稿", async () =>
   }
 });
 
-test("设置状态固定诊断：无有效快照提示与禁用保存，有旧快照保留诊断但允许修正后提交", async () => {
+test("首次设置被拒后只能显式重置，重置生效后可正常保存", async () => {
   const { renderer, h, close, act } = await mount((harness) => {
     const load = harness.state.rpcs["setup-metadata"];
+    let restored = false;
+    harness.state.settings.reset = async () => {
+      restored = true;
+      harness.state.settings.revision = "rev-2";
+      return true;
+    };
     harness.state.rpcs["setup-metadata"] = async () => ({
-      ...(await load()), settingsError: "settings_read_failed", settingsAvailable: false,
+      ...(await load()),
+      settingsError: restored ? null : "settings_rejected",
+      settingsAvailable: restored,
+      settingsRevision: restored ? harness.state.settings.revision : null,
     });
   });
   try {
     const rows = renderer.root.findAll((node) => node.type === "SettingsRow" && node.props.label === "设置状态");
     assert.ok(rows.some((node) => /尚无有效设置快照/.test(node.props.hint)));
     assert.equal(byLabel(renderer.root, "保存")[0].props.disabled, true, "无快照时禁用保存");
+    await act(async () => { byLabel(renderer.root, "查看与编辑")[0].props.onPress(pressEvent); });
+    assert.ok(byLabel(renderer.root, "保存").every((button) => button.props.disabled));
+    assert.equal(byLabel(renderer.root, "恢复并保存")[0].props.disabled, true);
+    await act(async () => { byLabel(renderer.root, "重置")[0].props.onPress(pressEvent); });
+    await settle(act);
+    assert.equal(byLabel(renderer.root, "保存")[0].props.disabled, false);
+    assert.equal(h.saved.length, 0, "重置走设置存储的显式重置入口");
   } finally {
     await close();
   }
+});
+
+test("保存的 revision 被拒绝时不报生效，修正后按新 revision 保存", async () => {
   const { renderer: r2, h: h2, close: c2, act: a2 } = await mount((harness) => {
     const load = harness.state.rpcs["setup-metadata"];
-    harness.state.rpcs["setup-metadata"] = async () => ({
-      ...(await load()), settingsError: "settings_rejected", settingsAvailable: true,
-    });
+    harness.state.rpcs["setup-metadata"] = async () => {
+      const revision = harness.state.settings.revision;
+      return {
+        ...(await load()),
+        settingsError: revision === "rev-2" ? "settings_rejected" : null,
+        settingsAvailable: true,
+        settingsRevision: revision === "rev-2" ? "rev-1" : revision,
+      };
+    };
   });
   try {
-    const rows = r2.root.findAll((node) => node.type === "SettingsRow" && node.props.label === "设置状态");
-    assert.ok(rows.some((node) => /沿用上一有效快照/.test(node.props.hint)));
+    const save = () => byLabel(r2.root, "保存")[0];
+    await a2(async () => { save().props.onPress(pressEvent); });
+    await settle(a2);
+    assert.equal(h2.toasts.length, 0);
+    assert.ok(r2.root.findAll((node) => node.type === "SettingsRow" && node.props.label === "保存失败")
+      .some((node) => node.props.hint.includes("新会话生效未确认")));
     assert.equal(byLabel(r2.root, "保存")[0].props.disabled, false, "有旧快照时允许修正后提交");
+    await a2(async () => {
+      r2.root.findAll((node) => node.type === "SettingsSwitch" && node.props.label === "onlyboxes")[0]
+        .props.onValueChange(false);
+    });
+    await a2(async () => { save().props.onPress(pressEvent); });
+    await settle(a2);
+    assert.equal(h2.saved[1].revision, "rev-2");
+    assert.deepEqual(h2.toasts.map((toast) => toast.message), ["设置已保存，新会话生效"]);
   } finally {
     await c2();
   }

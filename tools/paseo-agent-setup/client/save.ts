@@ -87,19 +87,14 @@ export function prepareSave(input: {
   const urlError = publicServerError(input.draft);
   if (urlError !== null) return { payload: null, error: urlError };
   const promptValue = promptValueFor(input.override, input.promptDraft);
-  // 按规范化 payload（空白或等于受信默认正文时写空串）的 UTF-8 字节先挡一次；
+  const payload = buildPayload({ draft: input.draft, meta: input.meta, promptValue });
+  // 按实际 payload 的 sharedPrompt（已归一化空白/默认正文）的 UTF-8 字节先挡一次；
   // 含中文、emoji 与孤立代理项，服务端仍按 UTF-8 字节和受信上限复核。
-  const normalized = promptValue.trim() === "" || promptValue === input.meta.shared.startup.defaultText
-    ? ""
-    : promptValue;
-  if (utf8ByteLength(normalized) > input.meta.shared.maxStartupBytes) {
+  if (utf8ByteLength(payload.sharedPrompt ?? "") > input.meta.shared.maxStartupBytes) {
     return {
       payload: null,
       error: "共享提示词过长，超过受信配置的 " + input.meta.shared.maxStartupBytes + " 字节上限",
     };
   }
-  return {
-    payload: buildPayload({ draft: input.draft, meta: input.meta, promptValue }),
-    error: null,
-  };
+  return { payload, error: null };
 }

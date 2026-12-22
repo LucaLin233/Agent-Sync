@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -26,13 +26,6 @@ const { agentSetupSettings } = await import("../shared/settings.ts");
 
 const pressEvent = { nativeEvent: { pageX: 4, pageY: 8, timestamp: 1 }, persist() {} };
 
-async function waitForFile(path) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    try { return JSON.parse(await readFile(path, "utf8")); } catch { await new Promise((r) => setTimeout(r, 5)); }
-  }
-  throw new Error("settings file was not written: " + path);
-}
-
 function fakeServer(settings) {
   const hooks = [];
   const handlers = new Map();
@@ -50,6 +43,17 @@ function fakeServer(settings) {
 function clickable(root, label) {
   return root.findAll((node) => typeof node.type === "string"
     && node.props.accessibilityLabel === label && typeof node.props.onPress === "function");
+}
+
+async function pressSave(act, renderer, registered) {
+  let result;
+  await act(async () => {
+    result = clickable(renderer.root, "保存")[0].props.onPress(pressEvent);
+    // The store serializes this read behind the write, so React can commit
+    // the changed revision before the click handler finishes its readback.
+    await registered.read.handle({});
+  });
+  await act(async () => { assert.equal(await result, true); });
 }
 
 test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效", { skip: STORE ? false : "需要 PASEO_SERVER_SETTINGS_STORE" }, async () => {
@@ -79,10 +83,13 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
 
   const initial = await registered.read.handle({});
   assert.equal(initial.status, "ready");
+  let revision = initial.revision;
+  let rerender;
   const settings = {
     status: "ready",
     values: initial.values,
-    revision: initial.revision,
+    get revision() { return revision; },
+    set revision(value) { revision = value; rerender?.(); },
     saving: false,
     saveError: null,
     async save(values, revision) {
@@ -118,10 +125,12 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
   const React = await import("react");
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   let renderer;
+  const element = () => React.createElement(AgentSetupSettings, { theme: { colors: {} }, layout: { compact: true } });
   await act(async () => {
-    renderer = create(React.createElement(AgentSetupSettings, { theme: { colors: {} }, layout: { compact: true } }));
+    renderer = create(element());
     await new Promise((resolve) => setImmediate(resolve));
   });
+  rerender = () => renderer.update(element());
   const hook = hooks.find(([name]) => name === "agent.open.before")[1];
   const request = () => ({ provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [], background: false, purpose: "interactive" });
 
@@ -133,11 +142,8 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
     await act(async () => { switches().find((node) => node.props.label === "技能索引").props.onValueChange(true); });
     await act(async () => { switches().find((node) => node.props.label === "plain").props.onValueChange(false); });
     await act(async () => { switches().find((node) => node.props.label === "luno-ops").props.onValueChange(false); });
-    await act(async () => {
-      clickable(renderer.root, "保存")[0].props.onPress(pressEvent);
-      await waitForFile(join(home, "plugin-settings", "paseo-agent-setup", "paseo-agent-setup.json"));
-    });
-    const saved = await waitForFile(join(home, "plugin-settings", "paseo-agent-setup", "paseo-agent-setup.json"));
+    await pressSave(act, renderer, registered);
+    const saved = await registered.read.handle({});
     assert.deepEqual(saved.values.servers, [{ id: "plain", enabled: false }]);
     assert.deepEqual(saved.values.disabledSkills, ["luno-ops"]);
 
@@ -163,13 +169,8 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
     // 再点 off→on，保存后新会话恢复 MCP 与技能。
     await act(async () => { reopenedSwitches().find((node) => node.props.label === "plain").props.onValueChange(true); });
     await act(async () => { reopenedSwitches().find((node) => node.props.label === "luno-ops").props.onValueChange(true); });
-    const savedAgain = await (async () => {
-      await act(async () => {
-        clickable(renderer.root, "保存")[0].props.onPress(pressEvent);
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      });
-      return waitForFile(join(home, "plugin-settings", "paseo-agent-setup", "paseo-agent-setup.json"));
-    })();
+    await pressSave(act, renderer, registered);
+    const savedAgain = await registered.read.handle({});
     assert.deepEqual(savedAgain.values.servers, [{ id: "plain", enabled: true }]);
     assert.deepEqual(savedAgain.values.disabledSkills, []);
     const on = await hook({ request: request() });
@@ -220,8 +221,12 @@ test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保
   await new Promise((resolve) => setImmediate(resolve));
   const initial = await registered.read.handle({});
   assert.equal(initial.status, "ready");
+  let revision = initial.revision;
+  let rerender;
   const settings = {
-    status: "ready", values: initial.values, revision: initial.revision,
+    status: "ready", values: initial.values,
+    get revision() { return revision; },
+    set revision(value) { revision = value; rerender?.(); },
     saving: false, saveError: null,
     async save(values, revision) {
       const result = await registered.write.handle({ revision, values });
@@ -251,31 +256,31 @@ test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保
   const React = await import("react");
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   let renderer;
+  const element = () => React.createElement(AgentSetupSettings, { theme: { colors: {} }, layout: { compact: true } });
   await act(async () => {
-    renderer = create(React.createElement(AgentSetupSettings, { theme: { colors: {} }, layout: { compact: true } }));
+    renderer = create(element());
     await new Promise((resolve) => setImmediate(resolve));
   });
+  rerender = () => renderer.update(element());
   const hook = hooks.find(([name]) => name === "agent.open.before")[1];
   const request = (provider) => ({ provider, mcpServers: {}, appendSystemPrompt: [], background: false, purpose: "interactive" });
   const switches = () => renderer.root.findAll((node) => node.type === "SettingsSwitch");
+  const save = () => pressSave(act, renderer, registered);
   try {
     assert.deepEqual(Object.keys((await hook({ request: request("codex-cchp") })).mcpServers), ["mcp_env_plain"]);
     assert.deepEqual(Object.keys((await hook({ request: request("claude-cchp") })).mcpServers), ["mcp_env_pub"]);
 
     await act(async () => { switches().find((node) => node.props.label === "plain").props.onValueChange(false); });
     await act(async () => { switches().find((node) => node.props.label === "pub").props.onValueChange(false); });
-    await act(async () => { switches().find((node) => node.props.label === "pub").props.onValueChange(true); });
-    await act(async () => { switches().find((node) => node.props.label === "plain").props.onValueChange(true); });
-    await act(async () => {
-      clickable(renderer.root, "保存")[0].props.onPress(pressEvent);
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    });
-    const saved = await waitForFile(join(dir, "paseo-agent-setup.json"));
-    assert.deepEqual(saved.values.servers, [{ id: "plain", enabled: true, providers: ["codex-cchp"] }],
+    await save();
+    const off = await registered.read.handle({});
+    assert.deepEqual(off.values.servers, [{ id: "plain", enabled: false, providers: ["codex-cchp"] }],
       "旧收窄 providers 保留");
-    assert.deepEqual(saved.values.publicServers,
-      [{ id: "pub", enabled: true, providers: ["claude-cchp"], url: "https://pub.example.invalid/mcp" }],
+    assert.deepEqual(off.values.publicServers,
+      [{ id: "pub", enabled: false, providers: ["claude-cchp"], url: "https://pub.example.invalid/mcp" }],
       "公开服务旧收窄 providers 保留");
+    assert.equal(await hook({ request: request("codex-cchp") }), undefined);
+    assert.equal(await hook({ request: request("claude-cchp") }), undefined);
 
     await act(async () => {
       renderer.unmount();
@@ -284,8 +289,11 @@ test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保
       renderer = create(React.createElement(AgentSetupSettings, { theme: { colors: {} }, layout: { compact: true } }));
       await new Promise((resolve) => setImmediate(resolve));
     });
-    assert.equal(switches().find((node) => node.props.label === "plain").props.value, true);
-    assert.equal(switches().find((node) => node.props.label === "pub").props.value, true);
+    assert.equal(switches().find((node) => node.props.label === "plain").props.value, false);
+    assert.equal(switches().find((node) => node.props.label === "pub").props.value, false);
+    await act(async () => { switches().find((node) => node.props.label === "pub").props.onValueChange(true); });
+    await act(async () => { switches().find((node) => node.props.label === "plain").props.onValueChange(true); });
+    await save();
     assert.deepEqual(Object.keys((await hook({ request: request("codex-cchp") })).mcpServers), ["mcp_env_plain"]);
     assert.deepEqual(Object.keys((await hook({ request: request("claude-cchp") })).mcpServers), ["mcp_env_pub"]);
   } finally {

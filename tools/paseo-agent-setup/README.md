@@ -167,4 +167,3 @@ Pressable 事件、技能开关和失败反馈；`test/persistence.test.mjs` 与
 - provider 名单与服务 ID 列表来自受信配置，界面不能新增受信服务或改认证目标。
 - 设置页本身是 Paseo 应用内的 React 界面，本轮用组件级夹具按 Pressable 的事件参数调用真实保存入口，
   并用 daemon 真实设置存储实现核对持久化与 hook；未在 Paseo 桌面/移动客户端里实际点开该页面截图核对布局。
-- 受信服务的绑定按该服务原许可的 provider 逐项开关，可多选；不在受信许可内的 provider 不能添加。

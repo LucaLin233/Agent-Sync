@@ -53,6 +53,8 @@ export const setupMetadataSchema = z.object({
   settingsError: z.string().nullable().optional(),
   /** 是否已有成功采用的设置快照；false 时元数据只是受信配置视图。 */
   settingsAvailable: z.boolean().optional(),
+  /** 服务端实际采用的设置 revision；无有效快照时为 null。 */
+  settingsRevision: z.string().nullable().optional(),
   shared: z.object({
     enabled: z.boolean(),
     includeSkillIndex: z.boolean(),
@@ -115,6 +117,6 @@ export function emptyMetadata(): SetupMetadata {
 
 export const setupMetadataRpc = defineRpc({
   name: "setup-metadata",
-  input: z.object({}),
+  input: z.object({ reload: z.boolean().optional() }),
   output: setupMetadataSchema,
 });

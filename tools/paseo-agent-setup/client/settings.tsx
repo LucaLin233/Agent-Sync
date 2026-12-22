@@ -51,9 +51,7 @@ const skillImportErrors: Record<string, string> = {
 };
 
 /**
- * 新版只编辑开关。顶层 provider 与逐服务 provider 绑定不写回：
- * 共享默认覆盖全部已登记 provider，MCP 默认覆盖该服务在受信配置里的全部允许项。
- * 旧版字段仍由服务端读取兼容，但这里不会把元数据的有效值当成用户覆盖保存。
+ * 新版只编辑开关。逐服务的旧收窄绑定留在草稿中，由 buildPayload 决定是否写回。
  */
 function formValues(settings: SetupMetadata["settings"]): AgentSetupSettings {
   return {
@@ -134,7 +132,7 @@ function ReadySettings({
   const revisionWaiters = useRef<Array<() => void>>([]);
   currentRevision.current = settings.revision;
 
-  const loadMeta = useCallback(async (): Promise<boolean> => {
+  const loadMeta = useCallback(async (reload = false): Promise<boolean> => {
     const request = ++metaRequest.current;
     setMetaError(null);
     // revision 可能在请求途中变化；只在回包与最新 revision 一致时原子采用快照，
@@ -143,8 +141,8 @@ function ReadySettings({
       const revision = currentRevision.current;
       const startedDirty = dirty.current;
       try {
-        const value = await metadata({});
-        if (request !== metaRequest.current) return true;
+        const value = await metadata(reload && attempt === 0 ? { reload: true } : {});
+        if (request !== metaRequest.current) return false;
         // 只读清单（含导入/删除后的技能列表）始终更新，导入或删除成功后
         // 即使还有未保存的开关草稿，也能立刻看到并切换新清单。
         setMeta(value);
@@ -155,15 +153,19 @@ function ReadySettings({
           await new Promise((resolve) => setTimeout(resolve, 0));
           continue;
         }
+        if (!value.settingsError && value.settingsAvailable !== false
+          && value.settingsRevision !== undefined && value.settingsRevision !== revision) {
+          return false;
+        }
         // 表单与草稿起始 revision 在同一批更新里采用，不能先用新 revision
         // 配旧表单，否则下一次保存会静默覆盖别人的选择。
         setDraft(formValues(value.settings));
         setPromptDraft(value.settings.sharedPrompt ?? value.shared.startup.text);
         baseRevision.current = revision;
         loadedRevision.current = revision;
-        return true;
+        return !value.settingsError && value.settingsAvailable !== false;
       } catch (failure: unknown) {
-        if (request !== metaRequest.current) return true;
+        if (request !== metaRequest.current) return false;
         setMeta(null);
         setMetaError("受信配置读取失败："
           + (failure instanceof Error ? failure.message : String(failure))
@@ -171,7 +173,7 @@ function ReadySettings({
         return false;
       }
     }
-    return true;
+    return false;
   }, [metadata]);
 
   // reload 之后 revision 要到下一次提交才可见；等它真正提交再取元数据，
@@ -331,7 +333,7 @@ function ReadySettings({
   }, [edit]);
 
   const save = useCallback(async (override?: unknown): Promise<boolean> => {
-    if (draft === null || meta === null) return false;
+    if (draft === null || meta === null || meta.settingsAvailable === false) return false;
     setError(null);
     setNotice(null);
     setSaveBusy(true);
@@ -355,9 +357,8 @@ function ReadySettings({
       // 等 useSettings 把 reload 后的 revision 真正提交，再按该 revision 取元数据；
       // 否则会把新 revision 配到旧表单上，下一次保存静默覆盖别人的选择。
       await waitForRevision(sentRevision);
-      if (!(await loadMeta())) return false;
-      if (loadedRevision.current !== currentRevision.current) {
-        setError("设置已保存，但读取到更新后的配置失败，请点重载核对");
+      if (!(await loadMeta()) || loadedRevision.current !== currentRevision.current) {
+        setError("设置已写入，但新会话生效未确认。请修正设置或重载核对。");
         return false;
       }
       setNotice("已保存并重读；新会话生效，正在运行的会话不受影响。");
@@ -378,7 +379,23 @@ function ReadySettings({
     setNotice(null);
     void settings.reload()
       .then(() => waitForRevision(previous))
-      .then(loadMeta);
+      .then(() => loadMeta(true));
+  }, [loadMeta, settings, waitForRevision]);
+
+  const reset = useCallback(async () => {
+    const previous = currentRevision.current;
+    setError(null);
+    setSaveBusy(true);
+    try {
+      if (await settings.reset()) {
+        dirty.current = false;
+        await waitForRevision(previous);
+        if (await loadMeta(true)) return;
+      }
+      setError("未能确认已恢复受信配置，请重载后重试。");
+    } finally {
+      setSaveBusy(false);
+    }
   }, [loadMeta, settings, waitForRevision]);
 
   if (metaError !== null) {
@@ -394,6 +411,7 @@ function ReadySettings({
   if (meta === null || draft === null) return <Text style={style}>正在读取受信配置…</Text>;
 
   const trusted = meta.mcp.servers;
+  const saveDisabled = settings.saving || saveBusy || meta.settingsAvailable === false;
   const serverValue = (id: string) => (draft.servers ?? []).find((entry) => entry.id === id)?.enabled ?? false;
   const publicServers = draft.publicServers ?? [];
 
@@ -544,11 +562,15 @@ function ReadySettings({
         <SettingsAction
           label="保存设置"
           actionLabel={settings.saving || saveBusy ? "保存中…" : "保存"}
-          disabled={settings.saving || saveBusy || meta.settingsAvailable === false}
-          onPress={() => { void save(); }}
+          disabled={saveDisabled}
+          onPress={() => save()}
         />
         <SettingsAction label="重新读取" actionLabel="重载"
           disabled={settings.saving || saveBusy} onPress={reload} />
+        {meta.settingsAvailable === false && (
+          <SettingsAction label="恢复受信配置" actionLabel="重置"
+            disabled={settings.saving || saveBusy} onPress={() => { void reset(); }} />
+        )}
         <SettingsRow label="保存后只影响新会话" hint="正在运行的会话保持原指令。" />
       </SettingsCard>
 
@@ -567,7 +589,7 @@ function ReadySettings({
               />
               <SettingsRow
                 label="MCP 范围"
-                hint="每个服务注入到它在受信配置允许的全部提供商，与共享提示词的 provider 范围相互独立。"
+                hint="每个服务默认使用受信配置允许的提供商，旧设置保留已有收窄绑定。"
               />
               <SettingsRow label="受管检出" hint={meta.shared.checkout || "未配置"} />
               <SettingsRow label="技能根" hint={meta.shared.skillsRoot || "未配置"} />
@@ -584,7 +606,9 @@ function ReadySettings({
                       + " · 头 " + server.auth.header + (server.auth.prefix ? "（前缀 " + server.auth.prefix + "）" : "")
                     : server.url ?? server.command ?? "无认证服务")
                     + " · 传输 " + server.transport
-                    + " · 注入范围 " + (server.allowedProviders.join(", ") || "无")}
+                    + " · 允许范围 " + (server.allowedProviders.join(", ") || "无")
+                    + " · 生效绑定 " + (meta.settings.servers.find((entry) => entry.id === server.id)
+                      ?.providers.join(", ") || "无")}
                 />
               ))}
             </>
@@ -682,7 +706,7 @@ function ReadySettings({
           <SettingsAction
             label="恢复默认正文"
             actionLabel={settings.saving || saveBusy ? "保存中…" : "恢复并保存"}
-            disabled={settings.saving || saveBusy || meta.shared.startup.error !== null}
+            disabled={saveDisabled || meta.shared.startup.error !== null}
             onPress={() => {
               editPrompt(meta.shared.startup.defaultText);
               void save("");
@@ -691,7 +715,7 @@ function ReadySettings({
           <SettingsAction
             label="保存共享提示词"
             actionLabel={settings.saving || saveBusy ? "保存中…" : "保存"}
-            disabled={settings.saving || saveBusy}
+            disabled={saveDisabled}
             onPress={() => { void save().then((ok) => { if (ok) setShowPrompt(false); }); }}
           />
         </Modal.Content>
