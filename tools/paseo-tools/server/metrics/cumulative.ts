@@ -660,25 +660,37 @@ function countsOf(state: FileState): SessionRead {
   };
 }
 
-async function appendFromHandle(handle: FileHandle, state: FileState, end: number) {
-  let pending: Buffer = Buffer.alloc(0);
-  let position = state.offset;
+async function readCompleteLines(handle: FileHandle, position: number, end: number, parse: (line: string) => void) {
+  const pending: Buffer[] = [];
+  let pendingBytes = 0;
   while (position < end) {
     const length = Math.min(READ_CHUNK_BYTES, end - position);
     const buffer = Buffer.allocUnsafe(length);
     const { bytesRead } = await handle.read(buffer, 0, length, position);
     if (bytesRead <= 0) break;
     position += bytesRead;
-    pending = pending.length === 0 ? buffer.subarray(0, bytesRead) : Buffer.concat([pending, buffer.subarray(0, bytesRead)]);
-    let newline = pending.indexOf(0x0a);
-    while (newline !== -1) {
-      parseLine(pending.subarray(0, newline).toString("utf8"), state);
-      pending = pending.subarray(newline + 1);
-      newline = pending.indexOf(0x0a);
+    const chunk = buffer.subarray(0, bytesRead);
+    let start = 0;
+    for (let newline = chunk.indexOf(0x0a); newline !== -1; newline = chunk.indexOf(0x0a, start)) {
+      const part = chunk.subarray(start, newline);
+      if (pending.length === 0) {
+        parse(part.toString("utf8"));
+      } else {
+        pending.push(part);
+        parse(Buffer.concat(pending, pendingBytes + part.length).toString("utf8"));
+        pending.length = 0;
+        pendingBytes = 0;
+      }
+      start = newline + 1;
+    }
+    if (start < chunk.length) {
+      const tail = chunk.subarray(start);
+      pending.push(tail);
+      pendingBytes += tail.length;
     }
   }
   // Re-read an unterminated tail on the next call instead of dropping it.
-  state.offset = position - pending.length;
+  return position - pendingBytes;
 }
 
 function forget(path: string) {
@@ -724,7 +736,7 @@ async function readSessionCountsUncached(file: SessionFile): Promise<SessionRead
       state.ctimeMs = stat.ctimeMs;
     }
 
-    await appendFromHandle(handle, state, stat.size);
+    state.offset = await readCompleteLines(handle, state.offset, stat.size, (line) => parseLine(line, state));
     state.size = stat.size;
     state.mtimeMs = stat.mtimeMs;
     state.ctimeMs = stat.ctimeMs;
@@ -1227,26 +1239,6 @@ function claudeCounts(state: ClaudeFileState): ClaudeRead {
   };
 }
 
-async function appendClaudeFromHandle(handle: FileHandle, state: ClaudeFileState, end: number) {
-  let pending: Buffer = Buffer.alloc(0);
-  let position = state.offset;
-  while (position < end) {
-    const length = Math.min(READ_CHUNK_BYTES, end - position);
-    const buffer = Buffer.allocUnsafe(length);
-    const { bytesRead } = await handle.read(buffer, 0, length, position);
-    if (bytesRead <= 0) break;
-    position += bytesRead;
-    pending = pending.length === 0 ? buffer.subarray(0, bytesRead) : Buffer.concat([pending, buffer.subarray(0, bytesRead)]);
-    let newline = pending.indexOf(0x0a);
-    while (newline !== -1) {
-      parseClaudeLine(pending.subarray(0, newline).toString("utf8"), state);
-      pending = pending.subarray(newline + 1);
-      newline = pending.indexOf(0x0a);
-    }
-  }
-  state.offset = position - pending.length;
-}
-
 function forgetClaude(path: string) {
   claudeFileCache.delete(path);
   pathCache.deleteWhere((file) => file?.path === path);
@@ -1282,7 +1274,7 @@ async function readClaudeCountsUncached(file: SessionFile): Promise<ClaudeRead |
       (stat.size === state.size && (state.mtimeMs !== stat.mtimeMs || state.ctimeMs !== stat.ctimeMs))) {
       state = resetClaudeState(stat);
     }
-    await appendClaudeFromHandle(handle, state, stat.size);
+    state.offset = await readCompleteLines(handle, state.offset, stat.size, (line) => parseClaudeLine(line, state));
     state.size = stat.size;
     state.mtimeMs = stat.mtimeMs;
     state.ctimeMs = stat.ctimeMs;
