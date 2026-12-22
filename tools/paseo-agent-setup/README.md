@@ -57,7 +57,8 @@ paseo plugin update paseo-agent-setup --ref main
 
 「技能」列出受管技能和手动导入的技能。通过链接导入可使用公开 GitHub 技能目录、单个
 `SKILL.md` 的 GitHub 页面或直链，以及 `skills.sh` 的技能详情页。目录导入会保留配套的
-`references/` 和 `scripts/` 等 UTF-8 文本资源。单文件链接只导入 `SKILL.md`。在
+`references/` 和 `scripts/` 等 UTF-8 文本资源。单文件链接只导入 `SKILL.md`。GitHub 目录和 `skills.sh`
+来源先通过 GitHub Get a Commit 解析固定提交与树，正文按该提交 SHA 下载，避免同次导入混入分支更新后的文件。在
 `skills.sh` 来源无法唯一定位技能时，请使用 GitHub 技能目录链接。
 
 技能保存到 `<PASEO_HOME>/paseo-agent-setup/skills`。导入不执行包内脚本。同名、软链、越界路径和
