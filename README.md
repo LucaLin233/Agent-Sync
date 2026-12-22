@@ -46,7 +46,7 @@ python3 -B tools/paseo-env-preflight.py --repo PATH \
   [--script PATH ...] [--tool NAME ...] [--tool-path NAME=PATH ...]
 ```
 
-`--repo` 通过固定系统入口 `/usr/bin/git` 或 `/bin/git` 执行 `rev-parse --show-toplevel` 核对实际根，非 Git cwd 报 `not_a_git_repo`；最小或空 PATH 下仍可验证真实 Git 根，缺少固定入口报 `git_unavailable`。`--tool` 按进程 PATH 查找，未命中报 `not_found_in_path`，不据此判断是否安装；`--tool-path NAME=PATH` 只核调用方已核的显式路径（不展开通配）。即使传入 `git=...`，`--tool-path` 也只做只读检查（结果在 `repo.gitOverride`），不能选择实际执行的 Git 程序。`--script` 只读取脚本首行，不执行被检查脚本；shebang 使用 `env` 时先核该 env 路径本身可执行。支持 env 单命令与常见 `env -S`（如 `#!/usr/bin/env -S python3 -I`）；GNU/Linux 上 `#!/usr/bin/env python3 -I` 这类未用 `-S` 的多参数形式实际不可用，报 `env_shebang_unsupported`，带赋值、引号或反斜杠的复杂 env 语法同样明确报不支持；CRLF shebang 报 `shebang_unsupported`。
+`--repo` 通过固定系统入口 `/usr/bin/git` 或 `/bin/git` 执行 `rev-parse --show-toplevel` 核对实际根，非 Git cwd 报 `not_a_git_repo`；最小或空 PATH 下仍可验证真实 Git 根，缺少固定入口报 `git_unavailable`。`--tool` 按进程 PATH 查找，未命中报 `not_found_in_path`，不据此判断是否安装；`--tool-path NAME=PATH` 只核调用方已核的显式路径（不展开通配）。即使传入 `git=...`，`--tool-path` 也只做只读检查（结果在 `repo.gitOverride`），不能选择实际执行的 Git 程序；显式传入的 `git` override 无效时总体 `ok` 为 `false`、退出码为 1，未传入时不探测该字段。`--script` 只读取脚本首行，不执行被检查脚本；shebang 使用 `env` 时先核该 env 路径本身可执行。支持 env 单命令与常见 `env -S`（如 `#!/usr/bin/env -S python3 -I`）；GNU/Linux 上 `#!/usr/bin/env python3 -I` 这类未用 `-S` 的多参数形式实际不可用，报 `env_shebang_unsupported`，带赋值、引号或反斜杠的复杂 env 语法同样明确报不支持；CRLF shebang 报 `shebang_unsupported`。
 
 `--tool-path` 不改变 shebang 启动时 env 对解释器的 PATH 查找，仅影响 `--tool` 与显式路径的只读检查；结果中 `semantics.toolPathAffectsShebang` 为 `false`、`semantics.shebangPathLookup` 为 `process_PATH`。输出为一行 JSON，含 `ok`、`repo`、`scripts`、`tools`、`semantics`；退出码 0 全部通过，1 必要探测失败，2 参数不合法。专项：`sh tests/run-tests.sh case test-paseo-env-preflight.py`（离线合成夹具，默认不进 full）。
 

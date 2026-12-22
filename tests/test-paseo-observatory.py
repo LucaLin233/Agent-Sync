@@ -862,6 +862,23 @@ class InventoryTest(Base):
         self.assertEqual([c["method"] for c in self.calls()].count(
             "observatory.insights.report"), 1)
 
+    def test_inventory_non_dict_job_is_issue_not_silently_complete(self):
+        scenario = base_scenario()
+        scenario["response"]["observatory.insights.list"]["jobs"].append("raw-job-marker")
+        write_scenario(self.sdk, scenario)
+        rc, out = self.run_tool("inventory")
+        self.assertEqual(rc, M.RC_VERIFY, out)
+        payload = json.loads(out)
+        self.assertFalse(payload["ok"])
+        self.assertFalse(payload["complete"])
+        self.assertEqual(payload["code"], "inventory_incomplete")
+        self.assertEqual(payload["issues"], [{"kind": "finding", "code": "job_entry_invalid"}])
+        self.assertNotIn("raw-job-marker", out)
+        self.assertEqual(payload["command"], "inventory")
+        self.assertEqual(payload["findings"]["read"], 1)
+        self.assertEqual(payload["findings"]["entries"], 6)
+        self.assertEqual(payload["suggestions"]["read"], 1)
+
     def test_batch_timeout_stops_with_issue_and_zero_write(self):
         scenario = base_scenario()
         scenario["response"]["observatory.insights.list"]["jobs"].append(

@@ -299,6 +299,8 @@ class Guard:
             if not isinstance(src,str) or not isinstance(res,list):
                 self.problem('包资源登记结构'); continue
             pkg=Path(src).parent
+            if pkg.name in out:
+                self.problem('技能源重复'); continue
             if any(not isinstance(r,str) or not r.startswith(pkg.as_posix()+'/') for r in res):
                 self.problem('包资源不属于本包')
             out[pkg.name]={r for r in res if isinstance(r,str)}

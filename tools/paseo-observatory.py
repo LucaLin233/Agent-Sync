@@ -881,6 +881,8 @@ def cmd_inventory(args, ctx):
         seen_jobs = set()
         for job in jobs:
             if not isinstance(job, dict):
+                findings["complete"] = False
+                _issue(issues, "finding", None, "job_entry_invalid")
                 continue
             available = job.get("reportAvailable")
             if available is True:

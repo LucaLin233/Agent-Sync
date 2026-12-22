@@ -105,6 +105,7 @@ class EnvPreflightTest(unittest.TestCase):
             "--repo", str(self.repo), "--tool-path", "git=" + str(self.tmp / "missing-git"),
         )
         self.assertEqual(rc, 1)
+        self.assertFalse(payload["ok"])
         self.assertTrue(payload["repo"]["ok"])
         self.assertEqual(payload["repo"]["git"]["source"], "system")
         self.assertEqual(payload["repo"]["gitOverride"]["code"], "explicit_path_missing")

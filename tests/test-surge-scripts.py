@@ -1131,9 +1131,9 @@ class ControllerTierTest(unittest.TestCase):
             'a = sys.argv[1:]\n'
             'open(os.environ["FAKE_CLI_LOG"], "a").write(json.dumps(a) + "\\n")\n'
             'if a == ["--raw", "version"]:\n'
-            '    d = {"system": "iOS"}\n'
+            '    d = {"system": os.environ.get("FAKE_SYSTEM", "iOS")}\n'
             '    if os.environ.get("FAKE_PROTOCOL") != "missing":\n'
-            '        d["controller-protocol"] = int(os.environ["FAKE_PROTOCOL"])\n'
+            '        d["controller-protocol"] = json.loads(os.environ["FAKE_PROTOCOL"])\n'
             '    print(json.dumps(d))\n'
             'elif a[:1] == ["--check"]:\n'
             '    print("OK")\n'
@@ -1144,14 +1144,14 @@ class ControllerTierTest(unittest.TestCase):
         mktemp.write_text('#!/bin/sh\nmkdir -p "$FAKE_TMP_ROOT/acc.$$"\necho "$FAKE_TMP_ROOT/acc.$$"\n')
         mktemp.chmod(0o755)
 
-    def run_tier(self, protocol, mode):
+    def run_tier(self, protocol, mode, system='iOS'):
         if self.log.exists():
             self.log.unlink()
         env = {k: v for k, v in os.environ.items() if not k.startswith('SURGE_')}
         env['PATH'] = os.pathsep.join([str(self.bin), os.path.dirname(sys.executable),
                                        '/bin', '/usr/bin'])
         env.update(FAKE_CLI_LOG=str(self.log), FAKE_TMP_ROOT=str(self.tmproot),
-                   FAKE_PROTOCOL=protocol)
+                   FAKE_PROTOCOL=protocol, FAKE_SYSTEM=system)
         r = subprocess.run(['sh', str(self.pkg / 'scripts/acceptance.sh'), mode],
                            cwd=str(self.tmp), env=env, capture_output=True, text=True,
                            timeout=120)
@@ -1174,6 +1174,22 @@ class ControllerTierTest(unittest.TestCase):
         self.assertEqual(0, r.returncode, r.stdout + r.stderr)
         self.assertIn('PASS  Controller handshake and capability\n', r.stdout)
         self.assertIn(['--raw', 'dump', 'performance'], calls)
+
+    def test_protocol_and_system_types_fail_stably_before_other_checks(self):
+        for protocol in ('"22"', 'true', 'false', '22.0'):
+            with self.subTest(protocol=protocol):
+                r, calls = self.run_tier(protocol, '--controller')
+                self.assertEqual(1, r.returncode)
+                self.assertIn('Controller Protocol 22+ required', r.stderr)
+                self.assertNotIn('Traceback', r.stderr)
+                self.assertNotIn(protocol, r.stderr)
+                self.assertEqual([['--raw', 'version']], calls)
+        r, calls = self.run_tier('22', '--controller', system='linux')
+        self.assertEqual(1, r.returncode)
+        self.assertIn('Unexpected Surge platform', r.stderr)
+        self.assertNotIn('Traceback', r.stderr)
+        self.assertNotIn('linux', r.stderr)
+        self.assertEqual([['--raw', 'version']], calls)
 
     def test_acceptance_temp_root_is_cleaned(self):
         r, _ = self.run_tier('22', '--controller')
