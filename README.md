@@ -13,7 +13,7 @@ Agent-Sync 管理 LUNO 提示词、技能与子代理，并提供 Minis 验收�
 
 ## 授权、同步与恢复
 
-操作前完整读取当前生效的 `luno-core/references/sync.md`〔分支 sync、sync-workflow〕及命中资源；候选不覆盖现役授权。分级、独立审查、串行合并部署、前态核对、逐端字节回读均按该流程；工具存在不授予执行权。
+操作前完整读取现役 `luno-core/references/sync.md`〔分支 sync、sync-workflow〕及命中资源。主工作副本、独立候选和受管检出的分工见[同步顺序](skills/luno-core/references/sync.md#同步顺序)；分级、独审、合并部署和恢复按现役流程，候选和工具不授权。
 
 官方 CCHP 技能原文按 `skills/luno-platform/references/cchp.md` 从本机 CLI 或对应的官方发行提交读取。本端约定保存在同一资源，来源和历史见 `skills-sources.md`。
 
@@ -35,7 +35,7 @@ python3 -B tools/auth-call.py pr-meta --repo OWNER/REPO --number 51
 
 pr-meta 仅九字段，不含 CI 或签名验收。自洽不证明与 Git 一致，消费者仍须与已合并版本核对。无 PR/merge、安装、删除、SSH、绑定或任意 URL/query 能力。
 
-专项：sh tests/run-tests.sh case test-auth-call.py，默认不进 full。新增同族测试是因为既有 body/privacy 套件不覆盖固定认证动作；设计预算见 test-authoring，耗时以实跑为准。
+专项：sh tests/run-tests.sh case test-auth-call.py，默认不进 full。预算见 test-authoring，耗时以实跑为准。
 
 ## Paseo 环境预检
 
@@ -100,7 +100,7 @@ python3 -B tools/paseo-observatory.py --paseo-cli <@getpaseo/cli 包根> \
 
 退出码：`0` 成功且已核实、`1` 输入不合法、`2` 环境（CLI/SDK/Node/方法白名单/daemon 能力）不合格、`3` 需认证或认证失败、`4` daemon 身份不符、`5` 写入后回读不符或不明、清点不完整，或时间线响应的 agent/方向/投影/页长不符。清点不完整与写入回读歧义保留既有退出码 5 兼容，机器输出另以明确字段区分：`inventory` 用 `complete:false`、`code:inventory_incomplete` 和带 `jobId`/`code` 的 `issues`；单条 `close` 与 `feedback` 用 `verified`、`writeState`、`readState`/`readbackState` 和每项 `status`/`code`。回退：删除该工具与测试、`tests/test_paths.py` 与 `tests/run-tests.sh` 的登记行即可，不影响其它入口。
 
-专项：`sh tests/run-tests.sh case test-paseo-observatory.py`（离线合成夹具，默认不进 full；含 `inventory` 成功、缺报告与全批超时的零写验证，`suggestion list/show` 与显式 `--details` 的字段、长度、禁止字段和零写验证，`timeline summary` 单页零写、最小投影与覆盖统计、owner socket 无凭据、不匹配服务器零读取、输入边界，以及 owner socket 无凭据连接、`server-id` 空/空白与严格相等、来源状态非法或异种的拒绝与投影、功能位缺失的 dry-run/apply 双入口门禁、组写前读取与写后回读 `job_id_mismatch` 的第二组零写、单组环境失败不阻塞其他组、单条写后回读非法状态、新旧反馈回包兼容与分组 `feedback` 的幂等、单次回读、回执不符停写、写入/回读认证与身份错误停止后续写和部分失败验证）。实际 daemon 读写仍须按当次授权在现场验收，工具通过不代表观测台条目已核。
+专项：`sh tests/run-tests.sh case test-paseo-observatory.py`（[离线夹具与逐项断言](tests/test-paseo-observatory.py)，默认不进 full）。实际 daemon 读写仍须按当次授权在现场验收，工具通过不代表观测台条目已核。
 
 ## Minis 本端只读验收
 
@@ -223,14 +223,14 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 ## 宿主端安装（安装器：独立原生 CLI 与历史迁移）
 
-本节沿用 npm 安装、systemd 托管布局，是安装器的独立原生 CLI 与历史迁移/回退流程，不描述现行 Paseo 插件中央部署。现行布局的共享提示词、技能索引和 MCP 由 `paseo-agent-setup` 插件装配，见 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式)；不要在本布局按本节重建 Codex `AGENTS.md`、Claude `CLAUDE.md` 或原生角色注册，也不要把同一 MCP 再登记到 provider 原生配置。独立原生 CLI 仍按本节使用安装器，规则不受插件模式影响。
+本节只用于独立原生 CLI 和历史迁移、回退。Paseo 现行部署按[插件模式](platforms/paseo/README.md#现行部署插件模式)，不要重建 Codex `AGENTS.md`、Claude `CLAUDE.md` 或原生角色注册，不重复登记 MCP。
 
-宿主端是 npm 安装并由 systemd 托管的 Paseo；Codex 作为 provider 进程在运行用户下启动。仓库不提供容器构建路径，也不假定部署目录、用户名或镜像布局。规则与流程按 `skills/luno-core/references/sync.md`〔分支 sync-host〕，各端机制见 `skills/luno-platform/references/runtime-host.md`、`runtime-codex.md`、`runtime-paseo.md`。下文 `<home>` 是核实后的受管安装根（安装器的 `--home`，不必然等于 Paseo data home 或 systemd 的工作目录），`<checkout>` 是受管检出，`<prefix>` 是隔离安装前缀；它们都是占位符，实际值按当次现场读取，不写进仓库。已核部署由活动 systemd 单元经 Node/mise 启动。具体用户、安装前缀、Paseo 版本、HOME 与 Paseo data home 以现场读取为准。除只读取证外，命令都以实际运行用户执行；需要提权或切换系统单元的动作另按授权进行。
+历史布局用 npm 安装、systemd 托管，活动单元经 Node/mise 启动，Codex 以运行用户身份执行；仓库不提供容器构建。按 `skills/luno-core/references/sync.md`〔分支 sync-host〕和 `skills/luno-platform/references/` 下对应运行端规则操作。`<home>` 是 `--home` 安装根（不等同于运行用户 HOME、Paseo data home 或工作目录），`<checkout>` 是受管检出，`<prefix>` 是隔离安装前缀。版本、用户、目录和前缀按现场核实，不写进仓库。除只读取证外以实际运行用户执行；提权或切换系统单元另核授权。
 
 1. **核实实际入口**：只读核对活动 systemd 单元的实际用户、`ExecStart`、环境和工作目录，确认进程实际加载的 `@getpaseo/cli` 与 `@getpaseo/server` 来自同一安装前缀且版本一致，记录可恢复的旧程序入口、配置和登录态位置。不要只凭 `which`、全局 npm 清单或包目录推定实际加载。
-2. **隔离原版实例**：在独立 npm `<prefix>` 安装与目标 daemon 同版本的 `@getpaseo/cli` 和 `@getpaseo/server`，回读两者版本一致。配置示例曾在 Paseo 0.17.4 核验。在目标版本上用独立 `PASEO_HOME`、回环端口和临时 HOME 启动隔离 daemon，`CODEX_HOME`、`CLAUDE_CONFIG_DIR` 也指向临时目录，不继承交互 shell 的取值；不原地改写现役前缀，也不在这步切换 systemd。现行插件布局的隔离验收另按〈现行部署（插件模式）〉；本节其余步骤只服务安装器布局。
+2. **隔离原版实例**：在独立 npm `<prefix>` 安装与目标 daemon 同版本的 `@getpaseo/cli` 和 `@getpaseo/server`，回读两者版本一致，按[隔离与前态](platforms/paseo/README.md#隔离与前态)启动隔离 daemon，不切换 systemd。配置示例曾在 Paseo 0.17.4 核验，目标版本仍须实测。
 3. **受管检出**：以运行用户 `git clone https://github.com/LucaLin233/Agent-Sync.git <checkout>`；之后只快进到已合并的 main（升级失败时的回退见第 10 步），不在其中编辑。
-4. **私人追加提示词来源**：现行插件布局跳过本步；私人追加提示词只经指定 Paseo daemon 的 `daemon.appendSystemPrompt` 提供，插件启动件不内嵌它。仅独立原生 CLI 或历史安装器布局才需要本机私人输入 `<home>/.luno/memory/GLOBAL.md`（属主为运行用户，权限 600）；缺这个文件时安装器在预检阶段报错，不做任何写入。它由该布局自己的运维维护，不从 Minis 同步，也不产生反向自动同步。以后更新时运行一次 `--apply` 与 `--check`，重新生成 Codex 常驻文件。已选 daemon 字段来源时改用单端选项（见下文〈Codex 私人追加来源〉），不再要求该文件。宿主经验日志的创建、检索和共享见 [宿主端经验日志](skills/luno-platform/references/runtime-host.md#branch-host-memory)。
+4. **私人追加提示词来源**：按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 第 2 步准备本机私人输入，缺失则预检失败、零写。选用 daemon 字段时无需该文件，见下文〈Codex 私人追加来源〉；插件模式跳过本步。宿主日志见[宿主端经验日志](skills/luno-platform/references/runtime-host.md#branch-host-memory)。
 5. **安装与核对**（安装器布局）：以运行用户执行 `python3 -B <checkout>/tools/link-install.py --checkout <checkout> --home <home> --ends codex`。现行插件布局跳过本步，不要用它重建 `AGENTS.md` 或原生角色注册。使用 daemon 字段作为私人追加来源时再加 `--codex-global-source paseo-append-system-prompt`。先用默认模式看计划，再加 `--apply` 应用，最后用 `--check` 回读。示例的六条 Codex Profile 共用配置中的主 Codex 家目录。既有角色家目录中的会话和登录态由原安装保留。安装器只处理受管入口，遇到占位、非受管软链或 `AGENTS.override.md` 时会停止。中断残留见报告的 `residue`，需核对归属后再处理。
 6. **登录**：在主 Codex 家目录中配置两个网关。Claude Code 的家目录与鉴权按各 provider 的实际启动参数配置，家目录布局见 [Paseo 官方原版部署](platforms/paseo/README.md#家目录布局)。使用 `env_key` 的上游沿用获准的环境注入，使用登录态时以运行用户执行 `codex login`。
 7. **paseo 配置**：provider、Profile、`daemon.tools`（旧版 daemon 用兼容字段 `daemon.mcp`）和 `daemon.appendSystemPrompt` 的合并与回读步骤只在 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式) 维护，本节不重复；安装器布局同样保留现役 `provider`、模型、模式和 MCP，不整表覆盖。合并后按安装版支持的入口运行 `paseo reload`，Relay 只在需要手机经 Relay 连接时另运行 `paseo daemon pair --relay`。仓库根的 `paseo.json` 提供 worktree 初始化检查，以及 `smoke`、`select` 两个测试脚本。
@@ -299,13 +299,11 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 ## Paseo 共享角色体系
 
-`platforms/paseo/config.example.json` 是 CCHP 和 CCH 两组、四个 provider 和六条角色 Profile 的配置示例。示例里六条 `systemPrompt` 都是单句声明；部署时两条 LUNO 保留该声明，四条 LENS/FORGE 替换为渲染出的完整形态，LUNO 正文由插件共享启动件提供。部署、验收与恢复见 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式)，本端角色派发按 [Paseo 运行端规则](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)。
+[配置示例](platforms/paseo/config.example.json)覆盖 CCHP 和 CCH。六条 Profile 都是单句样例，不能直接部署；按[配置内容](platforms/paseo/README.md#配置内容)渲染，按[派发通道](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)核验角色。
 
 ## Paseo 插件
 
-`a-paseo-tools` 在每个 daemon 上作为一个插件安装和更新。中文标题、工作区用量和宿主机资源各有自己的启用开关，在插件设置中统一管理。
-
-`paseo-agent-setup` 是现行 Paseo 中央部署的会话装配入口：为新会话追加共享启动件、可选技能索引，并按受信配置注入 MCP。共享提示词和技能索引是两个独立开关；默认正文读取 `startupArtifact`，空白保存或「恢复默认」回到该受管件，自定义只替换插件追加的共享段。`prompt/`、`subagents/` 或渲染代码（包括 `tools/link-install.py` 的角色启动段）变化后必须用同一受管检出重新渲染 `startupArtifact`，启用摘要时同步更新；插件 Git 更新、受管检出快进或只跑 `--check` 都不代替重渲染。该布局不重建 Codex/Claude 的共享入口，不重复登记同一 MCP。两个插件均通过普通 PR 合入 `main`，从 `main` 安装和更新；需要固定版本时可用已核对的完整提交 SHA。安装、设置迁移、更新与回退见 [Paseo 工具箱](tools/paseo-tools/README.md)和[统一会话装配](tools/paseo-agent-setup/README.md)。
+[Paseo 工具箱](tools/paseo-tools/README.md)与[统一会话装配](tools/paseo-agent-setup/README.md)分别从 `main` 安装更新。发布与固定版本见[插件发布](platforms/paseo/README.md#仓库分支与插件发布)；共享启动件重渲染、摘要、插件重载、Profile 与技能验收见[更新与回滚](platforms/paseo/README.md#更新与回滚)。更新插件不等于更新提示词。
 
 ## 测试与历史
 
@@ -319,6 +317,6 @@ CI（`.github/workflows/tests.yml`）只用一个 job 和一个 `selected` 步�
 
 运行器一轮输出即原证：轮首打印 HEAD、tree、git 版本和 trackedState，每入口 BEGIN 记 name/group，stdout/stderr 原 bytes 合并流式输出（不截断、不加前缀、不重打），END 记原始 exitCode、unittest 摘要的 tests/skip（非 unittest 或摘要缺失分别记 N/A、unavailable）和单调耗时。聚合退出码：全成功 0、测试失败 1、选路/环境/基础设施或清理失败 2，原始子进程退出码始终保留；INT/TERM 清理后 130/143。WORK 由 `mktemp` 在 TMPDIR 排他创建并在本轮 nofollow 核验后删除，不落持久日志、不建证据平台；调用方获准后自行保存本轮 stdout/stderr 与进程退出码。
 
-两个 Paseo 插件（`tools/paseo-agent-setup`、`tools/paseo-tools`）各有独立入口 `test-paseo-agent-setup.sh`、`test-paseo-tools.sh`，运行 `npm run typecheck` 与 `npm test`；只改其中一个插件时只命中它自己。CI 复用 GitHub runner 自带的 Node/npm（Ubuntu 24.04/26.04 镜像当前为 22.23.5/24.22.3，均默认支持 TypeScript 类型剥离），纯文档批次不新增 `setup-node` 下载；只有命中插件入口时才由 `tests/plugin-deps.py` 校验 Node 版本能力，并从各自 `package-lock.json` 执行 `npm ci --ignore-scripts --no-audit --no-fund`，使用本轮独占的 HOME/cache 与固定 registry，不继承 token、缓存登录态或运行依赖生命周期脚本。本机不预装这两个插件的依赖；未安装时入口明确失败，不跳过、不假绿。插件测试依赖 `PASEO_SERVER_SETTINGS_STORE` 的用例在变量缺失时按原因跳过，CI 不提供该变量。
+两个 Paseo 插件（`tools/paseo-agent-setup`、`tools/paseo-tools`）各有独立入口 `test-paseo-agent-setup.sh`、`test-paseo-tools.sh`，运行 `npm run typecheck` 与 `npm test`；只改其中一个插件时只命中它自己。CI 复用 GitHub runner 自带的 Node/npm，纯文档批次不新增 `setup-node` 下载；只有命中插件入口时才由 `tests/plugin-deps.py` 校验 Node 版本能力，并从各自 `package-lock.json` 执行 `npm ci --ignore-scripts --no-audit --no-fund`，使用本轮独占的 HOME/cache 与固定 registry，不继承 token、缓存登录态或运行依赖生命周期脚本。本机不预装这两个插件的依赖；未安装时入口明确失败，不跳过、不假绿。插件测试依赖 `PASEO_SERVER_SETTINGS_STORE` 的用例在变量缺失时按原因跳过，CI 不提供该变量。
 
-批次结果只记当批 PR，历史以 git 为准；公开快照未导入旧私有 `LucaLin233/Agent` 历史。技能合并与资源迁移见提交 `484de55052413ef2004d5e588d5a0540bcf88826`（六技能）和 #43（记忆并入 luno-platform、CCHP 官方件入包）。
+批次结果只记当批 PR，历史以 git 为准；公开快照未导入旧私有 `LucaLin233/Agent` 历史。迁移与许可见[来源登记](skills-sources.md)。

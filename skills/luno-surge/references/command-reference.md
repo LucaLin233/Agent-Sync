@@ -123,7 +123,11 @@ DNS 参数查 help dns；经过 Surge DNS 流程会产生查询流量；lookup �
 |流量/使用度|traffic（testBytes 是策略测试产生的字节，协议≥35）；traffic-stat 可加 prefix；traffic-stat-host；traffic-stat-hourly 是本地今日逐小时 total/DIRECT（协议≥28），其中 policy 映射是今日有流量的策略分小时数据（协议≥29）；policy-usage 按 line-hash 给近期使用分数，最后使用十分钟后衰减为零（协议≥29）；`traffic-stat-breakdown <主> <次>` 按 host、policy、interface、process、device 中两个不同维度交叉汇总今日、本月和上月，process/device 区分本机进程路径与其他设备 MAC；`traffic-stat-records <today|this-month|last-month>` 给该期按 host、policy、interface 合并的记录，只有它带 requestCount；这两项的版本及当前实例支持条件见平台表，不使用未核实的 Controller Protocol 数字作门槛。|
 |概览/性能|summary；performance 含 memory-bytes、运行时长、活动请求/DNS cache/virtual IP/临时规则/封禁数量；rule-usage 是两次 App 收集间的命中计数，App 会定期取走（历史 iOS 每六小时），dump 本身不清空，不应误称自启动累计。|
 
-日志基本调用查 help log；省略为 file/100，单给数量沿用 file，范围 1–10000，旧到新。memory 保留近期各级，file 受运行日志级别限制。log 的 watch 只订阅新日志，不重放旧内容，可能一直无事件；外部限时。保留日志的字段为 source、requested-line-count、line-count、log，事件字段为 level、module、log。语法查 help set-log-level；它改运行级别，不写 Profile，level 允许值未在本历史资料穷举，需当前证据；不能猜。用法查 help logbook；它返回 records 与 truncated，新到旧；协议≥27 的响应大小上限历史约 iOS 3 MB/Mac 15 MB，会跳过放不下的记录，truncated=true 不是所有记录已取到。`script-log <log-name> <session-id>` 定位单次脚本记录。
+日志基本调用查 help log；省略为 file/100，单给数量沿用 file，范围 1–10000，旧到新。memory 保留近期各级，file 受运行日志级别限制。log 的 watch 只订阅新日志，不重放旧内容，可能一直无事件；外部限时。保留日志的字段为 source、requested-line-count、line-count、log，事件字段为 level、module、log。
+
+**日志级别**：按[官方诊断设置](https://manual.nssurge.com/tools/cli.html#diagnostic-settings)（2026-12-23 核），iOS 6.1.0+ / Mac 6.13.0+ 的 `diagnostic-setting` 持久保存在设备上。`set-log-level` 是 `diagnostic-setting set log-level` 的别名，拒绝未知级别。旧版资料只确认改变运行级别、不写 Profile，不据此推定持久性。本桥 `help set-log-level` 只说明语法，不证明支持新命令、所连版本或可用级别；按目标版本核实，不猜枚举。在线门槛见 `references/command-reference.md`〔分支 platform-compatibility〕。
+
+用法查 help logbook；它返回 records 与 truncated，新到旧；协议≥27 的响应大小上限历史约 iOS 3 MB/Mac 15 MB，会跳过放不下的记录，truncated=true 不是所有记录已取到。`script-log <log-name> <session-id>` 定位单次脚本记录。
 
 **抓包会话**：用法、限额、分页和正文解码完整读 <https://manual.nssurge.com/tools/http-capture.md>，平台/协议按平台分支。本端另要求：
 
@@ -300,6 +304,7 @@ External Controller 是以 CRLF 分隔的命令和结果流：
 
 ## Surge 6 新能力
 
+- 诊断设置的发行版本与别名见 `references/command-reference.md`〔分支 command-inspection〕〈运行数据、日志与事件〉。未核实对应的 Controller Protocol，不据手册推定本桥可执行。
 - 官方 [HTTP API 手册](https://manual.nssurge.com/tools/http-api.md)〈Profile Sections〉标注 iOS 6.1.0+ / Mac 6.11.0+。上表的 Controller Protocol 31 是 `profile section` 命令门槛，不是该 HTTP 接口的版本条件。两者不能互证，达到版本门槛也不证明实例可用。
 - CLI 分节编辑、内置 MCP、HTTP 抓包自动化、`policy-avoid`、`module show` 从 iOS 6.0.0 / Mac 6.11.0 起（官方手册的版本标注），仍要核对所连实例实际的平台、版本和 build。2026-11-03 时 iOS 6 只在 TestFlight 发布。
 - iOS 6 的内置 MCP 还需要订阅已解锁或在有效试用期内；装了这个版本或有 TestFlight 资格，都不能证明有这项权益。
