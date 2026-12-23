@@ -59,7 +59,7 @@ Controller 或 API 能响应，不等于引擎在正常处理流量：要核对 
 
 - 命令族、参数、版本与产品行为：<https://manual.nssurge.com/tools/cli.md>；抓包流程、选项与返回字段：<https://manual.nssurge.com/tools/http-capture.md>；其他主题按 `references/official-sources.md`。
 - dump 类型全集、watch 事件和内部 key-path 的完整类型表未见公开网页版，以下保留已核离线事实。需新增或核新版时，只在获准 Mac 上查应用包内官方参考或官方 CLI 帮助；取不到就停依赖该项的步骤。
-- 数据通道 payload、未定义事件字段、日志级别枚举、provider-message 消息格式和复杂值的安全写入口仍是缺口；不猜参数或字段，不因目录未列而推定不支持，也不把官方能力归给本桥。本桥格式化以实现为准，未支持的结果可能只美化 JSON。
+- 数据通道 payload、未定义事件字段、旧版或所连实例尚未核实的日志级别枚举、provider-message 消息格式和复杂值的安全写入口仍是缺口；不猜参数或字段，不因目录未列而推定不支持，也不把官方能力归给本桥。本桥格式化以实现为准，未支持的结果可能只美化 JSON。
 
 来源与许可按 `references/SOURCE.md`；离线事实和帮助覆盖不等于设备实测，也不扩大整件、译文、拆分转载或 logo 的分发边界。
 <!-- END command-reference -->
@@ -125,7 +125,7 @@ DNS 参数查 help dns；经过 Surge DNS 流程会产生查询流量；lookup �
 
 日志基本调用查 help log；省略为 file/100，单给数量沿用 file，范围 1–10000，旧到新。memory 保留近期各级，file 受运行日志级别限制。log 的 watch 只订阅新日志，不重放旧内容，可能一直无事件；外部限时。保留日志的字段为 source、requested-line-count、line-count、log，事件字段为 level、module、log。
 
-**日志级别**：按[官方诊断设置](https://manual.nssurge.com/tools/cli.html#diagnostic-settings)（2026-12-23 核），iOS 6.1.0+ / Mac 6.13.0+ 的 `diagnostic-setting` 持久保存在设备上。`set-log-level` 是 `diagnostic-setting set log-level` 的别名，拒绝未知级别。旧版资料只确认改变运行级别、不写 Profile，不据此推定持久性。本桥 `help set-log-level` 只说明语法，不证明支持新命令、所连版本或可用级别；按目标版本核实，不猜枚举。在线门槛见 `references/command-reference.md`〔分支 platform-compatibility〕。
+**日志级别**：按[官方诊断设置](https://manual.nssurge.com/tools/cli.html#diagnostic-settings)（2026-12-23 核），iOS 6.1.0+ / Mac 6.13.0+ 的 `diagnostic-setting` 持久保存在设备上。`set-log-level` 是 `diagnostic-setting set log-level` 的别名，拒绝未知级别。可选 `warning`、`notify`（默认）、`info`、`verbose`、`trace`；`info` 及以上会降低性能。临时调整前先核实原值，完成后按授权恢复原值并回读，不用默认值代替原值。旧版资料只确认改变运行级别、不写 Profile，不据此推定持久性。本桥 `help set-log-level` 只说明语法，不证明支持新命令、所连版本或可用级别；按目标版本核实，不猜枚举。所需 Controller Protocol 未知时不执行，在线门槛见 `references/command-reference.md`〔分支 platform-compatibility〕。
 
 用法查 help logbook；它返回 records 与 truncated，新到旧；协议≥27 的响应大小上限历史约 iOS 3 MB/Mac 15 MB，会跳过放不下的记录，truncated=true 不是所有记录已取到。`script-log <log-name> <session-id>` 定位单次脚本记录。
 
