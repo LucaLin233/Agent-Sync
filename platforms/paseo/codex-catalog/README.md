@@ -77,7 +77,7 @@ Codex 用 5 秒预算刷新目录，所以主请求超时取 4 秒，`totalBudge
 
 即使档位相同，各路由也须独立声明，不能借 `inheritBaseTiers` 或共享常量跨网关复用。见[样例](catalog.example.json)两条路由的 `models`：两款 GPT 都逐路由声明 Fast/Ultrafast，`/beta/v1/models` 禁用档位继承；`deepseek-flash` 也逐路由声明思考档位和默认值。网关实际支持须另测。
 
-`gpt-6.2-sol` 与 `gpt-6.2-astra` 的六档推理（`low/medium/high/xhigh/max/ultra`，默认 `low`）不写在样例里，而是从 `baseCatalog` 模板继承。这只在 `baseCatalog` 确实指向含这两个型号的官方 `models.json` 时成立：模板缺失时它们会退化成无推理档的最小条目，认不出既有能力。样例的 `baseCatalog` 路径只是占位，部署时须换成真实文件。
+`gpt-6.2-sol` 与 `gpt-6.3-astra` 的六档推理（`low/medium/high/xhigh/max/ultra`，默认 `low`）不写在样例里，而是从 `baseCatalog` 模板继承。这只在 `baseCatalog` 确实指向含这两个型号的官方 `models.json` 时成立：模板缺失时它们会退化成无推理档的最小条目，认不出既有能力。样例的 `baseCatalog` 路径只是占位，部署时须换成真实文件。
 
 若提供 `baseCatalog`，未覆盖的字段沿用上游模板里的官方能力（例如 `context_window`、`input_modalities`）。未知模型只输出最小的结构必填项，不推断上下文窗口或提示词正文。
 

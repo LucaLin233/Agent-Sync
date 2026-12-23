@@ -33,7 +33,7 @@ test("daemon 设置存储保存、重读、冲突与 hook 生效", { skip: STORE
   const root = await mkdtemp(join(tmpdir(), "paseo-persist-"));
   const home = join(root, "home");
   const startup = join(root, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你测试。");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   const configPath = join(home, "agent-setup.json");
   await import("node:fs/promises").then(({ mkdir }) => mkdir(home, { recursive: true }));
   await writeFile(configPath, JSON.stringify({

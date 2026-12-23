@@ -806,15 +806,20 @@ module.main(sys.argv[2:])
         profiles = config["daemon"]["agentProfiles"]
         # Match the provider and Profile ID contract documented under 派发通道.
         self.assertCountEqual([entry["id"] for entry in profiles],
-                              [gateway + "-" + role for gateway in gateways
-                               for role in ("luno", "lens", "forge")])
+                              [gateway + "-" + key for gateway in gateways
+                               for key in self.PROFILE_KEYS])
         for entry in profiles:
-            gateway, role = entry["id"].rsplit("-", 1)
+            gateway, key = entry["id"].split("-", 1)
             self.assertIn(entry["provider"], enabled)
             self.assertEqual(entry["provider"], "codex-" + gateway)
-            self.assertEqual(entry["model"], "deepseek-flash" if role == "forge" else "gpt-6.2-sol")
+            expected_model = "gpt-6.3-astra" if key == "review" else (
+                "deepseek-flash" if key in ("deploy", "investigate") else "gpt-6.2-sol")
+            self.assertEqual(entry["model"], expected_model)
             self.assertEqual(entry["modeId"], "full-access")
-            self.assertEqual(entry["thinkingOptionId"], "high")
+            if key == "review":
+                self.assertNotIn("thinkingOptionId", entry)
+            else:
+                self.assertEqual(entry["thinkingOptionId"], "high")
             self.assertEqual(entry["options"], {"service_tier": "default"})
 
         # 角色启动段改由受管生成入口渲染：示例不再承载私人或其他正文，也不留占位路径。
@@ -950,7 +955,7 @@ module.main(sys.argv[2:])
         self.git("checkout", "-q", new)
         self.assertEqual(self.call(*self.PASEO_SOURCE, "--check")[0], 0)
 
-    PROFILE_DECLARATIONS = ("受管会话角色：LUNO。", "受管会话角色：LENS。", "受管会话角色：FORGE。")
+    PROFILE_KEYS = ("dispatch", "implement", "deploy", "review", "investigate", "write")
 
     def expected_profile_role_body(self):
         """需求原文独立构造：启动段取安装器常量（不手抄），加上锚点改写。"""
@@ -963,8 +968,8 @@ module.main(sys.argv[2:])
         return (head + source[:index] + "仅当前会话角色为 LUNO 时适用本段。你".encode("utf-8")
                 + source[index + len(marker):])
 
-    def test_plugin_startup_artifact_ignores_body_role_line(self):
-        """插件渲染入口的定向回归：默认角色与角色来源从 CLI 输出独立断言，不复用历史兼容形态。"""
+    def test_plugin_startup_artifact_from_dispatch_and_old_entry_compatible(self):
+        """插件渲染入口从 DISPATCH 渲染；旧 LUNO 启动件与旧入口仍可渲染。"""
         proc = subprocess.run(
             [sys.executable, "-B", str(TOOL), "--checkout", str(self.checkout),
              "--render-paseo-startup-artifact"],
@@ -972,21 +977,26 @@ module.main(sys.argv[2:])
         self.assertEqual(proc.stderr, b"", proc.stderr)
         self.assertEqual(proc.returncode, 0)
         text = proc.stdout.decode("utf-8")
-        # 只有创建信道的角色声明或 SDK/原生完整原文可选角色；缺声明时按 LUNO，
-        # 首条正文的角色行不再参与选择（防复用安装器的首行兼容模式）。
-        self.assertIn("没有上述声明时按 LUNO", text)
+        self.assertIn("没有角色来源且入口明确允许裸创建时才默认总控", text)
+        self.assertIn("已知受管创建缺少声明、专业角色正文或总控共享职责段", text)
+        self.assertIn("角色未知、来源冲突、声明与正文或预期角色错配时，停止依赖该角色的任务，不回退为总控", text)
+        self.assertIn("旧单句旧角色声明只用于明确的旧入口迁移或回退，不接受新协议派单", text)
+        self.assertIn("总控的正式 SDK 完整原文以注入的 prompt/DISPATCH.md 与实际受管全文判等识别", text)
+        self.assertIn("总控原文首行是通用回复风格，不以角色名开头", text)
         self.assertIn("首条任务正文即使以", text)
         self.assertIn("也不据此选择角色", text)
-        self.assertNotIn("没有上述声明时，首条任务正文的第一行", text)
-        self.assertNotIn("采用对应角色，任务正文紧随其后", text)
-        for fragment in ("角色 Profile 的 systemPrompt", "以原文开头的「你是 LENS，」",
-                         "启动信道已注入 Profile 完整形态", "仍须在开始任务前完整读取"):
+        for fragment in ("角色 Profile 的 systemPrompt", "受管会话角色：总控。",
+                         "受管会话角色：编码。", "启动信道已注入 Profile 完整形态",
+                         "仍须在开始任务前完整读取"):
             self.assertIn(fragment, text)
-        # 插件启动件保留职责段改写和锚点，不含私人 GLOBAL。
-        self.assertEqual(text.count("仅当前会话角色为 LUNO 时适用本段。"), 1)
-        self.assertNotRegex(text, r"(?m)^你是 LUNO，")
+        self.assertEqual(text.count("仅当前会话角色为总控调度时适用本段。"), 1)
+        self.assertNotRegex(text, r"(?m)^你是总控调度，")
         self.assertNotIn("private global fixture", text)
-        # 安装器布局保留首行兼容，输出与插件启动件不同；其精确字节由既有逐字节用例覆盖。
+        old_plugin = INSTALL.paseo_startup_text(
+            (self.checkout / "prompt/LUNO.md").read_text(), self.checkout,
+            self.checkout / "prompt/LUNO.md")
+        self.assertIn("没有上述声明时按 LUNO", old_plugin)
+        self.assertIn("仅当前会话角色为 LUNO 时适用本段。", old_plugin)
         installer = INSTALL.role_startup_text(
             (self.checkout / "prompt/LUNO.md").read_text(), self.checkout,
             self.checkout / "prompt/LUNO.md")
@@ -1026,82 +1036,101 @@ module.main(sys.argv[2:])
     def render_values(self, gateways=("cchp", "cch")):
         return INSTALL.profile_prompt_values(self.checkout, list(gateways))
 
-    def test_profile_prompt_values_cover_six_ids_with_declaration_and_body(self):
+    def test_profile_prompt_values_cover_twelve_ids_with_declaration_and_body(self):
         values = self.render_values()
-        self.assertEqual(sorted(values), ["cch-forge", "cch-lens", "cch-luno",
-                                          "cchp-forge", "cchp-lens", "cchp-luno"])
+        self.assertEqual(sorted(values), sorted(g + "-" + k for g in ("cchp", "cch") for k in self.PROFILE_KEYS))
         for gateway in ("cchp", "cch"):
-            luno_raw = (self.checkout / "prompt/LUNO.md").read_text()
-            marker = "你是 LUNO，"
-            self.assertEqual(luno_raw.count("\n" + marker), 1)
-            start = luno_raw.index(marker)
-            end = luno_raw.find("\n\n", start)
-            section = luno_raw[start:end if end != -1 else len(luno_raw)].rstrip()
-            bodies = {"luno": section,
-                      "lens": (self.checkout / "subagents/LENS.md").read_text().strip(),
-                      "forge": (self.checkout / "subagents/FORGE.md").read_text().strip()}
-            for role, body in bodies.items():
-                value = values[gateway + "-" + role]
-                self.assertEqual(value, "受管会话角色：" + role.upper() + "。\n\n" + body)
+            self.assertEqual(values[gateway + "-dispatch"], "受管会话角色：总控。")
+            for key, name, rel in (("implement", "编码", "subagents/IMPLEMENT.md"),
+                                   ("deploy", "运维", "subagents/DEPLOY.md"),
+                                   ("review", "审查", "subagents/REVIEW.md"),
+                                   ("investigate", "排查", "subagents/INVESTIGATE.md"),
+                                   ("write", "文稿", "subagents/WRITE.md")):
+                body = (self.checkout / rel).read_text().strip()
+                value = values[gateway + "-" + key]
+                self.assertEqual(value, "受管会话角色：" + name + "。\n\n" + body)
                 self.assertEqual(value, value.strip())
-        # LUNO 只取职责段：不带 SOUL 前言，也不带后续段落；边界从源文件现算，不钉死措辞。
-        luno_raw = (self.checkout / "prompt/LUNO.md").read_text()
-        start = luno_raw.index("你是 LUNO，")
-        end = luno_raw.find("\n\n", start)
-        self.assertGreater(start, 0)
-        self.assertGreater(end, start)
-        self.assertTrue(values["cchp-luno"].startswith("受管会话角色：LUNO。\n\n你是 LUNO，"))
-        self.assertNotIn(luno_raw[:start].strip(), values["cchp-luno"])
-        self.assertNotIn(luno_raw[end:].strip(), values["cchp-luno"])
+        # 旧 LUNO/LENS/FORGE 渲染入口保留，不删除旧文件或旧原生布局。
+        legacy = INSTALL.legacy_profile_prompt_values(self.checkout, ["cchp"])
+        self.assertEqual(sorted(legacy), ["cchp-forge", "cchp-lens", "cchp-luno"])
+        self.assertTrue(legacy["cchp-luno"].startswith("受管会话角色：LUNO。\n\n你是 LUNO，"))
 
     def test_profile_prompt_values_trim_outside_and_keep_inner_bytes(self):
         # Paseo 在配置边界 trim：源文件首尾空白按同口径去掉，内部字节与源文件保持原样。
-        lens = self.checkout / "subagents/LENS.md"
+        lens = self.checkout / "subagents/REVIEW.md"
         original = lens.read_bytes()
         lens.write_bytes(b"\n\t" + original + b"\r\n\n ")
         values = self.render_values(("cchp",))
-        self.assertEqual(values["cchp-lens"], "受管会话角色：LENS。\n\n" + original.decode().strip())
+        self.assertEqual(values["cchp-review"], "受管会话角色：审查。\n\n" + original.decode().strip())
         self.assertEqual(lens.read_bytes(), b"\n\t" + original + b"\r\n\n ")
-        self.assertEqual((self.checkout / "subagents/LENS.md").read_bytes(), lens.read_bytes())
         lens.write_bytes(b"   \n\n")
         with self.assertRaises(INSTALL.InstallError) as caught:
             self.render_values(("cchp",))
         self.assertEqual(caught.exception.code, "profile_prompt_empty")
+        lens.write_bytes(original)
 
-    def test_profile_prompt_values_reject_unknown_gateway_and_anchor(self):
+    def test_profile_prompt_values_reject_unknown_gateway_missing_source_and_bad_anchor(self):
         for gateway in ("CCHP", "cch--p", "", "cchp x"):
             with self.subTest(gateway=gateway):
                 with self.assertRaises(INSTALL.InstallError) as caught:
                     self.render_values((gateway,))
                 self.assertEqual(caught.exception.code, "profile_gateway_invalid")
-        prompt = self.checkout / "prompt/LUNO.md"
-        original = prompt.read_bytes()
-        prompt.write_bytes(original + "\n你是 LUNO，第二处\n".encode("utf-8"))
+        review = self.checkout / "subagents/REVIEW.md"
+        original = review.read_bytes()
+        review.write_bytes(original + "\n你是审查，第二处\n".encode("utf-8"))
         with self.assertRaises(INSTALL.InstallError) as caught:
             self.render_values(("cchp",))
         self.assertEqual(caught.exception.code, "role_startup_anchor")
-        prompt.write_bytes(original)
+        # 专业角色正文换错角色锚点：渲染入口按预期角色阻断，不把错配正文交付 Profile。
+        review.write_bytes(original.replace("你是审查，".encode("utf-8"), "你是文稿，".encode("utf-8"), 1))
+        with self.assertRaises(INSTALL.InstallError) as caught:
+            self.render_values(("cchp",))
+        self.assertEqual(caught.exception.code, "role_startup_anchor")
+        review.write_bytes(original)
+        dispatch = self.checkout / "prompt/DISPATCH.md"
+        old = dispatch.read_bytes()
+        dispatch.unlink()
+        with self.assertRaises(INSTALL.InstallError) as caught:
+            self.render_values(("cchp",))
+        self.assertEqual(caught.exception.code, "profile_source_missing")
+        dispatch.write_bytes(old)
 
-    def test_example_profiles_carry_exact_declarations(self):
-        # 六条 Profile 各写一句公开声明；逐字等于共享启动段识别的三种形态。
+    def test_example_profiles_carry_rendered_declarations_and_model_matrix(self):
+        # 两网关十二条 Profile：总控单句，五专业角色与渲染器输出逐字一致。
         example = json.loads((ROOT / "platforms/paseo/config.example.json").read_text())
         profiles = {p["id"]: p for p in example["daemon"]["agentProfiles"]}
-        self.assertEqual(sorted(profiles), ["cch-forge", "cch-lens", "cch-luno",
-                                            "cchp-forge", "cchp-lens", "cchp-luno"])
-        for profile_id, profile in profiles.items():
-            role = profile_id.rsplit("-", 1)[1].upper()
-            self.assertEqual(profile["systemPrompt"], "受管会话角色：" + role + "。")
-            self.assertIn(profile["systemPrompt"], self.PROFILE_DECLARATIONS)
-        self.assertEqual(sum(1 for p in profiles.values() if p["systemPrompt"] == self.PROFILE_DECLARATIONS[0]), 2)
-        self.assertEqual(sum(1 for p in profiles.values() if p["systemPrompt"] == self.PROFILE_DECLARATIONS[1]), 2)
-        self.assertEqual(sum(1 for p in profiles.values() if p["systemPrompt"] == self.PROFILE_DECLARATIONS[2]), 2)
+        self.assertEqual(sorted(profiles), sorted(g + "-" + k for g in ("cchp", "cch") for k in self.PROFILE_KEYS))
+        for gateway in ("cchp", "cch"):
+            rendered = INSTALL.profile_prompt_values(self.checkout, [gateway])
+            for key in self.PROFILE_KEYS:
+                profile = profiles[gateway + "-" + key]
+                self.assertEqual(profile["systemPrompt"], rendered[gateway + "-" + key])
+        self.assertEqual(sum(1 for p in profiles.values() if p["systemPrompt"] == "受管会话角色：总控。"), 2)
+        for p in profiles.values():
+            gateway = p["id"].split("-", 1)[0]
+            self.assertEqual(p["provider"], "codex-" + gateway)
+            self.assertEqual(p["modeId"], "full-access")
+            self.assertEqual(p["options"], {"service_tier": "default"})
+        for key in ("dispatch", "implement", "write"):
+            for gateway in ("cchp", "cch"):
+                self.assertEqual(profiles[gateway + "-" + key]["model"], "gpt-6.2-sol")
+                self.assertEqual(profiles[gateway + "-" + key]["thinkingOptionId"], "high")
+        for key in ("deploy", "investigate"):
+            for gateway in ("cchp", "cch"):
+                self.assertEqual(profiles[gateway + "-" + key]["model"], "deepseek-flash")
+                self.assertEqual(profiles[gateway + "-" + key]["thinkingOptionId"], "high")
+        for gateway in ("cchp", "cch"):
+            self.assertEqual(profiles[gateway + "-review"]["model"], "gpt-6.3-astra")
+            self.assertNotIn("thinkingOptionId", profiles[gateway + "-review"])
+        for name in ("总控", "编码", "运维", "审查", "排查", "文稿"):
+            self.assertEqual(sum(1 for p in profiles.values() if p["name"].startswith(name + " · ")), 2)
 
     def enable_claude(self, present=True):
         """夹具登记补 claude 端：prompt 用 claude-main 生成，skill 直接软链。"""
         registry_file = self.checkout / "tools/sync-targets.json"
         registry = json.loads(registry_file.read_text())
         for obj in registry["objects"]:
-            if obj["type"] == "prompt":
+            if obj["id"] == "prompt/LUNO.md":
                 obj["ends"]["claude"] = {"present": present, "kind": "generated",
                                          "paths": ["~/.claude/CLAUDE.md"], "renderer": "claude-main"}
             elif obj["type"] == "skill" and obj["ends"]["codex"]["present"]:

@@ -1,6 +1,6 @@
 # Agent-Sync
 
-Agent-Sync 管理 LUNO 提示词、技能与子代理，并提供 Minis 验收工具、宿主端安装器和 Paseo 工具箱。Paseo、Minis 与已授权宿主 CLI 是运行端，记忆各端自持。部署状态以各端实际回读为准。
+Agent-Sync 管理总控调度（旧 LUNO）及六角色提示词、技能与子代理，并提供 Minis 验收工具、宿主端安装器和 Paseo 工具箱。Paseo、Minis 与已授权宿主 CLI 是运行端，记忆各端自持。部署状态以各端实际回读为准。
 
 ## 入口与许可
 
@@ -231,7 +231,7 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 2. **隔离原版实例**：在独立 npm `<prefix>` 安装与目标 daemon 同版本的 `@getpaseo/cli` 和 `@getpaseo/server`，回读两者版本一致，按[隔离与前态](platforms/paseo/README.md#隔离与前态)启动隔离 daemon，不切换 systemd。配置示例曾在 Paseo 0.17.4 核验，目标版本仍须实测。
 3. **受管检出**：以运行用户 `git clone https://github.com/LucaLin233/Agent-Sync.git <checkout>`；之后只快进到已合并的 main（升级失败时的回退见第 10 步），不在其中编辑。
 4. **私人追加提示词来源**：按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 第 2 步准备本机私人输入，缺失则预检失败、零写。选用 daemon 字段时无需该文件，见下文〈Codex 私人追加来源〉；插件模式跳过本步。宿主日志见[宿主端经验日志](skills/luno-platform/references/runtime-host.md#branch-host-memory)。
-5. **安装与核对**（安装器布局）：以运行用户执行 `python3 -B <checkout>/tools/link-install.py --checkout <checkout> --home <home> --ends codex`。现行插件布局跳过本步，不要用它重建 `AGENTS.md` 或原生角色注册。使用 daemon 字段作为私人追加来源时再加 `--codex-global-source paseo-append-system-prompt`。先用默认模式看计划，再加 `--apply` 应用，最后用 `--check` 回读。示例的六条 Codex Profile 共用配置中的主 Codex 家目录。既有角色家目录中的会话和登录态由原安装保留。安装器只处理受管入口，遇到占位、非受管软链或 `AGENTS.override.md` 时会停止。中断残留见报告的 `residue`，需核对归属后再处理。
+5. **安装与核对**（安装器布局）：以运行用户执行 `python3 -B <checkout>/tools/link-install.py --checkout <checkout> --home <home> --ends codex`。现行插件布局跳过本步，不要用它重建 `AGENTS.md` 或原生角色注册。使用 daemon 字段作为私人追加来源时再加 `--codex-global-source paseo-append-system-prompt`。先用默认模式看计划，再加 `--apply` 应用，最后用 `--check` 回读。示例的十二条 Codex Profile 共用配置中的主 Codex 家目录。既有角色家目录中的会话和登录态由原安装保留。安装器只处理受管入口，遇到占位、非受管软链或 `AGENTS.override.md` 时会停止。中断残留见报告的 `residue`，需核对归属后再处理。
 6. **登录**：在主 Codex 家目录中配置两个网关。Claude Code 的家目录与鉴权按各 provider 的实际启动参数配置，家目录布局见 [Paseo 官方原版部署](platforms/paseo/README.md#家目录布局)。使用 `env_key` 的上游沿用获准的环境注入，使用登录态时以运行用户执行 `codex login`。
 7. **paseo 配置**：provider、Profile、`daemon.tools`（旧版 daemon 用兼容字段 `daemon.mcp`）和 `daemon.appendSystemPrompt` 的合并与回读步骤只在 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式) 维护，本节不重复；安装器布局同样保留现役 `provider`、模型、模式和 MCP，不整表覆盖。合并后按安装版支持的入口运行 `paseo reload`，Relay 只在需要手机经 Relay 连接时另运行 `paseo daemon pair --relay`。仓库根的 `paseo.json` 提供 worktree 初始化检查，以及 `smoke`、`select` 两个测试脚本。
 8. **隔离实例验收**：安装器布局在隔离实例上确认技能可以列出，并按 [现行部署的现场验收](platforms/paseo/README.md#现行部署插件模式) 核对 Profile、角色声明与运行时入口；此步不动现役 systemd。插件布局的验收同样按该节执行。
@@ -268,7 +268,7 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 默认的 `codex-main` 仍生成 `prompt/LUNO.md` 原文、一个 LF 和本机私人输入；其他端不变。只选 Codex 单端时，可显式加 `--codex-global-source paseo-append-system-prompt`：`AGENTS.md` 由受管生成入口渲染，私人追加提示词改由指定 Paseo daemon 的 `daemon.appendSystemPrompt` 提供。该选项只接受 `--ends codex`；默认同时选择 `codex`、`paseo` 时，不接受此私人追加来源选项。私人字段的授权、切换、写后字节回读、实际加载验收、全部接收端覆盖及恢复按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host)；该字段由用户在指定 daemon 维护，不要求从 Minis 同步，也不自动反向同步。安装器只处理受管生成文件，不读写该字段。
 
-启用该模式时，安装器固定在唯一现有 `prompt/LUNO.md` 前加一段角色启动说明，并把唯一行首的「你是 LUNO，」改为「仅当前会话角色为 LUNO 时适用本段。你」；claude 端的 `claude-main` 生成同一段。创建声明优先，无声明才兼容首条精确角色行，缺省 LUNO；插件不采用角色行。角色加载、冲突和逐字验收按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 第 3 步。启动段中的角色路径取自该次已核检出的 `subagents/LENS.md` 与 `subagents/FORGE.md`。旧登记开关 `paseoRoleStartup`、`paseoProfileRoleStartup` 与 `paseoProfileRoleBody` 已退休，安装器不再读取。完整形态由第 3 步的 `--render-paseo-profile-prompts` 只读输出。锚点缺失或重复即阻断。受管 `prompt/LUNO.md` 原文件及其他模式字节不变，私人追加提示词不进入生成文件，仍在 `daemon.appendSystemPrompt`。若独立原生 CLI 与 daemon 共用同一实际 `CODEX_HOME`，它也会读到该生成物，切换前核入口归属。
+启用该模式时，安装器固定在唯一现有 `prompt/LUNO.md` 前加一段角色启动说明，并把唯一行首的「你是 LUNO，」改为「仅当前会话角色为 LUNO 时适用本段。你」；claude 端的 `claude-main` 生成同一段。现行 Paseo 插件另有六角色入口（`prompt/DISPATCH.md` + `subagents/{IMPLEMENT,DEPLOY,REVIEW,INVESTIGATE,WRITE}.md`，机器键 `dispatch/implement/deploy/review/investigate/write`，中文简名「总控/编码/运维/审查/排查/文稿」），其新启动件锚点为「仅当前会话角色为总控调度时适用本段。你」，新版源码锚点为「你是总控调度，」；旧启动件与旧角色入口保留作升级兼容。创建声明优先，无声明才兼容首条精确角色行，缺省 LUNO；插件不采用角色行，且只有无角色来源且入口明确允许裸创建时才默认总控，已知受管创建缺声明/专业角色正文/总控共享职责段、角色未知、来源冲突或错配时停依赖、不回退总控。角色加载、冲突和逐字验收按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 第 3 步。启动段中的角色路径取自该次已核检出的 `subagents/LENS.md` 与 `subagents/FORGE.md`。旧登记开关 `paseoRoleStartup`、`paseoProfileRoleStartup` 与 `paseoProfileRoleBody` 已退休，安装器不再读取。现行六角色完整形态（总控单句声明、五专业角色完整形态）与新插件启动件由同版渲染器只读输出；旧 LUNO/LENS/FORGE 渲染入口保留。锚点缺失或重复即阻断。受管 `prompt/LUNO.md` 原文件及其他模式字节不变，私人追加提示词不进入生成文件，仍在 `daemon.appendSystemPrompt`。若独立原生 CLI 与 daemon 共用同一实际 `CODEX_HOME`，它也会读到该生成物，切换前核入口归属。
 
 #### A→B：先兼容安装器，再启用登记（历史安装器路径）
 
@@ -276,7 +276,7 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 ## 独立原生 Codex（0.170.0）
 
-此模式不迁移 paseo、会话或登录态，沿用原有秘密、审批和角色分工。主提示词源仍是 `prompt/LUNO.md`，LENS/FORGE 原文仍在受管检出 `subagents/`；保留原文不等于独立 Codex 已具备角色派发。MCP 非秘密配置可另按目标支持的现有接口预置；服务凭据独立授权，缺失不阻塞无依赖的提示词安装。本安装器不配置 MCP、不注入任何凭据，也不请求模型。
+此模式不迁移 paseo、会话或登录态，沿用原有秘密、审批和角色分工。旧主提示词源仍是 `prompt/LUNO.md`，LENS/FORGE 原文仍在受管检出 `subagents/`；现行 Paseo 六角色源为 `prompt/DISPATCH.md` 与 `subagents/{IMPLEMENT,DEPLOY,REVIEW,INVESTIGATE,WRITE}.md`，旧文件不删除。保留原文不等于独立 Codex 已具备角色派发。MCP 非秘密配置可另按目标支持的现有接口预置；服务凭据独立授权，缺失不阻塞无依赖的提示词安装。本安装器不配置 MCP、不注入任何凭据，也不请求模型。
 
 `--home` 是已存在的受管安装根，不改变进程 HOME。`--ends` 只选择登记端；省略时处理 `codex` 和 `paseo` 两端。`--codex-home` 仅允许与 `--ends codex` 合用，且须是安装根内的绝对目录：把登记 Codex 的全局入口映射到该目录的 `AGENTS.md`，把技能入口映射到该目录的 `skills/<名称>`；生成物和本机私人输入仍在安装根的 `.luno/` 布局中。登记对象、源文件与默认模板不变，不新增同步对象或私有实例登记。
 
@@ -299,7 +299,7 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 ## Paseo 共享角色体系
 
-[CCHP 与 CCH 示例](platforms/paseo/config.example.json)的单句 Profile 不可直接部署；按[现行部署](platforms/paseo/README.md#现行部署插件模式)配置，按[派发通道](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)核验。
+[CCHP 与 CCH 示例](platforms/paseo/config.example.json)现为两网关十二条中文角色 Profile（总控单句、五专业角色完整形态，由渲染器生成）；部署前按现场目录与[现行部署](platforms/paseo/README.md#现行部署插件模式)核对取值，按[派发通道](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)核验。
 
 ## Paseo 插件
 

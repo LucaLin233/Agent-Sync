@@ -17,7 +17,7 @@ const { applySetup } = await import("../server/context.ts");
 const { importSkill, removeSkill, listImported } = await import("../server/skills.ts");
 const { importSkillRpc, removeSkillRpc } = await import("../shared/import.ts");
 
-const STARTUP = "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你测试正文。";
+const STARTUP = "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试正文。";
 const request = (provider = "codex-cchp", overrides = {}) => ({
   provider, mcpServers: {}, appendSystemPrompt: [], background: false, purpose: "interactive", ...overrides,
 });
@@ -126,7 +126,7 @@ test("自定义共享正文可回显、可清空恢复默认，且不固化默�
     assert.equal(custom.shared.customStartup, "  自定义  ", "正文首尾空白保留，只有全空白才恢复默认");
     const meta = setupMetadata(base, { sharedEnabled: true, sharedPrompt: "" });
     assert.equal(meta.shared.startup.source, "artifact");
-    assert.match(meta.shared.startup.text, /仅当前会话角色为 LUNO/);
+    assert.match(meta.shared.startup.text, /仅当前会话角色为总控调度/);
     assert.equal(effectiveSettings(base, { sharedPrompt: "   " }).sharedPrompt, undefined);
     // 省略字段表示不改动，不会清掉已有的自定义正文。
     const keep = { ...base, shared: { ...base.shared, customStartup: "已保存的自定义" } };

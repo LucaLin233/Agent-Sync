@@ -196,6 +196,7 @@ check('select：共享插件入口辅助命中两个插件',P.select(['tests/pas
 check('select：插件 README、平台说明与运行端专题文档只 smoke',all(P.select([p])==[['smoke']] for p in ('tools/paseo-agent-setup/README.md','tools/paseo-tools/README.md','platforms/paseo/README.md','skills/luno-platform/references/runtime-host.md','skills/luno-platform/references/runtime-codex.md','skills/luno-platform/references/runtime-claude.md','skills/luno-platform/references/runtime-paseo.md')))
 check('select：目录适配器只命中 catalog，不误触 host',P.select(['platforms/paseo/codex-catalog/catalog-server.mjs'])==[['smoke'],['case','catalog-server.mjs']])
 check('select：真实 prompt 命中插件与 host 两个消费者',P.select(['prompt/LUNO.md'])==[['smoke'],['case','test-link-install.py'],['case','test-paseo-agent-setup.sh']])
+check('select：DISPATCH 同样命中插件与 host 两个消费者',P.select(['prompt/DISPATCH.md'])==[['smoke'],['case','test-link-install.py'],['case','test-paseo-agent-setup.sh']])
 check('select：prompt 下非 LUNO 文件只命中安装器整目录复制',P.select(['prompt/OTHER.md'])==[['smoke'],['case','test-link-install.py']])
 check('select：luno-ops 入口变化命中 privacy',['case','test-redact.py'] in P.select(['skills/luno-ops/SKILL.md']))
 check('select：目标登记变化命中 sync-all 包内校验',['case','sync-all.sh'] in P.select(['tools/sync-targets.json']))
