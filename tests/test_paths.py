@@ -68,14 +68,14 @@ PATHS_RULES = (
       'tools/paseo-agent-setup/index.server.ts', 'tools/paseo-agent-setup/client/*',
       'tools/paseo-agent-setup/server/*', 'tools/paseo-agent-setup/shared/*',
       'tools/paseo-agent-setup/bridge/*', 'tools/paseo-agent-setup/test/*',
-      'tests/test-paseo-agent-setup.sh'),
+      'tests/test-paseo-agent-setup.sh', 'tests/paseo-plugin-entry.sh'),
      ('case', 'test-paseo-agent-setup.sh'), '统一会话装配插件源码、清单或测试 → 插件（agent-setup）'),
     (('tools/paseo-tools/package.json', 'tools/paseo-tools/package-lock.json',
       'tools/paseo-tools/paseo-plugin.json', 'tools/paseo-tools/tsconfig.json',
       'tools/paseo-tools/index.client.tsx', 'tools/paseo-tools/index.server.ts',
       'tools/paseo-tools/client/*', 'tools/paseo-tools/server/*',
       'tools/paseo-tools/shared/*', 'tools/paseo-tools/test/*',
-      'tests/test-paseo-tools.sh'),
+      'tests/test-paseo-tools.sh', 'tests/paseo-plugin-entry.sh'),
      ('case', 'test-paseo-tools.sh'), 'Paseo 工具箱插件源码、清单或测试 → 插件（tools）'),
     # 插件测试只真实读取 prompt/LUNO.md 与 skills/<name>/SKILL.md；安装器复制整个 prompt/
     # 目录（含未来文件），故 prompt/* 只保留给 host，插件收窄到实际读取的 LUNO.md。

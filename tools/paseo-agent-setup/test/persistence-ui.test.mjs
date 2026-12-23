@@ -1,22 +1,13 @@
 // UI 保存入口 → daemon 真实设置存储 → 入口 hook 的整链回归；临时 home，不碰真实设置。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadSettings } from "./support/settings-harness.mjs";
 
-const HOOK = `
-export async function resolve(specifier, context, next) {
-  try { return await next(specifier, context); }
-  catch (error) {
-    if (specifier.startsWith(".") && !/\\.[cm]?[jt]sx?$/.test(specifier)) return next(specifier + ".ts", context);
-    throw error;
-  }
-}`;
-register(`data:text/javascript,${encodeURIComponent(HOOK)}`);
+import "./support/ts-resolve.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SKILLS = join(REPO, "skills");

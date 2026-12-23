@@ -1,7 +1,6 @@
 // 共享块：只读候选仓库自身产物做夹具，不访问 daemon。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { createHash } from "node:crypto";
 import { readFileSync, existsSync } from "node:fs";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
@@ -10,15 +9,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
-const HOOK = `
-export async function resolve(specifier, context, next) {
-  try { return await next(specifier, context); }
-  catch (error) {
-    if (specifier.startsWith(".") && !/\\.[cm]?[jt]sx?$/.test(specifier)) return next(specifier + ".ts", context);
-    throw error;
-  }
-}`;
-register(`data:text/javascript,${encodeURIComponent(HOOK)}`);
+import "./support/ts-resolve.mjs";
 
 const { parseConfig, ConfigError } = await import("../server/config.ts");
 const { listSkills, renderIndex, readStartup, STARTUP_ANCHOR, ROLE_BLOCK_ANCHOR } = await import("../server/shared.ts");

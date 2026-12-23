@@ -1,17 +1,8 @@
 // 设置页保存准备：真实 Pressable 会把事件对象传给 onPress，不能再被当成提示词正文。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 
-const HOOK = `
-export async function resolve(specifier, context, next) {
-  try { return await next(specifier, context); }
-  catch (error) {
-    if (specifier.startsWith(".") && !/\\.[cm]?[jt]sx?$/.test(specifier)) return next(specifier + ".ts", context);
-    throw error;
-  }
-}`;
-register(`data:text/javascript,${encodeURIComponent(HOOK)}`);
+import "./support/ts-resolve.mjs";
 
 const { prepareSave, promptValueFor } = await import("../client/save.ts");
 

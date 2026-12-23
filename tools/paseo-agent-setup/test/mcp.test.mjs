@@ -1,17 +1,8 @@
 // MCP 块：配置校验、身份判定与注入；只用合成值，不起 daemon、不连真实服务。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 
-const HOOK = `
-export async function resolve(specifier, context, next) {
-  try { return await next(specifier, context); }
-  catch (error) {
-    if (specifier.startsWith(".") && !/\\.[cm]?[jt]sx?$/.test(specifier)) return next(specifier + ".ts", context);
-    throw error;
-  }
-}`;
-register(`data:text/javascript,${encodeURIComponent(HOOK)}`);
+import "./support/ts-resolve.mjs";
 
 const { parseConfig } = await import("../server/config.ts");
 const { applySetup } = await import("../server/context.ts");
