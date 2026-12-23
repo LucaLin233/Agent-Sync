@@ -122,7 +122,7 @@
    **独立原生 CLI 与历史布局**：安装器只处理受管生成件，不读写 daemon 字段。默认内嵌模式用本机 `<安装根>/.luno/memory/GLOBAL.md`（目标运行用户持有，文件 600、目录 700），不要求从 Minis 复制，不反向自动同步。更新本地输入须在同一受控窗口切换输入和常驻文件，重新 `--apply`、`--check` 并回读两者。单端显式选择 `--codex-global-source paseo-append-system-prompt` 时，私人正文归指定 daemon 字段所有，不另设宿主文件副本，不进入生成件。公开受管内容仍只从仓库取。
 3. **生成与回读**：用已审可信安装器仅处理所选登记端，先列计划，再在授权内 apply，随后 check 并逐项回读生成文件与公开入口。默认 Codex 生成字节恰为同一已合并版本的 `prompt/LUNO.md` 原文、一个 LF 和已核本地私人输入原文。旧专用角色家目录按登记核对，角色家的 `AGENTS.md` 只含角色正文。私人输入和字段按第 2 步核验。
 
-   **角色启动**。`--ends codex --codex-global-source paseo-append-system-prompt` 和 `claude-main` 固定渲染旧 LUNO 启动段，保留旧「你是 LUNO，」锚点、LUNO/LENS/FORGE 声明、首条精确旧角色行兼容与缺省 LUNO。Minis 继续用旧协议。现行 Paseo 由创建时实际注入的完整 Profile 或 SDK 原文识别，详见 `luno-platform/references/runtime-paseo.md`〔分支 paseo-startup〕。已知受管创建中，完整 Profile 缺四字声明或完整正文、正式 SDK 缺完整受管原文，或启动来源不明、冲突、角色不明或错配时，停止依赖该角色的任务。普通裸模型新建为普通会话。
+   **角色启动**。`--ends codex --codex-global-source paseo-append-system-prompt` 和 `claude-main` 固定渲染旧 LUNO 启动段，保留旧「你是 LUNO，」锚点、LUNO/LENS/FORGE 声明、首条精确旧角色行兼容与缺省 LUNO。Minis 未切换及回退时沿用旧协议。切换六角色时按仓库 README 的〈Minis 六角色〉回读并登记现场 SOUL、助理和技能。现行 Paseo 由创建时实际注入的完整 Profile 或 SDK 原文识别，详见 `luno-platform/references/runtime-paseo.md`〔分支 paseo-startup〕。已知受管创建中，完整 Profile 缺四字声明或完整正文、正式 SDK 缺完整受管原文，或启动来源不明、冲突、角色不明或错配时，停止依赖该角色的任务。普通裸模型新建为普通会话。
 
    六角色完整 Profile 带对应四字声明、两个 LF 和原样完整受管正文，按注入正文执行并依其入口加载 `luno-core`。正式 SDK 注入的对应完整受管原文本身就是有效创建来源，无需 Profile 声明。以注入原文和实际受管全文逐字判等识别角色。SDK 会话开始任务前仍须完整读取并遵循部署的对应受管原文，并完整加载 `luno-core`。旧 LENS/FORGE、旧单句、首条角色行与原生注入完整原文的加载义务按各自原有入口。五专业角色不转派，不承担主会话派发、记忆和状态义务。职责只适用一次。
 

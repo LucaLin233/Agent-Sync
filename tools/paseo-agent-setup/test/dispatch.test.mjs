@@ -15,13 +15,14 @@ const writePrompt = `受管会话角色：文稿撰写。\n\n${writeBody}`;
 
 test("同一网关使用完整配置，换总控模型不改派发，错配在创建前停止", async () => {
   const hooks = new Map();
-  registerDispatch({
+  const dispose = registerDispatch({
     addHook(name, handler) {
       hooks.set(name, handler);
       return () => hooks.delete(name);
     },
   }, checkout, ["codex-cch", "codex-cchp"]);
   const issued = [];
+  const sent = [];
   let profiles = ["cch", "cchp"].flatMap(gateway => [
     { id: `${gateway}-dispatch`, provider: `codex-${gateway}`, model: "gpt",
       modeId: "full-access", systemPrompt: dispatchPrompt },
@@ -29,24 +30,33 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
       modeId: "full-access", thinkingOptionId: "high", systemPrompt: writePrompt.trim(),
       featureValues: { legacy: true, option: 1 }, options: { option: 2 } },
   ]);
-  const parent = { id: "parent", workspaceId: "ws-parent", provider: "codex-cch", currentModeId: "full-access",
+  const parent = { labels: {}, id: "parent", workspaceId: "ws-parent", provider: "codex-cch", currentModeId: "full-access",
     options: { legacy: true, option: 2, service_tier: "default" } };
+  let draftOptions = { legacy: true, option: 2 };
+  let launchOverrides = {};
   const paseo = {
     config: { get: async () => ({ config: { agentProfiles: profiles } }) },
     agents: { ref: () => ({ refresh: async () => ({ agent: parent }) }) },
     providers: {
       listModels: async () => ({ models: [{ id: "writer", thinkingOptions: [{ id: "high" }] }] }),
       listModes: async () => ({ modes: [{ id: "full-access" }] }),
-      listControls: async ({ options }) => ({ options }),
+      listControls: async request => {
+        assert.deepEqual(request.providerOptions, profiles.find(profile => profile.id === "cch-write")?.options?.sandbox_mode
+          ? { legacy: true, option: 2, sandbox_mode: "danger-full-access" } : { legacy: true, option: 2 });
+        assert.equal(Object.hasOwn(request, "options"), false);
+        return { provider: "codex-cch", options: draftOptions };
+      },
     },
     workspaces: { ref: id => ({
       id,
       refresh: async () => ({ workspaceDirectory: "/test" }),
       agents: { create: async request => {
         issued.push(request);
-        const snapshot = { workspaceId: id, provider: "codex-cch", model: "writer",
-          currentModeId: "full-access", labels: { "paseo.parent-agent-id": "parent" } };
-        return { id: "child", current: () => snapshot, waitForFinish: async () => ({ status: "timeout" }) };
+        const snapshot = { workspaceId: id, cwd: "/test", provider: "codex-cch", model: "writer",
+          currentModeId: "full-access", labels: { "paseo.parent-agent-id": "parent" },
+          options: { ...draftOptions }, status: "running", ...launchOverrides };
+        return { id: "child", refresh: async () => ({ agent: snapshot }),
+          send: async (task, options) => { sent.push({ task, options }); } };
       } },
     }) },
   };
@@ -56,27 +66,33 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
   } };
   parent.metadata = (await create({ request }, { paseo })).metadata;
   const open = hooks.get("agent.open.before");
-  const openRequest = { purpose: "interactive", provider: parent.provider, metadata: parent.metadata,
+  const openRequest = { agentId: "parent", reason: "create", workspaceId: "ws-parent", purpose: "interactive", provider: parent.provider, metadata: parent.metadata,
     capabilities: { tools: true }, labels: {}, tools: [] };
   const { tools: [tool] } = await open({ request: openRequest });
   assert.equal(await open({ request: { ...openRequest, labels: { "paseo.parent-agent-id": "upstream" } } }), undefined);
   const spoof = await create({ request: { ...request, metadata: parent.metadata,
     config: { ...request.config, systemPrompt: "受管会话角色：总控调度。" } } }, { paseo });
   assert.deepEqual(spoof.metadata, {});
+  assert.equal(await open({ request: { ...openRequest, agentId: "other", reason: "resume" } }), undefined);
+  assert.equal(await open({ request: { ...openRequest, agentId: "other" } }), undefined);
+  parent.metadata = {};
+  assert.equal((await open({ request: { ...openRequest, metadata: {}, reason: "resume" } })).tools[0], tool);
   const context = { paseo, agent: parent, signal: AbortSignal.timeout(1000) };
   assert.equal(tool.input.safeParse({ role: "write", task: "任务", provider: "codex-cchp" }).success, false);
   const task = { role: "write", task: "任务", workspaceId: "ws-target" };
   const first = await tool.execute(task, context);
   assert.deepEqual(first.structuredContent, {
     agentId: "child", workspaceId: "ws-target", provider: "codex-cch",
-    model: "writer", modeId: "full-access", state: "timeout",
+    model: "writer", modeId: "full-access", state: "running", pendingApproval: false,
   });
   await tool.execute(task, context);
   await tool.execute({ ...task, attempt: 2 }, context);
   assert.equal(issued[0].idempotencyKey, issued[1].idempotencyKey);
   assert.notEqual(issued[0].idempotencyKey, issued[2].idempotencyKey);
   assert.equal(issued[0].parent, "parent");
-  assert.equal(issued[0].prompt, task.task);
+  assert.equal(Object.hasOwn(issued[0], "prompt"), false);
+  assert.deepEqual(sent[0], { task: task.task, options: { sourceAgentId: "parent",
+    messageId: issued[0].idempotencyKey, activeTurnBehavior: "queue" } });
   assert.deepEqual(issued[0].config, { provider: "codex-cch/writer", modeId: "full-access",
     thinkingOptionId: "high", systemPrompt: writePrompt.trim(), options: { legacy: true, option: 2 } });
   const target = profiles.find(profile => profile.id === "cch-write");
@@ -88,5 +104,32 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
     profiles = [...otherProfiles, ...badProfiles];
     assert.equal((await tool.execute(task, context)).structuredContent.code, "dispatch_profile_incompatible");
   }
+  profiles = [...otherProfiles, target];
+  const parentOptions = parent.options;
+  parent.options = undefined;
+  assert.equal((await tool.execute(task, context)).structuredContent.code, "dispatch_options_incompatible");
+  parent.options = parentOptions;
+  const goodDraft = draftOptions;
+  draftOptions = undefined;
+  assert.equal((await tool.execute(task, context)).structuredContent.code, "dispatch_options_incompatible");
+  draftOptions = { ...goodDraft, approval_policy: "never" };
+  assert.equal((await tool.execute(task, context)).structuredContent.code, "dispatch_options_incompatible");
   assert.equal(issued.length, 3);
+
+  draftOptions = goodDraft;
+  for (const mismatch of [{ cwd: "/unexpected" }, { options: undefined }, { options: { settings: {} } }]) {
+    launchOverrides = mismatch;
+    assert.deepEqual((await tool.execute(task, context)).structuredContent, {
+      agentId: "child", state: "launch_unverified",
+    });
+  }
+  assert.equal(sent.length, 3);
+  launchOverrides = { status: "idle", lastMessage: "未经核定的结果" };
+  const settled = await tool.execute(task, context);
+  assert.equal(settled.structuredContent.state, "idle");
+  assert.equal(Object.hasOwn(settled.structuredContent, "result"), false);
+  launchOverrides = { status: "running", pendingPermissions: [{ id: "approval" }] };
+  assert.equal((await tool.execute(task, context)).structuredContent.pendingApproval, true);
+  dispose();
+  assert.equal(await open({ request: { ...openRequest, reason: "resume" } }), undefined);
 });

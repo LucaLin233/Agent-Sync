@@ -110,7 +110,10 @@ python3 -B tools/paseo-observatory.py --paseo-cli <@getpaseo/cli 包根> \
 python3 -B tools/link-install.py --render-minis-role-prompts
 ```
 
-切换前在 Minis 核对当前 App 的 SOUL 和助理字段限制、模型分组和实际配置 ID。先按四字名称准备五个助理，把对应的 `body` 装入各自的 `instructions`，并回读确认；再把 `dispatch.body` 同步到 `soul.body` 和 SOUL 文件正文。字段如有已验证的单个尾 LF 差异，记录比对口径。完成切换后在新总控会话通过原生 `subagent_task` 验证真实角色加载、任务只投递一次和回包。已登记的旧布局是现场前态与回退依据；五个新 ID 应从实际 App 回读后登记。技能使用同一份 `skills/`，按 [Minis 运行端适配](skills/luno-platform/references/runtime-minis.md#派发通道) 执行。
+1. 切换前记录旧 SOUL 字段与文件、助理实际 ID 和启停状态、模型分组、技能版本及恢复来源。暂停新任务和派发。在 Minis 确认 App 的有效字段与正文长度要求，按四字名称准备五个新助理，回读 App 生成的实际 ID。将各 `body` 写入对应 `instructions`，将 `dispatch.body` 写入 `soul.body` 与 SOUL 文件正文，保留现场 SOUL frontmatter。技能取同一受审版本的 `skills/`。
+2. 暂未登记的新布局可用现有验收器加 `--six-role-ids <本地文件>` 核对。该文件是五个 `subagents/角色源文件.md` 路径到实际 App UUID 的 JSON 对象，源文件用上文所列五个实际仓库路径。配合同一受审提交和 `--projection` 验证六个生效字段和 SOUL 文件，可加 `--object <技能 ID>` 同核技能包。该入口按新布局选取六字段，旧布局单独按原登记验收。字段投影留在 Minis。完成字段核对后，在新总控会话用原生 `subagent_task` 核对各角色可见、技能实际加载、任务仅投递一次及原生回包。
+3. 现场通过后，将 `tools/sync-targets.json` 的 SOUL 生效字段及文件归属从 `prompt/LUNO.md` 移至 `prompt/DISPATCH.md`，按真实 App UUID 登记五个对应的 `subagents.<UUID>.instructions` 并标为 `present:true`。旧入口按实际退役状态登记，保留旧配置的可恢复副本。以更新登记后的提交用普通 `--object` 复核 SOUL、五助理和在用技能。新布局验收通过后开放，保留回退入口。
+4. 任一步失败时维持暂停。先停用新助理，恢复原 SOUL 字段与文件、原助理配置与启停状态及原技能版本。已更新登记时按恢复后的真实布局回读登记。以切换前版本验证旧 SOUL、旧助理和技能包，再用本端原生派发验证角色和回包后恢复新建。实际启动、等待和回包见 [Minis 运行端适配](skills/luno-platform/references/runtime-minis.md#派发通道)。
 
 ## Minis 本端只读验收
 

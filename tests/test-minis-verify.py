@@ -386,6 +386,46 @@ class MinisVerify(unittest.TestCase):
 
     # 7 固定失败与聚合
     # 2b 登记取自指定提交，不取工作树
+    def test_six_role_handover_checks_live_field_bindings_without_registry_changes(self):
+        tool = load_tool()
+        repo = os.path.join(self.root, "six-role-repo")
+        shutil.copytree(self.fx["repo"], repo)
+        registry = os.path.join(repo, "tools/sync-targets.json")
+        with open(registry, encoding="utf8") as fh:
+            doc = json.load(fh)
+        roles = (tool.SIX_ROLE_SOUL, *tool.SIX_ROLE_ASSISTANTS)
+        for rid in roles:
+            doc["objects"].append({"id": rid, "type": "prompt" if rid == roles[0] else "subagent",
+                                   "source": rid, "ends": {"minis": {"present": False}}})
+            _w(os.path.join(repo, rid), rid + "\n")
+        _w(registry, json.dumps(doc))
+        version = _commit(repo, "six role transition")
+        _w(self.soul, "---\nname: 测试\n---\n" + roles[0] + "\n")
+        ids = {rid: f"00000000-0000-0000-0000-{i:012d}" for i, rid in enumerate(roles[1:])}
+        ids_path = os.path.join(self.root, "ids.json")
+        fields_path = os.path.join(self.root, "fields.json")
+        _w(ids_path, json.dumps(ids))
+        records = [
+            {"object": rid, "observationId": "o", "instanceRef": "i",
+             "field": ("soul.body" if rid == roles[0] else f"subagents.{ids[rid]}.instructions"),
+             "value": rid + "\n"}
+            for rid in roles
+        ]
+        doc = projection("", "", objects=records)
+        _w(fields_path, json.dumps(doc))
+        argv = ["--repo", repo, "--git-version", version, "--root", self.root,
+                "--six-role-ids", ids_path, "--projection", fields_path]
+        self.assertEqual(self.run_main(argv, tool)[0], 0)
+        records[1]["value"] = records[2]["value"]
+        _w(fields_path, json.dumps(doc))
+        self.assertEqual(self.run_main(argv, tool)[0], 1)
+        records[1]["field"] = records[2]["field"]
+        _w(fields_path, json.dumps(doc))
+        self.assertEqual(self.run_main(argv, tool)[0], 2)
+        ids[roles[1]] = ids[roles[2]]
+        _w(ids_path, json.dumps(ids))
+        self.assertEqual(self.run_main(argv, tool)[0], 2)
+
     def test_registry_read_from_commit(self):
         reg1 = _git(self.fx["repo"], "cat-file", "blob",
                     self.fx["first"] + ":tools/sync-targets.json")

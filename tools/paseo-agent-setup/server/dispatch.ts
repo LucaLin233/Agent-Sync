@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -20,17 +20,15 @@ const providerPattern = /^(?:codex|claude)-([a-z0-9]+(?:-[a-z0-9]+)*)$/;
 type Role = keyof typeof roleSources;
 const fingerprint = (prompt: string) => createHash("sha256").update(prompt).digest("hex");
 
-const permissionOptions = [
-  "approval_policy", "sandbox_mode", "sandbox_workspace_write", "features", "web_search", "plan_mode",
-  "allowedTools", "disallowedTools", "additionalDirectories", "extraArgs", "sandbox", "settings",
-] as const;
-
-function samePermissionOptions(
-  parent: Record<string, unknown> | null | undefined,
-  target: Record<string, unknown> | null | undefined,
-) {
-  return permissionOptions.every(key => isDeepStrictEqual(parent?.[key], target?.[key]));
+// service_tier controls request scheduling. Require all other effective options to agree.
+function samePermissionOptions(parent: Record<string, unknown>, target: Record<string, unknown>) {
+  const { service_tier: _parentTier, ...parentOptions } = parent;
+  const { service_tier: _targetTier, ...targetOptions } = target;
+  return isDeepStrictEqual(parentOptions, targetOptions);
 }
+
+type Admission = { provider: string; workspaceId: string; prompt: string };
+type PendingAdmission = Admission & { timeout: ReturnType<typeof setTimeout> };
 
 async function rolePrompt(checkout: string, role: Role) {
   const [name, source] = roleSources[role];
@@ -59,6 +57,8 @@ function failed(code: string) {
 export function registerDispatch(server: PluginServerContext, checkout: string, providers: string[]) {
   const gatewayFor = (provider: string) =>
     providers.includes(provider) ? providerPattern.exec(provider)?.[1] : undefined;
+  const pending = new Map<string, PendingAdmission>();
+  const admitted = new Map<string, Admission>();
   const dispatch = defineAgentTool({
     name: "dispatch_role",
     title: "派发受管角色",
@@ -76,8 +76,12 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
       }
       const parent = (await paseo.agents.ref(agent.id).refresh())?.agent;
       const expectedCaller = await rolePrompt(checkout, "dispatch").catch(() => null);
-      if (!parent || !expectedCaller || parent.metadata?.[marker] !== fingerprint(expectedCaller.profile.trim()) || parent.archivedAt
-        || parent.workspaceId !== agent.workspaceId || parent.provider !== agent.provider) {
+      const admission = admitted.get(agent.id);
+      if (!parent || parent.archivedAt || !expectedCaller || !admission
+        || admission.prompt !== fingerprint(expectedCaller.profile.trim())
+        || admission.workspaceId !== agent.workspaceId || admission.provider !== agent.provider
+        || parent.workspaceId !== agent.workspaceId || parent.provider !== agent.provider
+        || parent.labels["paseo.parent-agent-id"]) {
         return failed("dispatch_caller_unverified");
       }
       const target = await rolePrompt(checkout, role).catch(() => null);
@@ -99,7 +103,7 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
         paseo.providers.listControls({
           provider, cwd: placement.workspaceDirectory, modeId: profile.modeId,
           thinkingOptionId: profile.thinkingOptionId,
-          ...(options === undefined ? {} : { options }),
+          ...(options === undefined ? {} : { providerOptions: options }),
         }),
       ]);
       const model = models.models?.find(item => item.id === profile.model);
@@ -108,8 +112,9 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
           && !model.thinkingOptions?.some(option => option.id === profile.thinkingOptionId))) {
         return failed("dispatch_catalog_incompatible");
       }
-      if (draft.error || !samePermissionOptions(parent.options, draft.options ?? options)
-        || !samePermissionOptions(draft.options ?? options, { ...draft.options, ...options })) {
+      if (draft.error || draft.provider !== profile.provider || !parent.options || !draft.options
+        || !samePermissionOptions(parent.options, draft.options)
+        || !isDeepStrictEqual(draft.options, { ...draft.options, ...options })) {
         return failed("dispatch_options_incompatible");
       }
       const idempotencyKey = createHash("sha256")
@@ -128,7 +133,6 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
             systemPrompt: profile.systemPrompt,
             ...(options === undefined ? {} : { options }),
           },
-          prompt: task,
         });
       } catch {
         return {
@@ -137,18 +141,40 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
           structuredContent: { state: "creation_unconfirmed" },
         };
       }
-      const outcome = await child.waitForFinish(750).catch(() => null);
-      const actual = outcome?.final ?? child.current();
-      const verified = actual?.workspaceId === workspace.id && actual.provider === profile.provider
-        && actual.model === profile.model && actual.currentModeId === profile.modeId
+      const actual = (await child.refresh().catch(() => null))?.agent;
+      const verified = actual?.workspaceId === workspace.id && actual.cwd === placement.workspaceDirectory
+        && actual.provider === profile.provider && actual.model === profile.model
+        && actual.currentModeId === profile.modeId && actual.options
+        && isDeepStrictEqual(draft.options, actual.options)
         && actual.labels["paseo.parent-agent-id"] === agent.id;
       if (!verified) {
         return {
           isError: true,
-          text: "已取得子会话 ID，实际启动配置待核对。核实前不要重派或采纳结果。",
+          text: "已取得子会话 ID，实际启动配置待核对。任务尚未投递，请先核对原子会话。",
           structuredContent: { agentId: child.id, state: "launch_unverified" },
         };
       }
+      const liveParent = (await paseo.agents.ref(agent.id).refresh().catch(() => null))?.agent;
+      if (signal.aborted || !admitted.has(agent.id) || !liveParent || liveParent.archivedAt
+        || liveParent.provider !== parent.provider || liveParent.workspaceId !== parent.workspaceId
+        || liveParent.currentModeId !== actual.currentModeId || !liveParent.options
+        || !samePermissionOptions(liveParent.options, draft.options)) {
+        return {
+          isError: true,
+          text: "派发条件已变化或无法核对。任务尚未投递，请先核对原子会话和父会话。",
+          structuredContent: { agentId: child.id, state: "delivery_stopped" },
+        };
+      }
+      try {
+        await child.send(task, { sourceAgentId: agent.id, messageId: idempotencyKey, activeTurnBehavior: "queue" });
+      } catch {
+        return {
+          isError: true,
+          text: "任务投递未获确认。请按原子会话 ID 订阅并检查原投递，核实后方可用原参数重试。",
+          structuredContent: { agentId: child.id, state: "delivery_unconfirmed" },
+        };
+      }
+      const delivered = (await child.refresh().catch(() => null))?.agent;
       return {
         structuredContent: {
           agentId: child.id,
@@ -156,8 +182,8 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
           provider: profile.provider,
           model: profile.model,
           modeId: profile.modeId,
-          state: outcome?.status ?? "unknown",
-          ...(outcome?.status === "idle" && { result: outcome.lastMessage }),
+          state: delivered?.status ?? "unknown",
+          ...(delivered && { pendingApproval: (delivered.pendingPermissions?.length ?? 0) > 0 }),
         },
       };
     },
@@ -179,16 +205,41 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
     const profile = selectProfile(await profilesFor(paseo).catch(() => []), `${gateway}-dispatch`);
     if (profile?.provider !== config.provider || profile.systemPrompt?.trim() !== expectedPrompt.trim()
       || !config.model || !config.modeId || config.modeId !== profile.modeId) return unmarked;
-    return { ...request, metadata: { ...metadata, [marker]: fingerprint(expectedPrompt.trim()) } };
+    // The metadata value only correlates the original create and open hooks. The
+    // authorization used on later opens and tool calls is bound to the actual agent ID.
+    const nonce = randomUUID();
+    pending.set(nonce, {
+      provider: config.provider,
+      workspaceId: request.workspaceId,
+      prompt: fingerprint(expectedPrompt.trim()),
+      timeout: setTimeout(() => pending.delete(nonce), 30_000).unref(),
+    });
+    return { ...request, metadata: { ...metadata, [marker]: nonce } };
   });
   const removeOpen = server.addHook("agent.open.before", async ({ request }) => {
     if (request.purpose !== "interactive" || request.background || !request.capabilities.tools
-      || !gatewayFor(request.provider) || typeof request.metadata[marker] !== "string"
-      || request.labels["paseo.parent-agent-id"]) return;
+      || !gatewayFor(request.provider) || request.labels["paseo.parent-agent-id"]) return;
+    if (request.reason === "create") {
+      const nonce = request.metadata[marker];
+      const creation = typeof nonce === "string" ? pending.get(nonce) : undefined;
+      if (typeof nonce === "string" && creation && creation.provider === request.provider
+        && creation.workspaceId === request.workspaceId) {
+        pending.delete(nonce);
+        clearTimeout(creation.timeout);
+        admitted.set(request.agentId, {
+          provider: creation.provider, workspaceId: creation.workspaceId, prompt: creation.prompt,
+        });
+      }
+    }
+    const admission = admitted.get(request.agentId);
+    if (!admission || admission.provider !== request.provider || admission.workspaceId !== request.workspaceId) return;
     return { ...request, tools: [...request.tools, dispatch] };
   });
   return () => {
     removeOpen();
     removeCreate();
+    for (const entry of pending.values()) clearTimeout(entry.timeout);
+    pending.clear();
+    admitted.clear();
   };
 }
