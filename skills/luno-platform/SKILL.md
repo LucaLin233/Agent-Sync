@@ -45,4 +45,4 @@ description: 当前运行端（Minis、宿主端 Codex、Claude Code 及 paseo�
 ## 处理记忆
 
 - 实际涉及记忆读写、检索、更正、整理，或确需保存经验、实施经验固化（包括非平台任务），先完整读取 `references/memory-common.md`〔分支 memory-common〕，再按原触发读取共同维护、纠正及本端资源。
-- Minis 与 Paseo 的 LUNO 主会话（现行 Paseo 为总控）按端写入此类经验：Minis 按 `references/minis-memory.md`〔分支 minis-memory〕，Paseo 按 `references/runtime-host.md`〔分支 host-memory〕。
+- Minis 的 LUNO 主会话和 Paseo 的总控或旧入口 LUNO 主会话按端写入：Minis 按 `references/minis-memory.md`〔分支 minis-memory〕，Paseo 按 `references/runtime-host.md`〔分支 host-memory〕。
