@@ -145,6 +145,20 @@ check('runner 逗号组去重并保留登记顺序',
       code==1 and ran(out)==['bad','eat','probe']
       and out.index('BEGIN eat')<out.index('BEGIN probe')<out.index('BEGIN bad'),
       'rc=%d\n%s'%(code,out[-400:]))
+code,out=rt('names',stdin='[["smoke"],["group","g1"],["case","probe"]]')
+check('runner names：按 selector 顺序去重打印入口名，不建 WORK、不执行',
+      code==0 and out.splitlines()==['lint','eat','probe','long','unit']
+      and '==== WORK' not in out and not ran(out),'rc=%d\n%s'%(code,out[-300:]))
+(FIX/'sel.json').write_text('[["full"]]',encoding='utf-8')
+code,out=rt('names','sel.json')
+check('runner names：读取文件参数并展开 full',
+      code==0 and out.splitlines()==['lint','eat','probe','long','unit'],'rc=%d\n%s'%(code,out[-300:]))
+for label,stdin in (('非法 JSON','not json'),('未知组','[["group","nope"]]'),
+                    ('空项','[["case",""]]'),('未知 case','[["case","nope"]]')):
+    code,out=rt('names',stdin=stdin)
+    check('runner names 拒绝%s（rc=2，不建 WORK）'%label,
+          code==2 and '==== WORK' not in out and 'BEGIN ' not in out and not ran(out),
+          'rc=%d\n%s'%(code,out[-300:]))
 code,out=rt('select-paths',stdin='tests/run-tests.sh\0tools/check-rules.py\0')
 doc=json.loads(out)
 check('select-paths：full 与 gate 并存，selector 去重且不受 PYTHONPATH 影响',

@@ -156,11 +156,11 @@ S1–S5 的许可都是 MIT，版权行分别为：S1 与 S2 `Copyright (c) 2026
 
 ## cchp
 
-- **官方来源**：https://github.com/CCH-HQ/cchp-cli ，采用正式发布 [`v0.2.5`](https://github.com/CCH-HQ/cchp-cli/releases/tag/v0.2.5)，标签对象 `9f8875ea0152f56107c63c29895367f9d9507e87` 解引用到提交 `4279ea17d41017841b656562a7de4b2be5ab38fd`。2026-12-04 核对：默认分支 HEAD 同为该提交，`skills/cchp/` 末次变更为 `17654e7b944d7df8d75667bc29453dfa02afb5cd`。6 个技能原件与本机内置逐字节一致，且与 v0.2.2 的对应文件逐字节相同；根 `LICENSE` 的 SHA-256 为 `481c79a8e1493001832cfb2e417e2a698f7f0b0d3b3351a10fa0750e53046cb2`，也与 v0.2.2 相同。
-- **已核参考发行**：CLI 版本不可核时，以本节记录的 v0.2.5 作为官方资料参考。已知 CLI 版本时，以匹配的官方发行提交取原文。实际取阅按 `luno-platform/references/cchp.md`〈现查资料〉。
+- **历史基线**：[`v0.2.5`](https://github.com/CCH-HQ/cchp-cli/releases/tag/v0.2.5)，标签对象 `9f8875ea0152f56107c63c29895367f9d9507e87` 解引用到提交 `4279ea17d41017841b656562a7de4b2be5ab38fd`。2026-12-04 核对：默认分支 HEAD 同为该提交，`skills/cchp/` 末次变更为 `17654e7b944d7df8d75667bc29453dfa02afb5cd`。6 个技能原件与本机内置逐字节一致，且与 v0.2.2 的对应文件逐字节相同；根 `LICENSE` 的 SHA-256 为 `481c79a8e1493001832cfb2e417e2a698f7f0b0d3b3351a10fa0750e53046cb2`，也与 v0.2.2 相同。
+- **已核参考发行**：[官方仓库](https://github.com/CCH-HQ/cchp-cli)。无可核本机 CLI 版本时，取 [v0.2.7](https://github.com/CCH-HQ/cchp-cli/releases/tag/v0.2.7) 的官方资料；版本已知则取匹配发行。按 `luno-platform/references/cchp.md`〈现查资料〉执行，不据此推定本机安装或实例版本。2026-12-23 复核：默认分支 HEAD `35f01f69ae43a69ebd902a413645e468b3028f43` 与 v0.2.7 的六份技能文件及根 `LICENSE` 各自 SHA-256 相同。
 - **历史随包范围**：在 Agent-Sync 提交 `5b3ea165bb583ad610a7cca6e00ed589101e38db`，上游 `skills/cchp/` 的 6 个原件仍随 `luno-platform` 分发，仅将 `SKILL.md` 改名为 `ENTRY.md`，另附上游 MIT 全文；本文件原先登记为 `9aaf6cf1855f381860ef5e9b90fc69f2baf17a95`，两者在这些路径上字节一致。该副本退役后，原文件和精确恢复路径由该提交及下列哈希保留。
-- **v0.2.6 核对**（2026-12-12）：标签 `v0.2.6` 的对象为 `92b295dc70038ce2147aaa07d612ebfd7030c181`，解引用与默认分支 HEAD 同为 `a12b2479d3cc7a39fd51ecc39a38cddd22b48256`；`skills/cchp/` 末次变更仍为 `17654e7b944d7df8d75667bc29453dfa02afb5cd`。6 个技能原件及根 `LICENSE` 与 v0.2.5 逐字节相同，上列 SHA-256 不变，固定回退继续用 v0.2.5；内置规范标签为 `1.0.19`（不带 `v`）。
-- **v0.2.7 核对**（2026-12-19，Linux amd64）：标签对象 `161cb63d48ad62e7ddc81375a7258802396cb135` 解引用到提交 `15f7230aba46f7958113f354266fc2f805b353c4`；该发行的 `skills/cchp/` 末次变更仍为 `17654e7b944d7df8d75667bc29453dfa02afb5cd`。6 个技能原件与本机内置逐字节相同，且与固定 v0.2.5 相同；根 `LICENSE` 也与固定 v0.2.5 逐字节相同，下列哈希及固定资料回退不变。无凭据白名单环境下，配置与缓存目录均设 `/dev/null`，已核版本、技能原文及本次涉及的离线 help/schema。`version` 输出的 `spec.tag` 为空串，`spec.commit` 为 `14b1d298ff8298af0076a1efab47d6bb006bc03f`；[官方 PR 21](https://github.com/CCH-HQ/cchp-cli/pull/21)将该规范提交标为 v1.0.19.115，此标识不证明实例版本或契约覆盖 v1.0.19.168。
+- **v0.2.6 核对**（2026-12-12）：标签 `v0.2.6` 的对象为 `92b295dc70038ce2147aaa07d612ebfd7030c181`，解引用与默认分支 HEAD 同为 `a12b2479d3cc7a39fd51ecc39a38cddd22b48256`；`skills/cchp/` 末次变更仍为 `17654e7b944d7df8d75667bc29453dfa02afb5cd`。6 个技能原件及根 `LICENSE` 与 v0.2.5 逐字节相同，上列 SHA-256 不变，当时仍回退 v0.2.5；内置规范标签为 `1.0.19`（不带 `v`）。
+- **v0.2.7 核对**（2026-12-19，Linux amd64）：标签对象 `161cb63d48ad62e7ddc81375a7258802396cb135` 解引用到提交 `15f7230aba46f7958113f354266fc2f805b353c4`；该发行的 `skills/cchp/` 末次变更仍为 `17654e7b944d7df8d75667bc29453dfa02afb5cd`。6 个技能原件与本机内置逐字节相同，与根 `LICENSE` 均沿用 v0.2.5 的字节和哈希。无凭据白名单环境下，配置与缓存目录均设 `/dev/null`，已核版本、技能原文及本次涉及的离线 help/schema。`version` 输出的 `spec.tag` 为空串，`spec.commit` 为 `14b1d298ff8298af0076a1efab47d6bb006bc03f`；[官方 PR 21](https://github.com/CCH-HQ/cchp-cli/pull/21)将该规范提交标为 v1.0.19.115，此标识不证明实例版本或契约覆盖 v1.0.19.168。
 - **v0.2.5 技能原件 SHA-256**（2026-12-04，固定发行提交 `4279ea17d41017841b656562a7de4b2be5ab38fd`）：`skills/cchp/SKILL.md` `1c9b578ca6df2f8a5aa966bac9bfb42a49005e6f840d42321105919df3e1077d`；`references/auth.md` `0db41d2c9142d8b63e30a0933d257233634e4bd5c0ddcf94356fdfea514af053`；`references/errors.md` `8cca46803de493de7ac75f24be098d7a5e236900a786474529627da68c9a60dc`；`references/output-contract.md` `10bf216fa42ff8ed87aa137898039c72328af10b20279e5f90ea1d0fb0c8d296`；`references/pagination.md` `a49814cd2246eeb69c8f85df2e4b3c37b2a39b7ca833d08892bdc80687760229`；`references/workflows.md` `7b25c59be461c0a2e3e28fdb5a9d3dee0e02eb80d2ad64d2f7c8cef005beb1b3`。
 - **许可**：MIT，`Copyright (c) 2026 the cchp contributors`。本端历史精选改写仍随 `luno-platform/LICENSE.upstream.txt` 分发完整 MIT 通知。
 - **追新**：在官方 GitHub 查对应发行及标签提交，核对该提交的 `skills/cchp/` 原文与许可。参考发行变化时更新本节的取证记录。
@@ -235,8 +235,8 @@ S1–S5 的许可都是 MIT，版权行分别为：S1 与 S2 `Copyright (c) 2026
 
 合并及共读资源迁移历史见提交 [`484de55052413ef2004d5e588d5a0540bcf88826`](https://github.com/LucaLin233/Agent-Sync/commit/484de55052413ef2004d5e588d5a0540bcf88826) 及后续 git 历史；现役路径以本文件和 `tools/sync-targets.json` 为准。
 
-## 本次两项独立入口合并
+## 独立入口合并历史
 
-固定主基线 86b6f088835c8a25f2c4843bc032f4bca301f76b。独立 cchp、luno-memory 退役，能力进入 luno-platform；不卸载 CLI，不迁移各端记忆数据。CCHP 原上游 skills/cchp 六文件及根 MIT 按原字节承接到 skills/luno-platform/references/cchp-upstream/（SKILL.md 仅改文件名为 ENTRY.md）；迁移时未改 frontmatter、相对引用、当时的固定提交或内容哈希；旧登记见 git 历史，后续取阅规则见〈cchp〉。上文旧独立安装路径及链接是迁移前历史，不是新部署入口；新安装只用 skills/luno-platform 子目录，旧身份见本次 PR 的真实前态记录。
+基线 `86b6f088835c8a25f2c4843bc032f4bca301f76b`：独立 cchp、luno-memory 并入 luno-platform，不卸载 CLI、不迁移记忆数据；新安装只用 `skills/luno-platform/`。CCHP 当时按原字节迁入的文件及恢复点见〈cchp〉，不再随包安装。
 
-memory-common.md 承接跨端共同义务；minis-memory.md 承接 Minis 文件入口、容量/注入与下次写入复核。共同义务未移入 Minis 专属分支。原 luno-memory 的 Matt Pocock MIT 全文移到平台根并继续随包分发。CCHP 官方原文的现行取阅方式见 `luno-platform/references/cchp.md`〈现查资料〉，受管技能的部署与逐端回读按 `luno-core/references/sync.md`〔分支 sync-workflow〕执行。
+memory-common.md 承接跨端共同义务；minis-memory.md 承接 Minis 文件入口、容量/注入与下次写入复核。共同义务未移入 Minis 专属分支。原 luno-memory 的 Matt Pocock MIT 全文移到平台根并继续随包分发。受管技能部署与回读按 `luno-core/references/sync.md`〔分支 sync-workflow〕执行。
