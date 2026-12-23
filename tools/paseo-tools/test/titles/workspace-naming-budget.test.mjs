@@ -73,6 +73,7 @@ function makePaseo(state) {
           create: async () => ({
             run: (_prompt, options) => {
               state.modelTimeouts.push(options?.timeoutMs);
+              state.modelStarted.resolve();
               return new Promise(() => {});
             },
             archive: async () => ({}),
@@ -119,6 +120,7 @@ async function harness(root, engines, options = {}) {
       createdAt: "2026-11-24T00:00:00.000Z", updatedAt: "2026-11-24T00:00:00.000Z",
     },
     modelTimeouts: [],
+    modelStarted: Promise.withResolvers(),
   };
   await seedPendingWorkspace(root);
   const { ChineseTitlesEngine } = await import("../../server/titles/engine.ts");
@@ -141,15 +143,13 @@ async function harness(root, engines, options = {}) {
   return { engine, state, paseo };
 }
 
-test("first workspace naming bounds its model call at 15 s and leaves generating on timeout", async () => {
+test("first workspace naming bounds its model call at 15 s and leaves generating on timeout", { timeout: 5_000 }, async () => {
   mock.timers.enable({ apis: ["setTimeout", "Date"] });
   try {
     await withSandbox(async (root, engines) => {
       const { engine, state, paseo } = await harness(root, engines);
       const pending = engine.onTurnAfter("a1", "t1", paseo, true);
-      for (let step = 0; step < 500 && state.modelTimeouts.length === 0; step += 1) {
-        await new Promise((resolve) => setImmediate(resolve));
-      }
+      await state.modelStarted.promise;
       assert.deepEqual(state.modelTimeouts, [15_000], "the model gets the 15 s session timeout");
       mock.timers.tick(15_000);
       await pending;

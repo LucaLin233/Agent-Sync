@@ -18,15 +18,15 @@
     "test": "node --test test/*/*.test.mjs"
   },
   "devDependencies": {
-    "@getpaseo/client": "0.17.3",
-    "@getpaseo/plugin": "0.17.3",
-    "@getpaseo/protocol": "0.17.3",
+    "@getpaseo/client": "0.22.4",
+    "@getpaseo/plugin": "0.22.4",
+    "@getpaseo/protocol": "0.22.4",
     "@tanstack/react-query": "5.90.11",
     "@types/node": "22.15.3",
     "@types/react": "19.2.0",
     "react": "19.2.3",
     "react-native": "0.86.3",
     "typescript": "5.9.3",
-    "zod": "4.4.3"
+    "zod": "4.6.7"
   }
 }

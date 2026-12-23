@@ -155,6 +155,8 @@ grep -q '仅当前会话角色为 LUNO 时适用本段。你' "$tmp/startup.md" 
 
 在隔离的 Paseo 0.18.1 上，通过真实 Codex CLI 0.172.0 和 Claude Code 2.1.332 各跑了一次会话。回环测试服务核对了角色正文、共享启动指令、技能索引、认证工具调用与返回。Claude 的工具调用经 Paseo 单次审批。两个 provider 的测试家目录都没有共享提示词或技能链接。
 
+在隔离的 Paseo 0.22.4 上，用本地模拟的 Codex app-server 与回环 MCP 服务复核统一会话装配：Profile `systemPrompt`、完整共享启动件、受管技能索引与 MCP 注入顺序一致，并通过注入的 MCP 完成 `initialize`、`tools/list` 与实际 `tools/call` 返回。该验证不替代真实 provider 与桌面/移动客户端的验收。
+
 本地开发可运行 `npm install`、`npm run typecheck` 与 `npm test`。`test/settings.test.mjs` 覆盖
 设置 schema 的拒绝面、合并优先级、只读元数据不含认证值和保存后参与下次会话装配；
 `test/features.test.mjs` 覆盖四种开关组合与旧配对状态、自定义共享正文、链接导入、同名冲突、受管与

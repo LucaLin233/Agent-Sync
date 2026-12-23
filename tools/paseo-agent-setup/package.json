@@ -20,7 +20,9 @@
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.18.1",
+    "@getpaseo/client": "0.22.4",
+    "@getpaseo/plugin": "0.22.4",
+    "@getpaseo/protocol": "0.22.4",
     "@types/node": "^22.0.0",
     "@types/react": "19.2.0",
     "react": "19.1.0",
