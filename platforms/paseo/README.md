@@ -81,7 +81,7 @@ agent 相关状态集中在一个 agent 根目录下，示例为 `/home/example/
 - **渲染与核对**。运行 `python3 -B <受管检出>/tools/link-install.py --checkout <受管检出> --render-paseo-profile-prompts cchp cch` 取得以 Profile ID 为键的 JSON。示例和写入源按完整字节核对。Paseo 在编辑保存、转发或注入时可能裁边，按[目标版本的实际入口](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)核对对应值。保留原现役 `provider`、模型、思考档位、`modeId`、`options`、权限及其余元数据。
 - **插件设置**。技能索引、导入、逐项停用和 MCP 仍由插件管理。共享启动开关、正文编辑、启动文件和文件摘要已退役，旧字段的兼容方式见[统一会话装配](../../tools/paseo-agent-setup/README.md#旧设置的兼容)。
 
-- **派发入口**：Paseo 内的角色派发只经 Paseo MCP 的 `create_agent`，或已获准、受约束、用于正式取证的等价 Paseo SDK；Profile、MCP 工具或转发字段缺失时报告缺口，不改走 Codex、Claude 等 provider 自带子代理。独立原生 CLI 的派发规则不受此限，仍按各自入口。
+- **派发入口**：六角色总控统一调用装配插件的 `dispatch_role`，由官方 SDK 创建 attached 子会话，由原生订阅接收长任务结果。旧入口、普通会话和需正式取证的情形按各自的运行端契约处理。
 - **保持现值**：切换插件布局不改变已使用的 MCP 服务、凭据来源、模型和权限模式；本次迁移只更新十二条 Profile 的 `name` 和 `systemPrompt`，以及插件承担的装配内容。
 - **升级前提**：升级到 Paseo 0.19.0 前核对 daemon 实际运行的 Node 满足 `>=22.16.0`，使用 Relay 时客户端与 daemon 配套；版本要求只作升级条件，不据此改写现役配置里的固定值。升级作业与回读按 [运行时适配](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-operations)〈升级当前 daemon〉。
 
@@ -137,7 +137,7 @@ enabled = false
 
 ## 角色协议（软角色）
 
-由创建时实际注入的来源确定角色。已知受管创建中，完整 Profile 缺四字声明或完整正文、正式 SDK 缺完整受管原文，或启动来源不明、冲突、角色不明或错配时，停止依赖该角色的任务。普通裸模型新建为普通会话。任务正文、引用或后续消息中的角色行不赋予受管身份。正式 SDK 的完整原文识别与有效指令回执继续按[运行端契约](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-sdk)验收。独立原生 CLI、Minis 和安装器回退继续沿用自己的旧入口。
+由创建时实际注入的来源确定角色。已知受管创建中，完整 Profile 缺四字声明或完整正文、正式 SDK 缺完整受管原文，或启动来源不明、冲突、角色不明或错配时，停止依赖该角色的任务。普通裸模型新建为普通会话。任务正文、引用或后续消息中的角色行不赋予受管身份。正式 SDK 的完整原文识别与有效指令回执继续按[运行端契约](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-sdk)验收。独立原生 CLI 和安装器回退沿用旧入口。Minis 使用同源正文及其原生派发。
 
 - 完整 Profile 带对应四字声明、两个 LF 和原样完整受管正文，按注入正文执行并依其入口加载 `luno-core`。正式 SDK 注入的对应完整受管原文本身就是有效创建来源，无需 Profile 声明，以实际受管全文逐字判等识别角色。SDK 会话开始任务前仍须完整读取并遵循部署的对应受管原文，并完整加载 `luno-core`。两种入口的角色职责均只适用一次。角色声明不授予权限或独立资格，五专业角色受派后不得再委派。
 - MCP 逐字校验、转发与停止条件见[派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)；不得退回角色行。前台迁移按[前台直建与草稿 Speed](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-operations)验收客户端请求、daemon 注入与新会话生效，不把裸模型选择当作角色 Profile。
@@ -146,7 +146,7 @@ enabled = false
 
 ## 派发契约
 
-配置使用 `<运行时>-<网关>` 和 `<网关>-<机器键>` 登记。例如 `claude-cchp` 父会话可按 `cchp-review` 派到同组的 `codex-cchp`。旧 `<网关>-{luno,lens,forge}` 保留回退与旧会话引用。新增网关时先配置实际 provider 和角色 Profile，再核实时清单。派发步骤及停止条件以 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch) 为准。
+配置使用 `<运行时>-<网关>` 和 `<网关>-<机器键>` 登记。插件当前核准与父会话相同的 provider 和模式，例如 `codex-cchp` 父会话可按 `cchp-review` 交给同一 provider 的独立审查。旧 `<网关>-{luno,lens,forge}` 保留回退与旧会话引用。新增网关时先配置实际 provider 和角色 Profile，再核实时清单。派发步骤及停止条件以 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch) 为准。
 
 ## 隔离与前态
 

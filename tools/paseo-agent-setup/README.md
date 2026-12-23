@@ -2,6 +2,8 @@
 
 本插件为 Paseo 中的 Codex 与 Claude 装配技能索引和受信 MCP。[角色 Profile](../../platforms/paseo/README.md#现行部署插件模式)在创建时提供完整角色正文。私人追加只在 `daemon.appendSystemPrompt`。模型按索引读取 Agent-Sync 的技能正文和 `references/`；索引不进入 CLI 技能菜单。
 
+六角色总控调度通过 `dispatch_role` 派发。插件用受信配置中的 `shared.checkout` 核对创建时的总控正文，以及调用时的专业角色正文。总控从完整 Profile 新建，插件自动识别角色。该入口使用 Paseo 0.22.4 已验证的插件工具与 SDK，适用于配置允许的网关，同一网关的总控模型可分别验收。模型提交角色及任务正文，需要跨工作区时只提交同一 daemon 上已核准的工作区 ID。厂商、模型、模式和选项由保存的 Profile 决定；首版要求父子用同一 Provider 和模式。切换后须新建总控会话验证工具已加载。详细操作与恢复见 [Paseo 运行端适配](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)。
+
 ## 界面设置
 
 Paseo「设置 → 插件 → Paseo 统一会话装配」可管理技能索引、导入和逐项停用技能，并逐项启停 MCP。

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_PATH_ENV, ConfigError, loadConfig, type SetupConfig } from "./server/config";
 import { applySetup } from "./server/context";
+import { registerDispatch } from "./server/dispatch";
 import { createBridgeSockets } from "./server/socket";
 import { resolveSettings, setupMetadata } from "./server/overlay";
 import { importSkill, removeSkill } from "./server/skills";
@@ -114,8 +115,12 @@ export default function contribute(server: PluginServerContext) {
     if (appliedRevision === null) throw new ConfigError("settings_unavailable");
     return applySetup(config, request, bridges.open);
   });
+  const removeDispatch = base.shared.checkout
+    ? registerDispatch(server, base.shared.checkout, base.providers)
+    : undefined;
   return () => {
     unsubscribe();
+    removeDispatch?.();
     remove();
     bridges.close();
   };

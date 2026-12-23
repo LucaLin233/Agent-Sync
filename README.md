@@ -102,6 +102,16 @@ python3 -B tools/paseo-observatory.py --paseo-cli <@getpaseo/cli 包根> \
 
 专项：`sh tests/run-tests.sh case test-paseo-observatory.py`（[离线夹具与逐项断言](tests/test-paseo-observatory.py)，默认不进 full）。实际 daemon 读写仍须按当次授权在现场验收，工具通过不代表观测台条目已核。
 
+## Minis 六角色
+
+同一仓库中的 `prompt/DISPATCH.md` 和 `subagents/{IMPLEMENT,DEPLOY,REVIEW,INVESTIGATE,WRITE}.md` 为 Minis 和 Paseo 提供角色正文。Minis 使用以下只读入口取得各角色的名称和原文：
+
+```sh
+python3 -B tools/link-install.py --render-minis-role-prompts
+```
+
+切换前在 Minis 核对当前 App 的 SOUL 和助理字段限制、模型分组和实际配置 ID。先按四字名称准备五个助理，把对应的 `body` 装入各自的 `instructions`，并回读确认；再把 `dispatch.body` 同步到 `soul.body` 和 SOUL 文件正文。字段如有已验证的单个尾 LF 差异，记录比对口径。完成切换后在新总控会话通过原生 `subagent_task` 验证真实角色加载、任务只投递一次和回包。已登记的旧布局是现场前态与回退依据；五个新 ID 应从实际 App 回读后登记。技能使用同一份 `skills/`，按 [Minis 运行端适配](skills/luno-platform/references/runtime-minis.md#派发通道) 执行。
+
 ## Minis 本端只读验收
 
 `tools/minis-verify.py` 将所选 Minis受管对象与指定提交比较；只读，不采集配置、不联网、不修复或 chmod。

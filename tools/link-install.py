@@ -218,7 +218,7 @@ def toml_string(value):
 
 ROLE_STARTUP_ANCHOR = "你是 LUNO，"
 ROLE_STARTUP_REPLACEMENT = "仅当前会话角色为 LUNO 时适用本段。你"
-# Paseo 六角色：机器键、角色名和受管源文件。
+# 共用六角色：机器键、角色名和受管源文件。
 PASEO_ROLE_SPECS = (
     ("dispatch", "总控调度", "prompt/DISPATCH.md"),
     ("implement", "编码实施", "subagents/IMPLEMENT.md"),
@@ -293,14 +293,8 @@ def _profile_source_text(checkout, relative, read):
 
 def profile_prompt_values(checkout, gateways, read=Path.read_bytes):
     """只读：每个 Profile 为声明、两个 LF 和未裁边的受管原文。"""
-    prompts = {}
-    for key, name, relative in PASEO_ROLE_SPECS:
-        body = _profile_source_text(checkout, relative, read)
-        if not body.strip():
-            raise InstallError("profile_prompt_empty", key)
-        if len(re.findall("(?m)^" + re.escape(f"你是{name}，"), body)) != 1:
-            raise InstallError("role_startup_anchor", checkout / relative)
-        prompts[key] = "受管会话角色：" + name + "。\n\n" + body
+    prompts = {key: "受管会话角色：" + spec["name"] + "。\n\n" + spec["body"]
+               for key, spec in role_prompt_values(checkout, read).items()}
     values = {}
     for gateway in gateways:
         if not PROFILE_GATEWAY_RE.fullmatch(gateway):
@@ -308,6 +302,19 @@ def profile_prompt_values(checkout, gateways, read=Path.read_bytes):
         for key, prompt in prompts.items():
             values[gateway + "-" + key] = prompt
     return values
+
+
+def role_prompt_values(checkout, read=Path.read_bytes):
+    """六角色的原文。运行端再按各自的启动入口包装。"""
+    roles = {}
+    for key, name, relative in PASEO_ROLE_SPECS:
+        body = _profile_source_text(checkout, relative, read)
+        if not body.strip():
+            raise InstallError("profile_prompt_empty", key)
+        if len(re.findall("(?m)^" + re.escape(f"你是{name}，"), body)) != 1:
+            raise InstallError("role_startup_anchor", checkout / relative)
+        roles[key] = {"name": name, "body": body}
+    return roles
 
 
 def legacy_profile_prompt_values(checkout, gateways, read=Path.read_bytes):
@@ -1007,15 +1014,24 @@ def main(argv=None):
                        help="只读：旧版 checkout 与目标安装器同一实际根均 match 且投影一致；不写文件")
     modes.add_argument("--render-paseo-profile-prompts", nargs="+", metavar="GATEWAY",
                        help="只读：向 stdout 输出 <网关>-<六角色键> 的完整 Profile systemPrompt")
+    modes.add_argument("--render-minis-role-prompts", action="store_true",
+                       help="只读：向 stdout 输出六角色的名称及未经裁边的共用正文")
     args = parser.parse_args(argv)
     if args.previous and not args.apply:
         parser.error("--previous requires --apply")
     report = {"schemaVersion": 1, "mode": "apply" if args.apply else "check" if args.check else "preflight" if args.preflight
               else "check-native-role-adoption" if args.check_native_role_adoption
               else "check-installer-upgrade" if args.check_installer_upgrade
-              else "render-paseo-profile-prompts" if args.render_paseo_profile_prompts else "plan",
+              else "render-paseo-profile-prompts" if args.render_paseo_profile_prompts
+              else "render-minis-role-prompts" if args.render_minis_role_prompts else "plan",
               "actions": [], "errors": []}
     try:
+        if args.render_minis_role_prompts:
+            if not args.checkout.is_absolute():
+                raise InstallError("checkout_must_be_absolute", args.checkout)
+            values = role_prompt_values(args.checkout.resolve())
+            print(json.dumps(values, ensure_ascii=False, indent=2, sort_keys=True))
+            return 0
         if args.render_paseo_profile_prompts:
             if not args.checkout.is_absolute():
                 raise InstallError("checkout_must_be_absolute", args.checkout)
