@@ -467,7 +467,7 @@ export class ChineseTitlesEngine {
     );
   }
 
-  async onWorkspaceCreated(workspace: { id: string; projectId: string }, paseo: PaseoApi): Promise<void> {
+  async onWorkspaceCreated(workspace: { id: string; projectId: string | null }, paseo: PaseoApi): Promise<void> {
     await this.ready;
     if (!this.state) return;
     this.attach(paseo);
@@ -477,6 +477,7 @@ export class ChineseTitlesEngine {
     const isBootstrap =
       snapshot.background === true &&
       isExactDirectory(snapshot.workspaceDirectory, bootstrapDirectory()) &&
+      this.bootstrapProjectId !== null &&
       workspace.projectId === this.bootstrapProjectId &&
       (this.bootstrapWorkspaceIds.has(workspace.id) || snapshot.title === BOOTSTRAP_TITLE);
     if (isBootstrap) {
