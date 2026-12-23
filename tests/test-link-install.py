@@ -1047,6 +1047,20 @@ module.main(sys.argv[2:])
         self.assertEqual(sorted(legacy), ["cchp-forge", "cchp-lens", "cchp-luno"])
         self.assertTrue(legacy["cchp-luno"].startswith("受管会话角色：LUNO。\n\n你是 LUNO，"))
 
+    def test_minis_and_paseo_render_the_same_role_bodies(self):
+        before = self.snapshot()
+        rc, minis = self.call("--render-minis-role-prompts")
+        self.assertEqual(rc, 0)
+        rc, paseo = self.call("--render-paseo-profile-prompts", "cch")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(set(minis), {"dispatch", "implement", "deploy", "review", "investigate", "write"})
+        for role, name, source in INSTALL.PASEO_ROLE_SPECS:
+            body = (self.checkout / source).read_bytes()
+            self.assertEqual(minis[role], {"name": name, "body": body.decode("utf-8")})
+            self.assertEqual(paseo[f"cch-{role}"].split("\n\n", 1)[1].encode("utf-8"), body)
+            self.assertIn(b"- **Minis**", body)
+
     def test_profile_prompt_values_preserve_source_whitespace_and_line_endings(self):
         role = self.checkout / "subagents/REVIEW.md"
         original = role.read_bytes()

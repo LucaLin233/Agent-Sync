@@ -3,7 +3,7 @@
 
 用法（Minis/iSH 已审副本，仅标准库；正文契约 `body_contract.py` 另需 PyYAML，缺依赖按执行错误 rc2 停止）：
   python3 -I -B tools/minis-verify.py --repo PATH --git-version <40位小写hex> \
-      --object ID [--object ID ...] [--root /] [--projection FILE]
+      --object ID [--object ID ...] [--root /] [--projection FILE] [--six-role-ids FILE]
 
 只核：同提交登记（tools/sync-targets.json）、Git 类型/mode、目标文件经「逐级同父单组件安全 open
 ＋真正重新 open 同名组件、两个仍存活 fd 的 fstat(dev,ino,S_IFMT) 全 tuple 绑定」的身份、
@@ -725,6 +725,12 @@ def _check_field_file(entry, ctx):
 
 
 SAFE_REL_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._/-]{0,255}\Z")
+SIX_ROLE_SOUL = "prompt/DISPATCH.md"
+SIX_ROLE_ASSISTANTS = (
+    "subagents/IMPLEMENT.md", "subagents/DEPLOY.md", "subagents/REVIEW.md",
+    "subagents/INVESTIGATE.md", "subagents/WRITE.md",
+)
+APP_ID_RE = re.compile(r"\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z")
 OBS_KEYS = ("id", "instanceRef", "sourceVersion", "startedAt", "finishedAt", "sourceBasis")
 OBJ_KEYS = ("object", "observationId", "instanceRef", "field", "value")
 
@@ -889,6 +895,38 @@ def _field_status(rep, rid, state, allowed):
     return "different"
 
 
+def _select_six_roles(entries, ids_path):
+    """以现场回读 ID 验收待登记迁移，登记仍以同一提交的现役对象为准。"""
+    ids = _strict_json(_read_input(ids_path))
+    if not isinstance(ids, dict) or set(ids) != set(SIX_ROLE_ASSISTANTS):
+        raise Reject("bad_shape")
+    if not all(isinstance(value, str) and APP_ID_RE.fullmatch(value) for value in ids.values()):
+        raise Reject("bad_shape")
+    fields = {f"subagents.{value.lower()}.instructions" for value in ids.values()}
+    if len(fields) != len(ids):
+        raise Reject("duplicate_item")
+    role_ids = (SIX_ROLE_SOUL, *SIX_ROLE_ASSISTANTS)
+    registered_fields = {
+        entry["minis"]["field"].lower() for entry in entries.values()
+        if entry["minis"] is not None and entry["minis"]["kind"] == "field"
+        and isinstance(entry["minis"].get("field"), str)
+    }
+    if fields & registered_fields:
+        raise Reject("field_binding")
+    for rid in role_ids:
+        entry = entries.get(rid)
+        kind = "prompt" if rid == SIX_ROLE_SOUL else "subagent"
+        if entry is None or entry["source"] != rid or entry["type"] != kind or entry["minis"] is not None:
+            raise Reject("expected_contract_error")
+        mini = {"kind": "field"}
+        if rid == SIX_ROLE_SOUL:
+            mini.update(field="soul.body", alsoFile="/var/minis/memory/SOUL.md")
+        else:
+            mini["field"] = f"subagents.{ids[rid]}.instructions"
+        entries[rid] = {**entry, "minis": mini}
+    return role_ids
+
+
 def _run(rep, args, version, repo, root_parts):
     out, _rc = _git(repo.fd, ["config", "--get-regexp",
                               r"^(extensions\.partialclone|remote\..*\.promisor)$"], allow=(0, 1))
@@ -898,7 +936,14 @@ def _run(rep, args, version, repo, root_parts):
         raise Reject("git_error")
     reg_raw, _rc = _git(repo.fd, ["cat-file", "blob", version + ":tools/sync-targets.json"])
     entries = _load_registry(reg_raw)
-    selected = _select(entries, args.objects)
+    if args.six_role_ids is None:
+        selected = _select(entries, args.objects)
+    else:
+        # During handover, field checks must target exactly one SOUL/assistant layout.
+        if any(entries.get(rid, {}).get("type") != "skill" for rid in args.objects):
+            raise Reject("bad_args")
+        role_ids = _select_six_roles(entries, args.six_role_ids)
+        selected = _select(entries, [*role_ids, *args.objects])
     field_entries = [entry for entry in selected if entry["type"] != "skill"]
     if args.projection is not None and not field_entries:
         raise Reject("bad_args")
@@ -979,6 +1024,7 @@ def _parse(argv):
     parser.add_argument("--object", dest="objects", action="append", default=[])
     parser.add_argument("--root", default="/")
     parser.add_argument("--projection", default=None)
+    parser.add_argument("--six-role-ids", default=None)
     return parser.parse_args(argv)
 
 

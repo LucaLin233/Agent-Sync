@@ -1,8 +1,8 @@
 {
   "id": "paseo-agent-setup",
   "name": "Paseo 统一会话装配",
-  "description": "为选定的 Paseo provider 追加技能索引，导入并管理技能，挂载 MCP 服务。",
+  "description": "为选定的 Paseo provider 装配技能和 MCP 服务，为受管总控提供角色派发。",
   "requirements": {
-    "paseo": ">=0.18.0"
+    "paseo": ">=0.22.4"
   }
 }
