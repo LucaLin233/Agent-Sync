@@ -7,6 +7,7 @@
       {
         "id": "cchp-dispatch",
         "name": "总控调度 · CCHP",
+        "notes": "日常问答直接回答。跨角色或复杂任务用总控调度，负责澄清目标、核对授权、按同网关派发、验收并汇总结果。",
         "provider": "codex-cchp",
         "model": "gpt-6.2-sol",
         "modeId": "full-access",
@@ -17,6 +18,7 @@
       {
         "id": "cchp-implement",
         "name": "编码实施 · CCHP",
+        "notes": "实现功能、修复应用缺陷、修改代码或应用配置，包含必要的诊断和自验。按既定流程执行已获授权的常规发布。",
         "provider": "codex-cchp",
         "model": "gpt-6.2-sol",
         "modeId": "full-access",
@@ -27,6 +29,7 @@
       {
         "id": "cchp-deploy",
         "name": "生产运维 · CCHP",
+        "notes": "独立生产发布窗口、生产基础设施或权限变更、现场恢复。执行前核对前态、影响、授权和回滚条件，执行后核验现场生效。",
         "provider": "codex-cchp",
         "model": "deepseek-flash",
         "modeId": "full-access",
@@ -37,6 +40,7 @@
       {
         "id": "cchp-review",
         "name": "独立审查 · CCHP",
+        "notes": "对确定版本做独立差分审查、复现、回归或验收。审查者须符合独立资格。",
         "provider": "codex-cchp",
         "model": "gpt-6.3-astra",
         "modeId": "full-access",
@@ -46,6 +50,7 @@
       {
         "id": "cchp-investigate",
         "name": "故障排查 · CCHP",
+        "notes": "任务以故障定位、取证或日志整理为交付目标时使用。生产现场只读取证，交回证据、判断和待验证项。",
         "provider": "codex-cchp",
         "model": "deepseek-flash",
         "modeId": "full-access",
@@ -56,6 +61,7 @@
       {
         "id": "cchp-write",
         "name": "文稿撰写 · CCHP",
+        "notes": "起草或修订方案、设计稿、文案、公告或规则，交付可审阅或采用的文稿。实施和发布另按相应流程处理。",
         "provider": "codex-cchp",
         "model": "gpt-6.2-sol",
         "modeId": "full-access",
@@ -66,6 +72,7 @@
       {
         "id": "cch-dispatch",
         "name": "总控调度 · CCH",
+        "notes": "日常问答直接回答。跨角色或复杂任务用总控调度，负责澄清目标、核对授权、按同网关派发、验收并汇总结果。",
         "provider": "codex-cch",
         "model": "gpt-6.2-sol",
         "modeId": "full-access",
@@ -76,6 +83,7 @@
       {
         "id": "cch-implement",
         "name": "编码实施 · CCH",
+        "notes": "实现功能、修复应用缺陷、修改代码或应用配置，包含必要的诊断和自验。按既定流程执行已获授权的常规发布。",
         "provider": "codex-cch",
         "model": "gpt-6.2-sol",
         "modeId": "full-access",
@@ -86,6 +94,7 @@
       {
         "id": "cch-deploy",
         "name": "生产运维 · CCH",
+        "notes": "独立生产发布窗口、生产基础设施或权限变更、现场恢复。执行前核对前态、影响、授权和回滚条件，执行后核验现场生效。",
         "provider": "codex-cch",
         "model": "deepseek-flash",
         "modeId": "full-access",
@@ -96,6 +105,7 @@
       {
         "id": "cch-review",
         "name": "独立审查 · CCH",
+        "notes": "对确定版本做独立差分审查、复现、回归或验收。审查者须符合独立资格。",
         "provider": "codex-cch",
         "model": "gpt-6.3-astra",
         "modeId": "full-access",
@@ -105,6 +115,7 @@
       {
         "id": "cch-investigate",
         "name": "故障排查 · CCH",
+        "notes": "任务以故障定位、取证或日志整理为交付目标时使用。生产现场只读取证，交回证据、判断和待验证项。",
         "provider": "codex-cch",
         "model": "deepseek-flash",
         "modeId": "full-access",
@@ -115,6 +126,7 @@
       {
         "id": "cch-write",
         "name": "文稿撰写 · CCH",
+        "notes": "起草或修订方案、设计稿、文案、公告或规则，交付可审阅或采用的文稿。实施和发布另按相应流程处理。",
         "provider": "codex-cch",
         "model": "gpt-6.2-sol",
         "modeId": "full-access",
