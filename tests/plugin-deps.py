@@ -28,36 +28,15 @@ def fail(msg, code=2):
 
 
 def selected_plugins():
-    try:
-        doc = json.load(sys.stdin)
-    except ValueError:
-        fail('selector 不是 JSON')
-    if not isinstance(doc, list):
-        fail('selector 形态不合法')
+    """由 run-tests.sh names 展开 selector（单一真源），只返回命中的插件入口并排序。"""
     runner = os.path.join(os.path.dirname(__file__), 'run-tests.sh')
-    with open(runner, encoding='utf-8') as source:
-        lines = source.read().splitlines()
-    first = lines.index("CASES='") + 1
-    last = lines.index("'", first)
-    cases = [row.split('|') for row in lines[first:last]]
-    names = set()
-    for sel in doc:
-        if not isinstance(sel, list) or not sel:
-            fail('selector 形态不合法')
-        if sel == ['full']:
-            names.update(row[0] for row in cases if row[3] == '1')
-        elif sel == ['smoke']:
-            names.update(row[0] for row in cases if row[1] == 'smoke')
-        elif len(sel) == 2 and sel[0] == 'case':
-            names.add(sel[1])
-        elif len(sel) == 2 and sel[0] == 'group':
-            groups = sel[1].split(',')
-            if any(not group or group not in {row[1] for row in cases} for group in groups):
-                fail('selector 含未知组或空项')
-            names.update(row[0] for row in cases if row[1] in groups)
-        else:
-            fail('selector 形态不合法')
-    return sorted(names.intersection(PLUGINS))
+    proc = subprocess.run(['sh', runner, 'names'], input=sys.stdin.buffer.read(),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if proc.returncode != 0:
+        if proc.stderr:
+            sys.stderr.write(proc.stderr.decode('utf-8', 'replace'))
+        fail('selector 校验失败（run-tests.sh names rc=%d）' % proc.returncode)
+    return sorted(set(proc.stdout.decode('utf-8').split()).intersection(PLUGINS))
 
 
 def require_tools():
@@ -160,8 +139,11 @@ def main():
 
 def _selftest():
     """离线自检 selector、工具绑定和安装失败传播，不访问 registry。"""
-    import io
+    import io, types
     from unittest import mock
+
+    def stdin_of(text):
+        return types.SimpleNamespace(buffer=io.BytesIO(text.encode('utf-8')))
     cases = (
         ([['smoke']], []),
         ([['case', 'test-paseo-tools.sh']], ['test-paseo-tools.sh']),
@@ -173,16 +155,23 @@ def _selftest():
         ([['group', 'plugin-agent-setup,plugin-tools']], sorted(PLUGINS)),
     )
     for doc, want in cases:
-        old = sys.stdin
-        sys.stdin = io.StringIO(json.dumps(doc))
-        try:
+        with mock.patch('sys.stdin', stdin_of(json.dumps(doc))):
             got = selected_plugins()
-        finally:
-            sys.stdin = old
         if got != want:
             print('自检失败：%r -> %r，期望 %r' % (doc, got, want), file=sys.stderr)
             return 1
-    with mock.patch('sys.stdin', io.StringIO('[["smoke"]]')), mock.patch(
+    for bad in ('not json', '{}', '[]', '[["group","nope"]]', '[["case","nope"]]'):
+        with mock.patch('sys.stdin', stdin_of(bad)), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                selected_plugins()
+            except SystemExit as exc:
+                if exc.code != 2:
+                    print('自检失败：非法 selector %r rc=%r' % (bad, exc.code), file=sys.stderr)
+                    return 1
+            else:
+                print('自检失败：非法 selector %r 未拒绝' % bad, file=sys.stderr)
+                return 1
+    with mock.patch('sys.stdin', stdin_of('[["smoke"]]')), mock.patch(
             __name__ + '.require_tools', side_effect=AssertionError('无需工具')):
         main()
     with tempfile.TemporaryDirectory(prefix='plugin-deps-test-') as root:

@@ -1,9 +1,9 @@
 #!/bin/sh
-# 用法：sh tests/run-tests.sh [smoke|full|list|group G[,G…]|case NAME|select [FILE]|select-paths|render-paths]
+# 用法：sh tests/run-tests.sh [smoke|full|list|group G[,G…]|case NAME|select [FILE]|names [FILE]|select-paths|render-paths]
 #   smoke＝只跑结构守卫 tools/check-rules.py（任何非零含 rc=2 提示都记 FAIL）；
 #   full＝用例表第 4 列为 1 的全部入口（含 smoke）；group/case 定向运行；
 #   select-paths：stdin 为 NUL 分隔的变更路径，stdout 为 selector JSON；
-#   select：读取该 JSON（文件参数或 stdin），合并去重后运行。
+#   select：读取该 JSON（文件参数或 stdin），合并去重后运行；names 只打印命中的入口名，不建 WORK、不运行。
 # 一轮原证：每入口 BEGIN 记 name/group，原样流式合并 stdout+stderr（不截断、不加前缀、不重打尾行），
 # END 记原始 exitCode、unittest 摘要的 tests/skip（非 unittest 记 N/A，缺摘要记 unavailable）与单调耗时；
 # 轮首打印完整 HEAD、HEAD tree、git 版本和 trackedState（dirty/unknown 不冒充该提交字节）。
@@ -128,7 +128,7 @@ add() {  # 选不到任何入口的选择器按用法错误处理，不当作“
 case $mode in
     smoke|full) add "$mode" ;;
     group|case) [ -n "$arg" ] || { usage >&2; exit 2; }; add "$mode" "$arg" ;;
-    select)
+    select|names)
         sels=$( { if [ -n "$arg" ]; then cat -- "$arg"; else cat; fi; } | python3 -I -B -c '
 import json, re, sys
 try:
@@ -141,12 +141,13 @@ ok = isinstance(doc, list) and doc and all(
     and all(isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_.,-]+", x) for x in s)
     for s in doc)
 if not ok:
-    sys.exit("select：selector JSON 不合法（须为 [[\"full\"|\"smoke\"] 或 [\"group\"|\"case\", 名称] …]）")
+    sys.exit(sys.argv[1] + "：selector JSON 不合法（须为 [[\"full\"|\"smoke\"] 或 [\"group\"|\"case\", 名称] …]）")
 print("\n".join(" ".join(s) for s in doc))
-') || exit 2
+' "$mode") || exit 2
         while read -r k a; do add "$k" ${a:+"$a"}; done <<EOF
 $sels
 EOF
+        if [ "$mode" = names ]; then printf '%s\n' $want; exit 0; fi
         ;;
     list)
         printf '%s\n' "$CASES" | while IFS='|' read -r n g c f; do
