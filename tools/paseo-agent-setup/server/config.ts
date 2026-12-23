@@ -29,17 +29,12 @@ export interface ServerSpec {
 }
 
 export interface SharedConfig {
-  enabled: boolean;
+  /** 旧受信配置的共享开关，仅用于解析没有 skillsEnabled 的旧设置。 */
+  legacySharedEnabled: boolean;
   checkout: string;
-  startupArtifact: string;
-  startupSha256: string | null;
-  maxStartupBytes: number;
   skillsRoot: string;
-  /** 追加到启动件后的技能索引；关闭后只注入启动件原文。 */
   includeSkillIndex: boolean;
   includeBackground: boolean;
-  /** 设置页自定义的启动段；null 表示回读 startupArtifact。 */
-  customStartup: string | null;
   /** Paseo home 下本插件专用的导入技能根；由入口注入，不来自受信配置。 */
   importedSkillsRoot: string;
   /** 导入技能的停用名单；未列出的默认启用。 */
@@ -71,7 +66,6 @@ export class ConfigError extends Error {
 
 const SAFE_ID = /^[a-z0-9][a-z0-9_-]*$/;
 const TOKEN_ENV = /^[A-Z][A-Z0-9_]*$/;
-const SHA256 = /^[0-9a-f]{64}$/;
 const TRANSPORTS: Transport[] = ["http", "stdio", "bridge-http"];
 
 function isLoopback(host: string): boolean {
@@ -125,47 +119,32 @@ function strings(value: unknown, code: string): string[] {
 
 function parseShared(raw: unknown, providers: string[]): SharedConfig {
   const doc = object(raw, "shared_invalid");
-  const enabled = bool(doc.enabled ?? true, "shared_enabled_invalid");
-  // 关闭时不要求任何共享路径：MCP 可以单独启用。
-  // 但如果关闭的同时给出了合法 checkout 与 startupArtifact，就保留这些受信路径参数，
-  // 让设置页之后能从关闭切到开启，而不必再改配置文件。
-  if (!enabled && doc.checkout === undefined && doc.startupArtifact === undefined) {
+  const legacySharedEnabled = bool(doc.enabled ?? true, "shared_enabled_invalid");
+  // MCP 可以单独配置。退役的启动件字段不再参与路径是否就绪的判断。
+  if (!legacySharedEnabled && doc.checkout === undefined) {
     return {
-      enabled: false,
+      legacySharedEnabled: false,
       checkout: "",
-      startupArtifact: "",
-      startupSha256: null,
-      maxStartupBytes: 65536,
       skillsRoot: "",
       includeSkillIndex: false,
       includeBackground: false,
-      customStartup: null,
       importedSkillsRoot: "",
       disabledSkills: [],
     };
   }
   const checkout = absolutePath(doc.checkout, "checkout_invalid");
-  const maxStartupBytes = doc.maxStartupBytes ?? 65536;
-  if (typeof maxStartupBytes !== "number" || !Number.isInteger(maxStartupBytes)
-      || maxStartupBytes < 1024 || maxStartupBytes > 1048576) {
-    throw new ConfigError("max_startup_bytes_invalid");
-  }
-  const sha = doc.startupSha256 ?? null;
-  if (sha !== null && (typeof sha !== "string" || !SHA256.test(sha))) throw new ConfigError("startup_sha_invalid");
   const shared: SharedConfig = {
-    enabled,
+    legacySharedEnabled,
     checkout,
-    startupArtifact: absolutePath(doc.startupArtifact, "startup_artifact_invalid"),
-    startupSha256: sha,
-    maxStartupBytes,
     skillsRoot: absolutePath(doc.skillsRoot ?? checkout + "/skills", "skills_root_invalid"),
     includeSkillIndex: bool(doc.includeSkillIndex ?? true, "include_skill_index_invalid"),
     includeBackground: bool(doc.includeBackground ?? false, "include_background_invalid"),
-    customStartup: null,
     importedSkillsRoot: "",
     disabledSkills: [],
   };
-  if (shared.enabled && providers.length === 0) throw new ConfigError("providers_empty_for_shared");
+  if (legacySharedEnabled && shared.includeSkillIndex && providers.length === 0) {
+    throw new ConfigError("providers_empty_for_shared");
+  }
   return shared;
 }
 

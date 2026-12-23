@@ -6,7 +6,7 @@ import "./support/ts-resolve.mjs";
 
 const { agentSetupSettings } = await import("../shared/settings.ts");
 const { parseConfig, ConfigError } = await import("../server/config.ts");
-const { overlaySettings, effectiveSettings, setupMetadata, resolveSettings } = await import("../server/overlay.ts");
+const { overlaySettings, setupMetadata, resolveSettings } = await import("../server/overlay.ts");
 const { applySetup } = await import("../server/context.ts");
 
 const CONFIG = {
@@ -15,7 +15,6 @@ const CONFIG = {
   shared: {
     enabled: true,
     checkout: "/managed/agent-sync",
-    startupArtifact: "/tmp/synthetic-startup.md",
     skillsRoot: "/managed/agent-sync/skills",
   },
   mcp: {
@@ -77,7 +76,7 @@ test("client 新增服务只接受无凭据 HTTPS", () => {
 test("未保存设置时合并结果与受信配置逐字节相同", () => {
   const base = parseConfig(CONFIG);
   const merged = overlaySettings(base, {});
-  assert.equal(merged.shared.enabled, base.shared.enabled);
+  assert.equal(merged.shared.includeSkillIndex, base.shared.includeSkillIndex);
   assert.equal(merged.mcp.enabled, base.mcp.enabled);
   assert.deepEqual(merged.providers, base.providers);
   assert.deepEqual(merged.mcp.servers.map((spec) => [spec.id, spec.enabled, spec.providers]),
@@ -102,7 +101,7 @@ test("设置缺省字段沿用受信配置；旧总开关 false 关闭全部逐�
   const base = parseConfig(CONFIG);
   const merged = overlaySettings(base, { mcpEnabled: false });
   assert.equal(merged.mcp.enabled, false);
-  assert.equal(merged.shared.enabled, base.shared.enabled);
+  assert.equal(merged.shared.includeSkillIndex, base.shared.includeSkillIndex);
   assert.deepEqual(merged.providers, base.providers);
   assert.deepEqual(merged.mcp.servers.map((spec) => spec.enabled), [false, false]);
 });
@@ -290,9 +289,9 @@ test("可启用的已登记禁用项也计入受信服务范围重叠", () => {
   assert.throws(() => parseConfig(conflict), { code: "server_scope_conflict" });
 });
 
-test("共享开启但受信配置没有共享路径时拒绝切换", () => {
+test("技能索引开启但受信配置没有路径时拒绝切换", () => {
   const base = parseConfig({ ...CONFIG, shared: { enabled: false }, mcp: { enabled: false } });
-  assert.throws(() => overlaySettings(base, { sharedEnabled: true }), ConfigError);
+  assert.throws(() => overlaySettings(base, { skillsEnabled: true }), { code: "skills_not_configured" });
 });
 
 test("保存后的设置参与下次会话装配", async () => {

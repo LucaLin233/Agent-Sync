@@ -32,14 +32,12 @@ test("daemon 设置存储保存、重读、冲突与 hook 生效", { skip: STORE
   const { PluginSettingsStore } = await import(pathToFileURL(STORE).href);
   const root = await mkdtemp(join(tmpdir(), "paseo-persist-"));
   const home = join(root, "home");
-  const startup = join(root, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   const configPath = join(home, "agent-setup.json");
   await import("node:fs/promises").then(({ mkdir }) => mkdir(home, { recursive: true }));
   await writeFile(configPath, JSON.stringify({
     version: 1,
     providers: ["codex-cchp"],
-    shared: { enabled: false, checkout: "/managed", skillsRoot: SKILLS, startupArtifact: startup },
+    shared: { enabled: false, checkout: "/managed", skillsRoot: SKILLS },
     mcp: { enabled: true, servers: {
       plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
     } },
@@ -65,7 +63,6 @@ test("daemon 设置存储保存、重读、冲突与 hook 生效", { skip: STORE
     const saved = await registered.write.handle({
       revision: initial.revision,
       values: {
-        sharedEnabled: false,
         skillsEnabled: true,
         disabledSkills: ["luno-ops"],
         servers: [{ id: "plain", enabled: false }],
@@ -93,7 +90,7 @@ test("daemon 设置存储保存、重读、冲突与 hook 生效", { skip: STORE
     // 旧 revision 再写必须冲突，不能覆盖。
     const conflict = await registered.write.handle({
       revision: initial.revision,
-      values: { sharedEnabled: false, skillsEnabled: true, disabledSkills: [], servers: [{ id: "plain", enabled: true }] },
+      values: { skillsEnabled: true, disabledSkills: [], servers: [{ id: "plain", enabled: true }] },
     });
     assert.equal(conflict.status, "conflict");
 
@@ -102,7 +99,7 @@ test("daemon 设置存储保存、重读、冲突与 hook 生效", { skip: STORE
     const current = await registered.read.handle({});
     const reopened = await registered.write.handle({
       revision: current.revision,
-      values: { sharedEnabled: false, skillsEnabled: true, disabledSkills: [], servers: [{ id: "plain", enabled: true }] },
+      values: { skillsEnabled: true, disabledSkills: [], servers: [{ id: "plain", enabled: true }] },
     });
     assert.equal(reopened.status, "saved");
     const on = await hook({ request: request() });

@@ -12,8 +12,7 @@ PATHS_RULES = (
     # host 只覆盖安装器及其真实消费者：安装器、登记、生成入口、宿主配置样例和选路/CI 容器。
     # 运行端专题文档与平台/插件 README 不被 test-link-install.py 读取，改动回到 smoke；
     # platforms/paseo/ 不再整体命中，目录适配器另由 codex-catalog 规则覆盖。
-    # 安装器复制整个 prompt/ 目录（含未来文件），所以 prompt/* 仍留在 host；
-    # 插件的 prompt 消费收窄到实际读取的 prompt/LUNO.md 与 prompt/DISPATCH.md。
+    # 安装器复制整个 prompt/ 目录（含未来文件），所以 prompt/* 仍留在 host。
     (('tools/link-install.py', 'tests/test-link-install.py', 'tools/sync-targets.json',
       'prompt/*', 'subagents/*', 'paseo.json', 'platforms/paseo/config.example.json',
       'tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
@@ -77,12 +76,9 @@ PATHS_RULES = (
       'tools/paseo-tools/shared/*', 'tools/paseo-tools/test/*',
       'tests/test-paseo-tools.sh', 'tests/paseo-plugin-entry.sh'),
      ('case', 'test-paseo-tools.sh'), 'Paseo 工具箱插件源码、清单或测试 → 插件（tools）'),
-    # 插件测试真实读取 prompt/LUNO.md、prompt/DISPATCH.md 与 skills/<name>/SKILL.md；安装器复制整个 prompt/
-    # 目录（含未来文件），故 prompt/* 只保留给 host，插件收窄到实际读取的 LUNO.md 与 DISPATCH.md。
-    # 插件测试还用 link-install.py --render-paseo-startup-artifact 生成真实启动件，
-    # 该入口变化须触发这条跨语言集成回归。
-    (('prompt/LUNO.md', 'prompt/DISPATCH.md', 'skills/*/SKILL.md', 'tools/link-install.py'),
-     ('case', 'test-paseo-agent-setup.sh'), '共享提示词、技能入口或启动件渲染被插件测试消费 → 插件（agent-setup）'),
+    # 插件索引回归直接读取候选仓库的技能入口。
+    (('skills/*/SKILL.md',),
+     ('case', 'test-paseo-agent-setup.sh'), '技能入口被索引测试消费 → 插件（agent-setup）'),
     (('tools/body_contract.py',),
      ('case', 'test-minis-verify.py'), '正文契约变更 → Minis 验收消费者'),
     (('tools/sync-targets.json',),

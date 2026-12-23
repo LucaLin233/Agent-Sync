@@ -1,4 +1,4 @@
-// 两个独立开关、共享正文自定义、技能导入与索引过滤的行为覆盖。
+// 技能索引、旧设置迁移、导入与逐项停用的行为覆盖。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,12 +12,11 @@ import "./support/ts-resolve.mjs";
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SKILLS = join(REPO, "skills");
 const { parseConfig } = await import("../server/config.ts");
-const { resolveSettings, setupMetadata, effectiveSettings } = await import("../server/overlay.ts");
+const { resolveSettings, setupMetadata } = await import("../server/overlay.ts");
 const { applySetup } = await import("../server/context.ts");
 const { importSkill, removeSkill, listImported } = await import("../server/skills.ts");
 const { importSkillRpc, removeSkillRpc } = await import("../shared/import.ts");
 
-const STARTUP = "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试正文。";
 const request = (provider = "codex-cchp", overrides = {}) => ({
   provider, mcpServers: {}, appendSystemPrompt: [], background: false, purpose: "interactive", ...overrides,
 });
@@ -25,17 +24,15 @@ const noBridge = async () => assert.fail("bridge invoked");
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "setup-features-"));
-  const startup = join(root, "startup.md");
-  await writeFile(startup, STARTUP);
   const importedRoot = join(root, "imported");
   const base = parseConfig({
     version: 1,
     providers: ["codex-cchp"],
-    shared: { enabled: true, checkout: "/managed/agent-sync", skillsRoot: SKILLS, startupArtifact: startup },
+    shared: { checkout: "/managed/agent-sync", skillsRoot: SKILLS },
     mcp: { enabled: false },
   });
   const baseWithImport = { ...base, shared: { ...base.shared, importedSkillsRoot: importedRoot } };
-  return { root, base: baseWithImport, importedRoot, startup };
+  return { root, base: baseWithImport, importedRoot };
 }
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
@@ -59,123 +56,39 @@ function snapshotFetch(tree, files, commit = COMMIT) {
   };
 }
 
-test("四种开关组合：启动与索引互不读取，两开保持启动在前", async () => {
-  const { root, base, startup } = await fixture();
-  try {
-    const both = resolveSettings(base, { sharedEnabled: true, skillsEnabled: true, sharedPrompt: "自定义启动" }).config;
-    const two = await applySetup(both, request(), noBridge);
-    assert.deepEqual(two.appendSystemPrompt, ["自定义启动", two.appendSystemPrompt[1]]);
-    assert.match(two.appendSystemPrompt[1], /Paseo 共享技能索引/);
-
-    const startupOnly = resolveSettings(base, { sharedEnabled: true, skillsEnabled: false }).config;
-    const one = await applySetup(startupOnly, request(), noBridge);
-    assert.equal(one.appendSystemPrompt.length, 1);
-    assert.doesNotMatch(one.appendSystemPrompt[0], /Paseo 共享技能索引/);
-    assert.equal(one.appendSystemPrompt[0], readFileSync(startup, "utf8"));
-
-    // 只开启动时不枚举技能目录：技能根读不到也不影响启动件注入。
-    const startupOnlyBrokenSkills = {
-      ...startupOnly, shared: { ...startupOnly.shared, skillsRoot: join(root, "no-skills") },
-    };
-    const onlyStartup = await applySetup(startupOnlyBrokenSkills, request(), noBridge);
-    assert.equal(onlyStartup.appendSystemPrompt.length, 1);
-
-    const indexOnly = resolveSettings(base, { sharedEnabled: false, skillsEnabled: true }).config;
-    // 启动件不可读也不影响索引单开。
-    const broken = { ...indexOnly, shared: { ...indexOnly.shared, startupArtifact: join(root, "missing.md") } };
-    const idx = await applySetup(broken, request(), noBridge);
-    assert.equal(idx.appendSystemPrompt.length, 1);
-    assert.match(idx.appendSystemPrompt[0], /Paseo 共享技能索引/);
-
-    // 受管根配置后读不到：索引单开时也必须报错，不能默默当空索引。
-    const brokenManaged = { ...indexOnly, shared: { ...indexOnly.shared, skillsRoot: join(root, "no-managed") } };
-    await assert.rejects(() => applySetup(brokenManaged, request(), noBridge), { code: "skills_root_unreadable" });
-
-    const off = resolveSettings(base, { sharedEnabled: false, skillsEnabled: false }).config;
-    assert.equal(await applySetup(off, request(), noBridge), undefined);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+test("开关控制技能根读取；索引关闭时 MCP 仍保留", async () => {
+  const base = parseConfig({
+    version: 1,
+    providers: ["codex-cchp"],
+    shared: { checkout: "/unreadable-managed-skills" },
+    mcp: { enabled: true, servers: {
+      plain: { transport: "http", enabled: true, url: "https://plain.example.invalid/mcp" },
+    } },
+  });
+  const config = resolveSettings(base, { skillsEnabled: false }).config;
+  const out = await applySetup(config, request(), noBridge);
+  assert.deepEqual(out.appendSystemPrompt, []);
+  assert.deepEqual(Object.keys(out.mcpServers), ["mcp_env_plain"]);
+  await assert.rejects(() => applySetup(base, request(), noBridge), { code: "skills_root_unreadable" });
 });
 
-test("旧设置没有新字段：索引仍跟随共享启动与受信 includeSkillIndex", async () => {
-  const { root, base } = await fixture();
-  try {
-    const on = resolveSettings(base, { sharedEnabled: true }).config.shared;
-    assert.equal(on.enabled, true);
-    assert.equal(on.includeSkillIndex, true);
-    const pairedOff = resolveSettings(base, { sharedEnabled: false }).config.shared;
-    assert.equal(pairedOff.enabled, false);
-    assert.equal(pairedOff.includeSkillIndex, false);
-    // 现役保存的 includeSkillIndex=true 仍能通过 schema。
-    const legacy = resolveSettings(base, { sharedEnabled: true, includeSkillIndex: true }).config.shared;
-    assert.equal(legacy.includeSkillIndex, true);
-    // 旧版保存过 includeSkillIndex=false 时，共享开、索引仍关。
-    const legacyOff = resolveSettings(base, { sharedEnabled: true, includeSkillIndex: false }).config.shared;
-    assert.equal(legacyOff.enabled, true);
-    assert.equal(legacyOff.includeSkillIndex, false);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("自定义共享正文可回显、可清空恢复默认，且不固化默认原文", async () => {
-  const { root, base } = await fixture();
-  try {
-    const custom = resolveSettings(base, { sharedEnabled: true, skillsEnabled: false, sharedPrompt: "  自定义  " }).config;
-    assert.equal(custom.shared.customStartup, "  自定义  ", "正文首尾空白保留，只有全空白才恢复默认");
-    const meta = setupMetadata(base, { sharedEnabled: true, sharedPrompt: "" });
-    assert.equal(meta.shared.startup.source, "artifact");
-    assert.match(meta.shared.startup.text, /仅当前会话角色为总控调度/);
-    assert.equal(effectiveSettings(base, { sharedPrompt: "   " }).sharedPrompt, undefined);
-    // 省略字段表示不改动，不会清掉已有的自定义正文。
-    const keep = { ...base, shared: { ...base.shared, customStartup: "已保存的自定义" } };
-    assert.equal(resolveSettings(keep, { sharedEnabled: true }).config.shared.customStartup, "已保存的自定义");
-    assert.equal(resolveSettings(keep, { sharedEnabled: true, sharedPrompt: "" }).config.shared.customStartup, null);
-    const out = await applySetup(custom, request(), noBridge);
-    assert.deepEqual(out.appendSystemPrompt, ["  自定义  "]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("自定义正文超限被拒绝；恢复默认后重新读到受信启动件", async () => {
-  const { root, base } = await fixture();
-  try {
-    const base64k = { ...base, shared: { ...base.shared, maxStartupBytes: 1024 } };
-    assert.throws(() => resolveSettings(base64k, { sharedEnabled: true, sharedPrompt: "x".repeat(2048) }),
-      { code: "shared_prompt_too_large" });
-    // 先自定义，再清空：元数据回到受信启动件正文，而不是缓存的自定义内容。
-    const custom = setupMetadata(base, { sharedEnabled: true, sharedPrompt: "临时自定义" });
-    assert.equal(custom.shared.startup.source, "custom");
-    assert.equal(custom.shared.startup.text, "临时自定义");
-    const restored = setupMetadata(base, { sharedEnabled: true, sharedPrompt: "" });
-    assert.equal(restored.shared.startup.source, "artifact");
-    assert.equal(restored.shared.startup.text, readFileSync(join(root, "startup.md"), "utf8"));
-    assert.equal(restored.settings.sharedPrompt, undefined);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("自定义只随共享开关生效，不影响 MCP", async () => {
-  const { root, base } = await fixture();
-  try {
-    const raw = {
-      version: 1,
-      providers: ["codex-cchp"],
-      shared: { enabled: true, checkout: "/managed/agent-sync", skillsRoot: SKILLS, startupArtifact: join(root, "startup.md") },
-      mcp: { enabled: true, servers: {
-        plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
-      } },
-    };
-    const withMcp = parseConfig(raw);
-    const cfg = resolveSettings(withMcp, { sharedEnabled: false, skillsEnabled: false, sharedPrompt: "不应注入" }).config;
-    const out = await applySetup(cfg, request(), noBridge);
-    assert.deepEqual(out.appendSystemPrompt, [], "共享两关时不注入自定义正文");
-    assert.deepEqual(Object.keys(out.mcpServers), ["mcp_env_plain"]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
+test("旧索引配对回退与现代索引开关优先级", () => {
+  for (const enabled of [false, true]) {
+    for (const includeSkillIndex of [false, true]) {
+      const base = parseConfig({
+        version: 1, providers: ["codex-cchp"],
+        shared: { enabled, includeSkillIndex, checkout: "/managed", startupArtifact: 1,
+          startupSha256: "invalid", maxStartupBytes: -1 },
+      });
+      for (const sharedEnabled of [undefined, false, true]) {
+        for (const savedIndex of [undefined, false, true]) {
+          const legacy = { sharedEnabled, includeSkillIndex: savedIndex };
+          const expected = (sharedEnabled ?? enabled) && (savedIndex ?? includeSkillIndex);
+          assert.equal(resolveSettings(base, legacy).config.shared.includeSkillIndex, expected);
+          assert.equal(resolveSettings(base, { ...legacy, skillsEnabled: !expected }).config.shared.includeSkillIndex, !expected);
+        }
+      }
+    }
   }
 });
 

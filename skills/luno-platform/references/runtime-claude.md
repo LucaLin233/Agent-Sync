@@ -20,7 +20,7 @@ Claude Code 的自动记忆（`autoMemoryDirectory` 所指目录）只保存用�
 
 ## 派发通道
 
-本端的委派按 `references/runtime-paseo.md`〔分支 paseo-dispatch〕使用已核验的 Paseo 通道；独立 Claude Code 使用 Paseo CLI 前须有明确获准的目标（同 `references/runtime-codex.md`〈派发通道〉），无已核验通道时只停依赖派发的步骤并报告。Claude 角色按 Paseo 的〈Profile 参数与权限〉或〈SDK 角色入口〉核实创建时的角色来源和实际加载。首条角色行只用于缺少创建声明的兼容入口。正式采纳须取得 Claude 线程的等效运行证据。
+本端的委派按 `references/runtime-paseo.md`〔分支 paseo-dispatch〕使用已核验的 Paseo 通道；独立 Claude Code 使用 Paseo CLI 前须有明确获准的目标（同 `references/runtime-codex.md`〈派发通道〉），无已核验通道时只停依赖派发的步骤并报告。Claude 角色按 Paseo 的〈Profile 参数与权限〉或〈SDK 角色入口〉核实创建时的角色来源和实际加载。首条精确旧角色行只用于已核旧启动布局的兼容入口。正式采纳须取得 Claude 线程的等效运行证据。
 
 ## MCP 与工具
 
@@ -41,7 +41,9 @@ Paseo 提供给 Claude 的内建 Paseo 工具由 Claude Agent SDK 在进程内�
 <!-- BEGIN claude-install -->
 # Claude Code 安装器与启动布局
 
-**仅安装器与独立原生 CLI 布局**：本端常驻提示词位于实际 `$CLAUDE_CONFIG_DIR/CLAUDE.md`（未设置时默认 `~/.claude/CLAUDE.md`），由安装器以 `--ends claude --claude-home <CLAUDE_CONFIG_DIR>` 登记渲染。现行 Paseo 插件布局不运行安装器重建这个文件，共享提示词与角色声明分别由 `paseo-agent-setup` 启动件和角色 Profile 提供，见 `references/runtime-paseo.md`〔分支 paseo-startup〕；现场若仍有旧生成文件，其是否被实际入口加载须另行核对。安装器布局的渲染入口如下：renderer `claude-main` 把角色启动段与 `prompt/LUNO.md` 生成到安装根的受管生成目录，再在该处建公开软链。启动段固定先认创建声明，无声明才认首条精确角色行，选定角色后再适用 LUNO 职责段。现行五专业角色及旧 LENS/FORGE 仅在创建信道注入并逐字核准 Profile 完整形态时免另读原文；总控单句声明由启动件提供职责；旧单句声明或角色行不免读，正式 SDK 或原生完整原文仅供识别，仍须完整读取部署原文并加载 `luno-core`。现行五专业角色只接受逐字核准的完整 Profile 或 SDK 对应完整原文，总控 SDK 原文按 `prompt/DISPATCH.md` 全文判等（首行是通用回复风格），旧单句仅旧入口迁移/回退。LUNO 完整形态的职责段只适用一次。Claude 与 Codex 共用同一套按网关和角色登记的角色 Profile 及同一启动段，不按运行时另复制一份；各条 Profile 的 `provider` 和角色正文按现场登记与 Paseo 的〈Profile 参数与权限〉核对；没有角色来源且入口明确允许裸创建时才默认总控；已知受管创建缺声明、专业角色正文或总控共享职责段，以及角色未知、来源冲突、声明与正文或预期角色错配时停依赖，不回退总控（旧安装器布局保留 LUNO 首行兼容）。生成件不含私人正文，原生 Claude Code 不经 daemon 接收该字段；来源与维护按 `luno-core/references/sync.md`〔分支 sync-host〕。项目级 `CLAUDE.md` 与企业级指令另按 Claude Code 官方发现规则加载；文件一致不证明未被遮蔽或实际加载。
+**安装器与独立原生 CLI 布局**。实际 `$CLAUDE_CONFIG_DIR/CLAUDE.md`（默认 `~/.claude/CLAUDE.md`）由安装器以 `--ends claude --claude-home <CLAUDE_CONFIG_DIR>` 登记，renderer `claude-main` 把旧角色启动段与 `prompt/LUNO.md` 生成到安装根的受管目录并建立公开软链。先认创建声明，无声明才认首条精确旧角色行，然后按角色适用旧职责。LENS/FORGE 的完整 Profile 在创建信道注入并逐字核准时可免另读，旧单句、角色行、正式 SDK 或原生完整原文仍须完整读取部署原文并加载 `luno-core`。完整职责只适用一次。生成件不含私人正文，原生 Claude Code 不经 daemon 接收该字段，维护按 `luno-core/references/sync.md`〔分支 sync-host〕。项目级 `CLAUDE.md` 与企业级指令按 Claude Code 官方发现规则核实实际加载。
+
+现行 Paseo 角色使用两网关的完整 Profile 或正式 SDK 的对应完整原文，按 `references/runtime-paseo.md`〔分支 paseo-startup〕核对角色来源与加载。Claude 与 Codex 使用同一套按网关和角色登记的 Profile，各条 `provider` 以现场为准。现行布局无需生成 `CLAUDE.md`，若还存在旧生成文件，按实际入口另查是否加载。
 
 `claude` 端是可选端，默认安装不处理，只有显式选择并给出安装根内的配置目录才启用；`--ends` 须只含 `claude`，不与 Codex 端同次执行。
 <!-- END claude-install -->

@@ -268,7 +268,7 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 默认的 `codex-main` 仍生成 `prompt/LUNO.md` 原文、一个 LF 和本机私人输入；其他端不变。只选 Codex 单端时，可显式加 `--codex-global-source paseo-append-system-prompt`：`AGENTS.md` 由受管生成入口渲染，私人追加提示词改由指定 Paseo daemon 的 `daemon.appendSystemPrompt` 提供。该选项只接受 `--ends codex`；默认同时选择 `codex`、`paseo` 时，不接受此私人追加来源选项。私人字段的授权、切换、写后字节回读、实际加载验收、全部接收端覆盖及恢复按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host)；该字段由用户在指定 daemon 维护，不要求从 Minis 同步，也不自动反向同步。安装器只处理受管生成文件，不读写该字段。
 
-启用该模式时，安装器固定在唯一现有 `prompt/LUNO.md` 前加一段角色启动说明，并把唯一行首的「你是 LUNO，」改为「仅当前会话角色为 LUNO 时适用本段。你」；claude 端的 `claude-main` 生成同一段。现行 Paseo 插件另有六角色入口（`prompt/DISPATCH.md` + `subagents/{IMPLEMENT,DEPLOY,REVIEW,INVESTIGATE,WRITE}.md`，机器键 `dispatch/implement/deploy/review/investigate/write`，中文简名「总控/编码/运维/审查/排查/文稿」），其新启动件锚点为「仅当前会话角色为总控调度时适用本段。你」，新版源码锚点为「你是总控调度，」；旧启动件与旧角色入口保留作升级兼容。创建声明优先，无声明才兼容首条精确角色行，缺省 LUNO；插件不采用角色行，且只有无角色来源且入口明确允许裸创建时才默认总控，已知受管创建缺声明/专业角色正文/总控共享职责段、角色未知、来源冲突或错配时停依赖、不回退总控。角色加载、冲突和逐字验收按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 第 3 步。启动段中的角色路径取自该次已核检出的 `subagents/LENS.md` 与 `subagents/FORGE.md`。旧登记开关 `paseoRoleStartup`、`paseoProfileRoleStartup` 与 `paseoProfileRoleBody` 已退休，安装器不再读取。现行六角色完整形态（总控单句声明、五专业角色完整形态）与新插件启动件由同版渲染器只读输出；旧 LUNO/LENS/FORGE 渲染入口保留。锚点缺失或重复即阻断。受管 `prompt/LUNO.md` 原文件及其他模式字节不变，私人追加提示词不进入生成文件，仍在 `daemon.appendSystemPrompt`。若独立原生 CLI 与 daemon 共用同一实际 `CODEX_HOME`，它也会读到该生成物，切换前核入口归属。
+启用该模式时，安装器在 `prompt/LUNO.md` 前加旧角色启动段，并改写唯一的「你是 LUNO，」行首为「仅当前会话角色为 LUNO 时适用本段。你」。Claude 端的 `claude-main` 生成同一段。先认创建声明，无声明时兼容首条精确旧角色行，缺省 LUNO。角色路径取同一受管检出的 `subagents/LENS.md` 与 `subagents/FORGE.md`。旧登记开关 `paseoRoleStartup`、`paseoProfileRoleStartup` 与 `paseoProfileRoleBody` 已退休。旧受管源文件、其他模式的渲染字节和独立原生 CLI 入口保持原样。私人追加仅由 `daemon.appendSystemPrompt` 提供。若独立原生 CLI 与 daemon 共用实际 `CODEX_HOME`，切换前核各入口的实际加载。角色加载、冲突和逐字验收按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 第 3 步。现行 Paseo 的完整 Profile 见下文。
 
 #### A→B：先兼容安装器，再启用登记（历史安装器路径）
 
@@ -297,13 +297,13 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 原生两角色（`subagents/LENS.md`、`subagents/FORGE.md`）的 Codex 落点是 `$CODEX_HOME/roles/{lens,forge}.toml`，由登记里的 `generated/codex-role` renderer 生成：`model`、`model_reasoning_effort`、`developer_instructions` 三键各一行，前者取该端登记的模型参数，后者是指令真源原文按 TOML basic string 转义的 UTF-8 字节（不 strip、不归一换行）。这两个文件**只在 `--ends codex --codex-home` 的显式布局启用**，默认两端布局不生成原生角色文件。注册（主 `config.toml` 的 `[agents.LENS]` / `[agents.FORGE]`，字段 `description`、`config_file`）和角色文件都是**只读前提**：plan/check 只核对，`--apply` 对相等文件仅 no-op，缺文件、缺注册、字段/类型/指向不符或正文漂移一律停止，不创建、不代修，没有首次接管记录也不把等字节的普通文件当成已接管。接管是零安装动作的检出升级：维护窗口内核 HEAD=旧版且干净，用旧版安装器自己的 `--check` 取投影，再用新版 `--check-native-role-adoption <新版> --adoption-blobs <旧blob>,<新blob>` 对同一实际根只读核对：绑定当前 HEAD=旧版、旧版为新版祖先、两版安装器 blob 与运行中的本工具字节哈希一致，并在独占临时目录执行旧版自己的 `--check`，把它的完整动作投影与新计划逐项比对（只准两个角色文件与已有目录的 match 增量，旧项缺失或改指即停）；不写文件、不 fetch、不切版本。角色 renderer 按 TOML basic string 转义生成三键，不另做生成物复核；注册只按已核现有布局逐行定位两个受管表，标准库 `tomllib` 只解码 `description`、`config_file` 的单行 basic string 值，不整份解码主 `config.toml`，因此需 **Python 3.11+**，随后只 ff-only 到新版并跑新版 `--check`。已经接管的同布局更新沿用 check→`--preflight`→ff→`--apply --previous`→check，只有现场旧文件全字节等于上一登记版本的渲染结果时才改写角色文件；失败按已记录版本回读角色文件、注册与共同入口，不反向跨 blob apply，也不删除文件。准入失败或中断时保留原检出与未写文件，不删除角色文件、不改注册；恢复只按已记录的旧/新两态各自原字节进行，第三态交负责人。
 
-## Paseo 共享角色体系
+## Paseo 角色 Profile
 
-[CCHP 与 CCH 示例](platforms/paseo/config.example.json)现为两网关十二条中文角色 Profile（总控单句、五专业角色完整形态，由渲染器生成）；部署前按现场目录与[现行部署](platforms/paseo/README.md#现行部署插件模式)核对取值，按[派发通道](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)核验。
+[CCHP 与 CCH 示例](platforms/paseo/config.example.json)现为两网关十二条 Profile，分别对应总控调度、编码实施、生产运维、独立审查、故障排查和文稿撰写。每条由渲染器生成角色声明、两个 LF 与完整受管原文。部署前按现场目录与[现行部署](platforms/paseo/README.md#现行部署插件模式)核对取值，按[派发通道](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)核验。
 
 ## Paseo 插件
 
-[Paseo 工具箱](tools/paseo-tools/README.md)与[统一会话装配](tools/paseo-agent-setup/README.md)分别从 `main` 安装更新。发布与固定版本见[插件发布](platforms/paseo/README.md#仓库分支与插件发布)；共享启动件重渲染、摘要、插件重载、Profile 与技能验收见[更新与回滚](platforms/paseo/README.md#更新与回滚)。更新插件不等于更新提示词。
+[Paseo 工具箱](tools/paseo-tools/README.md)与[统一会话装配](tools/paseo-agent-setup/README.md)分别从 `main` 安装更新。发布与固定版本见[插件发布](platforms/paseo/README.md#仓库分支与插件发布)；完整 Profile、插件重载与技能验收见[更新与回滚](platforms/paseo/README.md#更新与回滚)。角色正文随对应 Profile 更新。
 
 ## 测试与历史
 
