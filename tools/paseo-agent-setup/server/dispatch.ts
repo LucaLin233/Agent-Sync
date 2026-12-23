@@ -150,7 +150,7 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
       if (!verified) {
         return {
           isError: true,
-          text: "已取得子会话 ID，实际启动配置待核对。任务尚未投递，请先核对原子会话。",
+          text: "已取得子会话 ID，实际启动配置待核对。本次调用未投递，请按原 ID 核实先前投递状态。",
           structuredContent: { agentId: child.id, state: "launch_unverified" },
         };
       }
@@ -161,7 +161,7 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
         || !samePermissionOptions(liveParent.options, draft.options)) {
         return {
           isError: true,
-          text: "派发条件已变化或无法核对。任务尚未投递，请先核对原子会话和父会话。",
+          text: "派发条件已变化或无法核对。本次调用未投递，请核对父会话和原 ID 的先前投递状态。",
           structuredContent: { agentId: child.id, state: "delivery_stopped" },
         };
       }
