@@ -43,6 +43,10 @@ REQUIRED_LOADS = (('prompt/LUNO.md', 'luno-core'),
 # 必读入口：分支触发、端判定与合用指针按原句片段核对，漏掉、改为可选或
 # 改写判定时报必需加载降级；措辞有意改动时同步更新这里。
 REQUIRED_READS = (
+    ('subagents/DEPLOY.md',
+     '读取命中的分支时，输出从 BEGIN 到 END 的全部连续正文。'),
+    ('subagents/INVESTIGATE.md',
+     '读取命中的分支时，输出从 BEGIN 到 END 的全部连续正文。'),
     ('skills/luno-platform/references/runtime-paseo.md',
      'paseo-dispatch 与 paseo-resume 共读〈共同前置〉'),
     ('skills/luno-platform/references/runtime-paseo.md',
