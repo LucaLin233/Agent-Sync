@@ -1,17 +1,8 @@
 // 设置文档：schema 边界、合并优先级、只读元数据；只用合成值，不读 daemon、不连真实服务。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 
-const HOOK = `
-export async function resolve(specifier, context, next) {
-  try { return await next(specifier, context); }
-  catch (error) {
-    if (specifier.startsWith(".") && !/\\.[cm]?[jt]sx?$/.test(specifier)) return next(specifier + ".ts", context);
-    throw error;
-  }
-}`;
-register(`data:text/javascript,${encodeURIComponent(HOOK)}`);
+import "./support/ts-resolve.mjs";
 
 const { agentSetupSettings } = await import("../shared/settings.ts");
 const { parseConfig, ConfigError } = await import("../server/config.ts");

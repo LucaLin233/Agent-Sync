@@ -192,6 +192,7 @@ check('select：真实登记入口在 runner 内各执行一次',
 (FIX/'tests/run-tests.sh').write_text(FIXED)
 check('select：普通未映射正文只 smoke',P.select(['README.md'])==[['smoke']])
 check('select：插件源码只命中本插件',P.select(['tools/paseo-agent-setup/server/config.ts'])==[['smoke'],['case','test-paseo-agent-setup.sh']] and P.select(['tools/paseo-tools/client/web.ts'])==[['smoke'],['case','test-paseo-tools.sh']])
+check('select：共享插件入口辅助命中两个插件',P.select(['tests/paseo-plugin-entry.sh'])==[['smoke'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh']])
 check('select：插件 README、平台说明与运行端专题文档只 smoke',all(P.select([p])==[['smoke']] for p in ('tools/paseo-agent-setup/README.md','tools/paseo-tools/README.md','platforms/paseo/README.md','skills/luno-platform/references/runtime-host.md','skills/luno-platform/references/runtime-codex.md','skills/luno-platform/references/runtime-claude.md','skills/luno-platform/references/runtime-paseo.md')))
 check('select：目录适配器只命中 catalog，不误触 host',P.select(['platforms/paseo/codex-catalog/catalog-server.mjs'])==[['smoke'],['case','catalog-server.mjs']])
 check('select：真实 prompt 命中插件与 host 两个消费者',P.select(['prompt/LUNO.md'])==[['smoke'],['case','test-link-install.py'],['case','test-paseo-agent-setup.sh']])

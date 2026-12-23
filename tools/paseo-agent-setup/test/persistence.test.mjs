@@ -2,21 +2,12 @@
 // 不读真实 daemon 设置、不安装插件、不连 MCP。缺该实现时显式跳过。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const HOOK = `
-export async function resolve(specifier, context, next) {
-  try { return await next(specifier, context); }
-  catch (error) {
-    if (specifier.startsWith(".") && !/\\.[cm]?[jt]sx?$/.test(specifier)) return next(specifier + ".ts", context);
-    throw error;
-  }
-}`;
-register(`data:text/javascript,${encodeURIComponent(HOOK)}`);
+import "./support/ts-resolve.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SKILLS = join(REPO, "skills");

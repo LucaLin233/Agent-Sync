@@ -94,13 +94,15 @@ TIMELINE_LIMIT_MAX = 50
 
 RC_OK, RC_INPUT, RC_ENV, RC_AUTH, RC_IDENTITY, RC_VERIFY = 0, 1, 2, 3, 4, 5
 
-NODE_BRIDGE = r"""
+_NODE_BRIDGE_PROLOGUE = r"""
 const fs = require('node:fs');
 const path = require('node:path');
 const req = JSON.parse(fs.readFileSync(0, 'utf8'));
 const clientPkg = path.join(req.cliRoot, 'node_modules', '@getpaseo', 'client');
 const { createHostClient } = require(path.join(clientPkg, 'dist', 'node', 'index.js'));
-(async () => {
+"""
+
+NODE_BRIDGE = _NODE_BRIDGE_PROLOGUE + r"""(async () => {
   const config = {
     clientId: 'agent-sync-paseo-observatory',
     clientType: 'cli',
@@ -156,13 +158,7 @@ const { createHostClient } = require(path.join(clientPkg, 'dist', 'node', 'index
 """
 
 
-NODE_TIMELINE_BRIDGE = r"""
-const fs = require('node:fs');
-const path = require('node:path');
-const req = JSON.parse(fs.readFileSync(0, 'utf8'));
-const clientPkg = path.join(req.cliRoot, 'node_modules', '@getpaseo', 'client');
-const { createHostClient } = require(path.join(clientPkg, 'dist', 'node', 'index.js'));
-
+NODE_TIMELINE_BRIDGE = _NODE_BRIDGE_PROLOGUE + r"""
 // 只输出计数和已核安全字段；原始时间线、正文、工具 detail 与异常都留在本进程内。
 const TYPES = new Set([
   'user_message', 'assistant_message', 'reasoning', 'tool_call', 'todo',
@@ -445,23 +441,15 @@ def resolve_cli(explicit):
     raise Fail(RC_ENV, "paseo_cli_not_package")
 
 
-def run_bridge(cli_root, target, server_id, calls, allow_password, timeout_s, node=None):
-    """以最小环境调用官方 SDK 桥；请求经 stdin 传递，不进 argv。"""
+def _invoke_node_bridge(script, request, allow_password, timeout_s, node):
+    """以最小环境运行 Node 桥并解析 JSON；请求经 stdin 传递，不进 argv。"""
     node = node or shutil.which("node")
     if not node or not os.path.isfile(node):
         raise Fail(RC_ENV, "node_unresolved")
-    request = json.dumps({
-        "cliRoot": cli_root, "target": target, "serverId": server_id,
-        "plugin": RPC_PLUGIN, "timeoutMs": min(timeout_s, 30) * 1000,
-        "requiredFeature": REQUIRED_DAEMON_FEATURE,
-        "usePassword": bool(allow_password),
-        "allowedMethods": sorted(METHODS),
-        "calls": [{"method": m, "input": i} for m, i in calls],
-    })
     try:
         proc = subprocess.run(
-            [node, "-e", NODE_BRIDGE],
-            input=request.encode("utf-8"),
+            [node, "-e", script],
+            input=json.dumps(request).encode("utf-8"),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env=child_env(allow_password), cwd="/", timeout=timeout_s, check=False,
         )
@@ -474,6 +462,19 @@ def run_bridge(cli_root, target, server_id, calls, allow_password, timeout_s, no
         raise Fail(RC_ENV, "bridge_unparsable")
     if not isinstance(payload, dict):
         raise Fail(RC_ENV, "bridge_unparsable")
+    return payload
+
+
+def run_bridge(cli_root, target, server_id, calls, allow_password, timeout_s, node=None):
+    """以最小环境调用官方 SDK 桥；请求经 stdin 传递，不进 argv。"""
+    payload = _invoke_node_bridge(NODE_BRIDGE, {
+        "cliRoot": cli_root, "target": target, "serverId": server_id,
+        "plugin": RPC_PLUGIN, "timeoutMs": min(timeout_s, 30) * 1000,
+        "requiredFeature": REQUIRED_DAEMON_FEATURE,
+        "usePassword": bool(allow_password),
+        "allowedMethods": sorted(METHODS),
+        "calls": [{"method": m, "input": i} for m, i in calls],
+    }, allow_password, timeout_s, node)
     if payload.get("ok"):
         return payload
     code = payload.get("code")
@@ -497,29 +498,10 @@ def expect_read(payload, index):
 
 def run_timeline_bridge(cli_root, target, server_id, agent_id, limit, timeout_s, node=None):
     """owner socket 专用：只经官方 SDK 调一次 fetchAgentTimeline，不读保存态与凭据。"""
-    node = node or shutil.which("node")
-    if not node or not os.path.isfile(node):
-        raise Fail(RC_ENV, "node_unresolved")
-    request = json.dumps({
+    payload = _invoke_node_bridge(NODE_TIMELINE_BRIDGE, {
         "cliRoot": cli_root, "target": target, "serverId": server_id,
         "agentId": agent_id, "limit": limit, "timeoutMs": min(timeout_s, 30) * 1000,
-    })
-    try:
-        proc = subprocess.run(
-            [node, "-e", NODE_TIMELINE_BRIDGE],
-            input=request.encode("utf-8"),
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env=child_env(False), cwd="/", timeout=timeout_s, check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise Fail(RC_ENV, "bridge_timeout")
-    raw = proc.stdout.decode("utf-8", "replace").strip()
-    try:
-        payload = json.loads(raw) if raw else {}
-    except ValueError:
-        raise Fail(RC_ENV, "bridge_unparsable")
-    if not isinstance(payload, dict):
-        raise Fail(RC_ENV, "bridge_unparsable")
+    }, False, timeout_s, node)
     if payload.get("ok"):
         return payload
     code = payload.get("code")

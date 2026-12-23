@@ -1,22 +1,13 @@
 // 两个独立开关、共享正文自定义、技能导入与索引过滤的行为覆盖。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const HOOK = `
-export async function resolve(specifier, context, next) {
-  try { return await next(specifier, context); }
-  catch (error) {
-    if (specifier.startsWith(".") && !/\\.[cm]?[jt]sx?$/.test(specifier)) return next(specifier + ".ts", context);
-    throw error;
-  }
-}`;
-register(`data:text/javascript,${encodeURIComponent(HOOK)}`);
+import "./support/ts-resolve.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SKILLS = join(REPO, "skills");

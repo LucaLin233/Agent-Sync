@@ -1,20 +1,11 @@
 // 入口装配：用假的 server 上下文跑真实 index.server.ts，核设置注册、元数据与 hook。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const HOOK = `
-export async function resolve(specifier, context, next) {
-  try { return await next(specifier, context); }
-  catch (error) {
-    if (specifier.startsWith(".") && !/\\.[cm]?[jt]sx?$/.test(specifier)) return next(specifier + ".ts", context);
-    throw error;
-  }
-}`;
-register(`data:text/javascript,${encodeURIComponent(HOOK)}`);
+import "./support/ts-resolve.mjs";
 
 const contribute = (await import("../index.server.ts")).default;
 

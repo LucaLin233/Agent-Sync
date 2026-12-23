@@ -98,30 +98,27 @@ export async function resolveTitleProvider(
   const config = await paseo.config.get();
   const overrides = ((config.config.providers ?? {}) as Record<string, ProviderOverride>);
 
+  const resolved = (entry: ProviderEntry, model: ProviderModel): ResolvedTitleProvider => ({
+    provider: entry.provider,
+    model: model.id,
+    thinkingOptionId: thinkingFor(model, settings.thinkingOptionId),
+    family: providerFamily(entry.provider, overrides),
+  });
+
   if (settings.provider) {
     const entry = entries.find((candidate) => candidate.provider === settings.provider);
     if (!entry) throw new Error(`Provider ${settings.provider} is not configured, enabled or ready.`);
     const models = await modelsFor(paseo, entry.provider, entry);
     const model = selectModel(models, settings.model);
     if (!model) throw new Error(`Provider ${entry.provider} has no usable model.`);
-    return {
-      provider: entry.provider,
-      model: model.id,
-      thinkingOptionId: thinkingFor(model, settings.thinkingOptionId),
-      family: providerFamily(entry.provider, overrides),
-    };
+    return resolved(entry, model);
   }
 
   for (const entry of entries) {
     const models = await modelsFor(paseo, entry.provider, entry).catch(() => []);
     const model = selectModel(models, settings.model);
     if (!model) continue;
-    return {
-      provider: entry.provider,
-      model: model.id,
-      thinkingOptionId: thinkingFor(model, settings.thinkingOptionId),
-      family: providerFamily(entry.provider, overrides),
-    };
+    return resolved(entry, model);
   }
   throw new Error("No ready, enabled provider with a usable model is configured.");
 }
