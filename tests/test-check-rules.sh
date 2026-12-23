@@ -100,7 +100,7 @@ ALLOWED=('skills/luno-platform/SKILL.md',
          'skills/luno-surge/references/command-reference.md',
          'skills/luno-surge/references/SOURCE.md',
          'skills/luno-surge/references/official-sources.md')
-for rel in ALLOWED+('prompt/LUNO.md','subagents/LENS.md','skills/luno-surge/scripts/install.sh'):
+for rel in ALLOWED+('prompt/LUNO.md','subagents/LENS.md','prompt/DISPATCH.md','subagents/REVIEW.md','skills/luno-surge/scripts/install.sh'):
     g=G.Guard(CASE);g.platform_words(rel,' '.join(WORDS))
     check('平台词范围例外 '+rel,not g.hard,str(g.hard))
 g=G.Guard(CASE);g.platform_words(NEUTRAL,'OpenMinis MinisTools iSHell LobeHubby OnlyBoxesAPI')
@@ -119,6 +119,12 @@ case('必需加载被降级为条件加载',1,'必需加载降级',
 case('当前端入口的必需加载不能降级',1,'必需加载降级',
      lambda p:edit(p,ENTRY,lambda s:s.replace('必须完整加载 `luno-platform`',
                                              '条件加载 `luno-platform`',1)))
+case('新角色入口的必需加载不能降级',1,'必需加载降级',
+     lambda p:edit(p,'subagents/REVIEW.md',lambda s:s.replace('先完整加载 `luno-core`',
+                                                             '条件加载 `luno-core`',1)))
+case('总控入口的必需加载不能降级',1,'必需加载降级',
+     lambda p:edit(p,'prompt/DISPATCH.md',lambda s:s.replace('先完整加载 `luno-core`',
+                                                            '条件加载 `luno-core`')))
 def no_loads(p):
     for f in scope_files(p):
         t=f.read_text(encoding='utf-8');u=G.LOAD_RE.sub('加载说明',t)
@@ -229,9 +235,7 @@ def claude_end(fn):
     """给第一个 skill 与 prompt 补合法 claude 登记，再交给 fn 改坏。"""
     def setup(p):
         def edit(d):
-            for o in d['objects']:
-                if o['type']=='prompt':
-                    o['ends']['claude']={'present':True,'kind':'generated','paths':['~/.claude/CLAUDE.md'],'renderer':'claude-main'}
+            next(o for o in d['objects'] if o['id']=='prompt/LUNO.md')['ends']['claude']={'present':True,'kind':'generated','paths':['~/.claude/CLAUDE.md'],'renderer':'claude-main'}
             sk=next(o for o in d['objects'] if o['type']=='skill')
             sk['ends']['claude']={'present':True,'kind':'link','paths':['~/.claude/skills/'+sk['id']]}
             fn(d)
@@ -241,13 +245,13 @@ case('claude 端登记合法时通过',0,'无问题',claude_end(lambda d:None))
 case('claude 端路径须为精确落点',1,'宿主端身份种类冲突',
      claude_end(lambda d:next(o for o in d['objects'] if o['type']=='skill')['ends']['claude'].__setitem__('paths',['~/.claude/skills/other'])))
 case('claude 端生成文件须使用 claude-main',1,'宿主端身份种类冲突',
-     claude_end(lambda d:next(o for o in d['objects'] if o['type']=='prompt')['ends']['claude'].__setitem__('renderer','codex-main')))
+     claude_end(lambda d:next(o for o in d['objects'] if o['id']=='prompt/LUNO.md')['ends']['claude'].__setitem__('renderer','codex-main')))
 case('claude 端 present 须为布尔',1,'身份端结构',
      claude_end(lambda d:next(o for o in d['objects'] if o['type']=='skill')['ends']['claude'].__setitem__('present','yes')))
 case('claude 端不支持子代理',1,'宿主端对象不支持',
      claude_end(lambda d:[o for o in d['objects'] if o['type']=='subagent'][0]['ends'].__setitem__('claude',{'present':True,'kind':'link','paths':['~/.claude/x']})))
 case('claude prompt 不接受已退休的角色启动开关',1,'宿主端身份种类冲突',
-     claude_end(lambda d:next(o for o in d['objects'] if o['type']=='prompt')['ends']['claude'].__setitem__('paseoProfileRoleBody',True)))
+     claude_end(lambda d:next(o for o in d['objects'] if o['id']=='prompt/LUNO.md')['ends']['claude'].__setitem__('paseoProfileRoleBody',True)))
 def codex_prompt(p, fn):
     def edit(d):
         fn(next(o for o in d['objects'] if o['type']=='prompt')['ends']['codex'])

@@ -406,6 +406,144 @@
           ]
         }
       }
+    },
+    {
+      "id": "prompt/DISPATCH.md",
+      "type": "prompt",
+      "source": "prompt/DISPATCH.md",
+      "resources": [],
+      "ends": {
+        "repo": {
+          "present": true
+        },
+        "minis": {
+          "present": false
+        },
+        "codex": {
+          "present": false
+        },
+        "paseo": {
+          "present": false
+        },
+        "claude": {
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "subagents/IMPLEMENT.md",
+      "type": "subagent",
+      "source": "subagents/IMPLEMENT.md",
+      "resources": [],
+      "ends": {
+        "repo": {
+          "present": true
+        },
+        "minis": {
+          "present": false
+        },
+        "codex": {
+          "present": false
+        },
+        "paseo": {
+          "present": false
+        },
+        "claude": {
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "subagents/DEPLOY.md",
+      "type": "subagent",
+      "source": "subagents/DEPLOY.md",
+      "resources": [],
+      "ends": {
+        "repo": {
+          "present": true
+        },
+        "minis": {
+          "present": false
+        },
+        "codex": {
+          "present": false
+        },
+        "paseo": {
+          "present": false
+        },
+        "claude": {
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "subagents/REVIEW.md",
+      "type": "subagent",
+      "source": "subagents/REVIEW.md",
+      "resources": [],
+      "ends": {
+        "repo": {
+          "present": true
+        },
+        "minis": {
+          "present": false
+        },
+        "codex": {
+          "present": false
+        },
+        "paseo": {
+          "present": false
+        },
+        "claude": {
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "subagents/INVESTIGATE.md",
+      "type": "subagent",
+      "source": "subagents/INVESTIGATE.md",
+      "resources": [],
+      "ends": {
+        "repo": {
+          "present": true
+        },
+        "minis": {
+          "present": false
+        },
+        "codex": {
+          "present": false
+        },
+        "paseo": {
+          "present": false
+        },
+        "claude": {
+          "present": false
+        }
+      }
+    },
+    {
+      "id": "subagents/WRITE.md",
+      "type": "subagent",
+      "source": "subagents/WRITE.md",
+      "resources": [],
+      "ends": {
+        "repo": {
+          "present": true
+        },
+        "minis": {
+          "present": false
+        },
+        "codex": {
+          "present": false
+        },
+        "paseo": {
+          "present": false
+        },
+        "claude": {
+          "present": false
+        }
+      }
     }
   ]
 }

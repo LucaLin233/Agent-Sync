@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import "./support/ts-resolve.mjs";
 
 const { parseConfig, ConfigError } = await import("../server/config.ts");
-const { listSkills, renderIndex, readStartup, STARTUP_ANCHOR, ROLE_BLOCK_ANCHOR } = await import("../server/shared.ts");
+const { listSkills, renderIndex, readStartup, STARTUP_ANCHOR, LEGACY_STARTUP_ANCHOR, ROLE_BLOCK_ANCHOR } = await import("../server/shared.ts");
 const { applySetup } = await import("../server/context.ts");
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -150,7 +150,7 @@ test("四个 provider 拿到同一段；未列出或后台默认不注入", asyn
   }
 });
 
-test("真实渲染件经插件注入：职责段只由 LUNO 限定，回复风格段不受限定", async () => {
+test("真实渲染件经插件注入：职责段只由总控调度限定，回复风格段不受限定", async () => {
   const root = await mkdtemp(join(tmpdir(), "setup-shared-real-"));
   try {
     const artifact = join(root, "AGENTS.md");
@@ -159,18 +159,18 @@ test("真实渲染件经插件注入：职责段只由 LUNO 限定，回复风�
     const out = await applySetup(cfg(root, { startupArtifact: artifact }), request("codex-cchp"), noBridge);
     assert.equal(out.appendSystemPrompt[0], text, "插件注入的就是真实渲染件字节");
     const injected = out.appendSystemPrompt[0];
-    // 期望改写从 prompt/LUNO.md 现读，不抄规则正文：限定句只替换唯一职责段行首。
-    const source = readFileSync(join(REPO, "prompt", "LUNO.md"), "utf8");
-    const dutyLine = source.split("\n").find((line) => line.startsWith("你是 LUNO，"));
-    assert.ok(dutyLine, "prompt/LUNO.md 缺少职责段行首");
+    // 期望改写从 prompt/DISPATCH.md 现读，不抄规则正文：限定句只替换唯一职责段行首。
+    const source = readFileSync(join(REPO, "prompt", "DISPATCH.md"), "utf8");
+    const dutyLine = source.split("\n").find((line) => line.startsWith("你是总控调度，"));
+    assert.ok(dutyLine, "prompt/DISPATCH.md 缺少职责段行首");
     const dutyAt = source.indexOf(dutyLine);
     const before = source.slice(0, dutyAt);
     const after = source.slice(dutyAt + dutyLine.length);
     const styleParagraph = before.trimEnd().split("\n\n").at(-1);
     assert.ok(styleParagraph && before.startsWith(styleParagraph), "职责段前的回复风格段应完整保留");
-    // 渲染件把职责段行首「你是 LUNO，」换成限定句（限定句末已含「你」），
+    // 渲染件把职责段行首「你是总控调度，」换成限定句（限定句末已含「你」），
     // 期望值保留原行首之后的主体，不另拼一份正文。
-    const rewritten = STARTUP_ANCHOR + dutyLine.slice("你是 LUNO，".length);
+    const rewritten = STARTUP_ANCHOR + dutyLine.slice("你是总控调度，".length);
     const placement = (value) => value.includes(styleParagraph + "\n\n" + rewritten)
       && value.indexOf(styleParagraph) < value.indexOf(STARTUP_ANCHOR)
       && value.endsWith(after);
@@ -209,6 +209,26 @@ test("原文不可读、超限、哈希或锚不符时阻止启动（抛错而�
     // 通过 applySetup 时异常必须冒泡，让该次 open 失败
     await assert.rejects(() => applySetup(cfg(root, { startupArtifact: join(root, "nope.md") }),
       request("codex-cchp"), noBridge), { code: "startup_missing" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("旧 LUNO 启动件在升级窗口仍可读取；新旧锚点并存或错配阻断", async () => {
+  const root = await mkdtemp(join(tmpdir(), "setup-shared-legacy-"));
+  try {
+    const legacy = join(root, "legacy.md");
+    await writeFile(legacy, ROLE_BLOCK_ANCHOR + "：占位。\n\n" + LEGACY_STARTUP_ANCHOR + "职责段。\n");
+    assert.ok(readStartup(cfg(root, { startupArtifact: legacy }).shared).includes(LEGACY_STARTUP_ANCHOR));
+    const conflict = join(root, "conflict.md");
+    await writeFile(conflict, ROLE_BLOCK_ANCHOR + "：占位。\n\n" + STARTUP_ANCHOR + "新。\n\n"
+      + LEGACY_STARTUP_ANCHOR + "旧。\n");
+    assert.throws(() => readStartup(cfg(root, { startupArtifact: conflict }).shared),
+      (e) => e instanceof ConfigError && e.code === "startup_anchor_missing");
+    const wrong = join(root, "wrong.md");
+    await writeFile(wrong, ROLE_BLOCK_ANCHOR + "：占位。\n\n仅当前会话角色为审查时适用本段。你。\n");
+    assert.throws(() => readStartup(cfg(root, { startupArtifact: wrong }).shared),
+      (e) => e instanceof ConfigError && e.code === "startup_anchor_missing");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

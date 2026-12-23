@@ -36,7 +36,7 @@
             }
           ]
         },
-        "gpt-6.2-astra": {
+        "gpt-6.3-astra": {
           "serviceTiers": [
             {
               "id": "priority",
@@ -101,7 +101,7 @@
             }
           ]
         },
-        "gpt-6.2-astra": {
+        "gpt-6.3-astra": {
           "serviceTiers": [
             {
               "id": "priority",

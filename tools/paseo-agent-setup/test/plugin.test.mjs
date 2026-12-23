@@ -104,7 +104,7 @@ test("入口级自定义共享正文：随共享开关注入，恢复默认重�
   const home = await mkdtemp(join(tmpdir(), "paseo-settings-prompt-home-"));
   const dir = await mkdtemp(join(tmpdir(), "paseo-settings-prompt-"));
   const startup = join(dir, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你受信正文。");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你受信正文。");
   await mkdir(join(home, "managed", "luno-core"), { recursive: true });
   await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
   const path = join(dir, "agent-setup.json");
@@ -157,7 +157,7 @@ test("入口把导入根固定在 Paseo home，导入与删除共用同一技能
   const home = await mkdtemp(join(tmpdir(), "paseo-settings-home-"));
   const dir = await mkdtemp(join(tmpdir(), "paseo-settings-entry-"));
   const startup = join(dir, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你测试。");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   await mkdir(join(home, "managed", "luno-core"), { recursive: true });
   await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
   const path = join(dir, "agent-setup.json");
@@ -206,7 +206,7 @@ test("首次会话装配前等待已保存设置初始化，初读失败或非�
   const home = await mkdtemp(join(tmpdir(), "paseo-init-home-"));
   const dir = await mkdtemp(join(tmpdir(), "paseo-init-"));
   const startup = join(dir, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你测试。");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   await mkdir(join(home, "managed", "luno-core"), { recursive: true });
   await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
   const configPath = join(dir, "agent-setup.json");
@@ -319,7 +319,7 @@ test("订阅新快照后迟到的初读成功或失败都不覆写有效值与�
   const home = await mkdtemp(join(tmpdir(), "paseo-race-home-"));
   const dir = await mkdtemp(join(tmpdir(), "paseo-race-"));
   const startup = join(dir, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你测试。");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   await mkdir(join(home, "managed", "luno-core"), { recursive: true });
   await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
   const configPath = join(dir, "agent-setup.json");

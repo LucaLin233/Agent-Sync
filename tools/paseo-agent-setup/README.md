@@ -118,13 +118,13 @@ python3 -B "$CHECKOUT/tools/link-install.py" --checkout "$CHECKOUT" \
   --render-paseo-startup-artifact > "$tmp/startup.md" || exit 1
 test -s "$tmp/startup.md" || exit 1
 grep -q '创建会话时可能经启动信道注入角色来源' "$tmp/startup.md" || exit 1
-grep -q '仅当前会话角色为 LUNO 时适用本段。你' "$tmp/startup.md" || exit 1
+grep -q '仅当前会话角色为总控调度时适用本段。你' "$tmp/startup.md" || exit 1
 # 校验通过后，再按〈更新与回滚〉成对切换制品与摘要。
 ```
 
 `CHECKOUT` 是本次核实的非秘密受管检出路径。
 
-该入口只向 stdout 输出，不直接改写现役 `startupArtifact`；`>` 直写会在渲染失败时先截断旧制品并造成摘要失配。先在独占临时目标校验渲染字节，确认后再按〈更新与回滚〉替换制品，启用 `startupSha256` 时在同一次写入更新摘要并回读。该入口复用安装器同一渲染逻辑，但采用插件布局：没有创建信道的角色声明时按 LUNO，不按首条正文的角色行选择；角色 Profile 的完整形态仍由 `--render-paseo-profile-prompts` 输出。
+该入口只向 stdout 输出，不直接改写现役 `startupArtifact`；`>` 直写会在渲染失败时先截断旧制品并造成摘要失配。先在独占临时目标校验渲染字节，确认后再按〈更新与回滚〉替换制品，启用 `startupSha256` 时在同一次写入更新摘要并回读。该入口从 `prompt/DISPATCH.md` 渲染现行总控启动件；采用插件布局时没有创建信道的角色声明按总控，不按首条正文的角色行选择，且现行插件启动件与旧 LUNO 启动件在锚点校验下有限兼容升级窗口。角色 Profile 的完整形态仍由 `--render-paseo-profile-prompts` 输出（总控为单句声明，其余五角色为完整形态）。
 
 插件默认跳过后台会话和历史读取。后台共享上下文可通过 `shared.includeBackground` 启用。共享指令或受管核心技能不可用时，会话启动返回错误。
 

@@ -53,7 +53,7 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
   const home = join(root, "home");
   await mkdir(home, { recursive: true });
   const startup = join(root, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你测试。");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   const configPath = join(home, "agent-setup.json");
   await writeFile(configPath, JSON.stringify({
     version: 1,
@@ -182,7 +182,7 @@ test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保
   const home = join(root, "home");
   await mkdir(home, { recursive: true });
   const startup = join(root, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为 LUNO 时适用本段。你测试。");
+  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   const configPath = join(home, "agent-setup.json");
   await writeFile(configPath, JSON.stringify({
     version: 1,

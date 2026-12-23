@@ -170,7 +170,7 @@ describe('published example config', () => {
       .filter(([, m]) => (m.serviceTiers ?? []).map((t) => t.id).join() === 'priority,ultrafast')
       .map(([id]) => id).sort();
     for (const [path, route] of Object.entries(sample.routes)) {
-      assert.deepEqual(fastAndUltra(route), ['gpt-6.2-astra', 'gpt-6.2-sol'], path);
+      assert.deepEqual(fastAndUltra(route), ['gpt-6.2-sol', 'gpt-6.3-astra'], path);
     }
     // Both routes pin DeepSeek Flash to its four levels with `none` as default.
     for (const [path, route] of Object.entries(sample.routes)) {
@@ -180,7 +180,7 @@ describe('published example config', () => {
         ['none', 'low', 'high', 'max'], path);
       assert.equal(flash.defaultReasoningLevel, 'none', path);
       // GPT-6.2 reasoning levels stay inherited from the base template.
-      for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra']) {
+      for (const id of ['gpt-6.2-sol', 'gpt-6.3-astra']) {
         assert.equal(route.models?.[id]?.reasoningLevels, undefined, `${path} ${id}`);
       }
     }
