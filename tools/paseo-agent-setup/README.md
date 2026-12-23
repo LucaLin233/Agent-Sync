@@ -1,6 +1,6 @@
 # Paseo 统一会话配置
 
-本插件是 Paseo 现行中央部署的会话装配入口。Paseo Profile 保存角色来源：两条 LUNO 是精确单句声明 `受管会话角色：LUNO。`，四条 LENS/FORGE 是渲染出的完整形态；插件在会话启动时追加共享启动件和受管技能索引，并连接受信配置指定的 MCP 服务。LUNO 正文由共享启动件提供，启动件从 `prompt/LUNO.md` 渲染，含角色限定后的 LUNO 全文，不带私人 GLOBAL；GLOBAL 仍只在 `daemon.appendSystemPrompt`。Codex 与 Claude 继续作为 Paseo 的运行时。技能正文与 `references/` 留在 Agent-Sync，模型按索引读取原文。CLI 的技能菜单不会出现这些索引项。
+本插件为 Paseo 中的 Codex 与 Claude 装配共享启动件、技能索引和受信 MCP。[角色 Profile 与启动件](../../platforms/paseo/README.md#现行部署插件模式)分开维护；私人追加只在 `daemon.appendSystemPrompt`。模型按索引读取 Agent-Sync 的技能正文和 `references/`；索引不进入 CLI 技能菜单。
 
 ## 界面设置
 
@@ -109,7 +109,7 @@ MCP 名会把 `-` 归一为 `_`，所以 `foo-bar` 与 `foo_bar` 是同一个名
 
 验收先看客户端是否已按宿主（`serverId`）和插件 ID 批准该插件的客户端执行；未批准时设置页与贡献不会出现，不能据此判断插件失效。manifest 下限保持 `>=0.18.0`，不要添加 `requirements.app`：旧 daemon 的严格 schema 会拒绝这个新字段。
 
-从与 Profile 同版本的受管检出生成一份公开共享指令，将 stdout 保存到 `startupArtifact`。共享指令或渲染代码（包括 `tools/link-install.py` 的角色启动段）更新后重新渲染：插件 Git 更新、受管检出快进或只跑 `--check` 都不代替这一步。若校验后的渲染字节与现场制品相同，可以只做验收；否则新会话会继续读取旧启动件。配置启用 `startupSha256` 时，替换制品必须在同一次写入中更新摘要，再重载同一 daemon 的本插件（`paseo plugin reload paseo-agent-setup`）并回读；插件只在初始化时读取 `agent-setup.json` 里的启动件路径和期望摘要，制品与摘要按该路径在每次会话启动时校验读取；`paseo reload` 只重读 daemon 的 `config.json`，不能代替插件重载。只换文件不同步摘要会按 `startup_sha_mismatch` 拒绝，回退时也须把制品和摘要成对恢复为旧值。完整更新、回读与回滚步骤见 [Paseo 现行部署](../../platforms/paseo/README.md#更新与回滚)。已有的 `daemon.appendSystemPrompt` 可继续承载宿主私有指令。
+从与 Profile 同版本的受管检出渲染公开共享指令。更新、回读和回退按[更新与回滚](../../platforms/paseo/README.md#更新与回滚)第 2 步及回滚段执行；插件 Git 更新不能代替重渲染，`paseo reload` 不能代替插件重载。启用 `startupSha256` 时制品与摘要须成对切换和恢复，失配报 `startup_sha_mismatch`。
 
 ```sh
 tmp="$(mktemp -d)" || exit 1
@@ -145,7 +145,7 @@ grep -q '仅当前会话角色为 LUNO 时适用本段。你' "$tmp/startup.md" 
 先在客户端按宿主（`serverId`）和插件 ID 批准本插件的客户端执行，再逐项核对下列实际场景；页面或贡献不出现时先看批准状态，再查插件状态。
 
 - **切换 provider**：沿用同一 `agentId` 切换 provider 时，保留原 `systemPrompt`（创建时角色来源不变），切换后重跑 `agent.open.before` 启动 hook，新会话仍应带上共享启动件与技能索引。
-- **受管角色**：需要换角色时新建对应角色 Profile（保留完整形态 `systemPrompt`），不要改写已运行会话的 `systemPrompt`；从新 Profile 新建会话后按启动验收核对角色声明与正文。
+- **受管角色**：换角色须从对应 Profile 新建会话，按[现行部署](../../platforms/paseo/README.md#现行部署插件模式)核对声明与正文，不改已运行会话的 `systemPrompt`。
 - **目标 provider 的共享启动件**：在该 provider 的新会话核对共享启动件正文逐字一致，技能索引在其后；两开关独立时分别核对只开其一的形态。
 - **技能索引**：核对实际注入的受管技能清单与停用项，索引项能定位到受管检出中的原文。
 - **MCP**：核对受信 MCP 服务按该 provider 的注入范围出现并能完成一次调用。
