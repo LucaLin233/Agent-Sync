@@ -100,7 +100,7 @@ export default function contribute(server: PluginServerContext) {
 
   // 本请求是否本应由插件装配：受信配置的 base 开关可能为 false 而保存设置开启，
   // 甚至受信 MCP 列表为空也可保存公开 MCP，所以只按受信配置可证明「永不装配」的边界排除：
-  // 历史、受信名单外、后台且不允许后台共享。
+  // 历史、受信名单外、后台且不允许后台索引。
   const expectsManaged = (request: { purpose?: string; provider: string; background?: boolean }) => {
     if (request.purpose === "history") return false;
     if (!base.providers.includes(request.provider)) return false;

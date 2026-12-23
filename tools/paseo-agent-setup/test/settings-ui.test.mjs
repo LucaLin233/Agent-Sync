@@ -11,8 +11,8 @@ const meta = {
   providers: ["codex-cchp", "claude-cchp"],
   effectiveProviders: ["codex-cchp", "claude-cchp"],
   settings: {
-    providers: ["codex-cchp", "claude-cchp"], sharedEnabled: true, skillsEnabled: true,
-    includeSkillIndex: true, mcpEnabled: true,
+    providers: ["codex-cchp", "claude-cchp"], skillsEnabled: true,
+    mcpEnabled: true,
     servers: [
       { id: "keenable", enabled: false, providers: ["codex-cchp", "claude-cchp"] },
       { id: "onlyboxes", enabled: true, providers: ["codex-cchp", "claude-cchp"] },
@@ -21,10 +21,8 @@ const meta = {
   },
   ignored: [],
   shared: {
-    enabled: true, includeSkillIndex: true, includeBackground: false,
+    includeBackground: false,
     checkout: "/managed", skillsRoot: "/managed/skills", configured: true,
-    startupArtifact: "/managed/AGENTS.md", maxStartupBytes: 65536,
-    startup: { source: "artifact", text: "受信正文", defaultText: "受信正文", error: null },
     importedRoot: "/paseo/imported", managedError: null, importedError: null,
     managed: [
       { name: "luno-core", description: "core", enabled: true },
@@ -124,7 +122,8 @@ test("真实保存入口收到 Pressable 事件时仍保存并给出成功反馈
       await new Promise((resolve) => setImmediate(resolve));
     });
     assert.equal(h.saved.length, 1, "保存请求已发出");
-    assert.equal(h.saved[0].values.sharedPrompt, "", "默认正文不固化为自定义");
+    assert.equal(Object.hasOwn(h.saved[0].values, "sharedPrompt"), false);
+    assert.equal(byLabel(renderer.root, "查看与编辑").length, 0);
     assert.deepEqual(h.saved[0].values.disabledSkills, []);
     assert.equal(h.saved[0].revision, "rev-1");
     assert.equal(h.reloads(), 1, "保存后重读设置文档");
@@ -346,7 +345,7 @@ test("慢回包不覆盖刷新期间开始编辑的草稿", async () => {
   }
 });
 
-test("保存回读期间 MCP 开关、技能开关与共享开关都禁用，结束后恢复", async () => {
+test("保存回读期间 MCP 开关、技能开关与索引开关都禁用，结束后恢复", async () => {
   let releaseMeta;
   let calls = 0;
   const { renderer, h, close, act } = await mount((harness) => {
@@ -371,7 +370,7 @@ test("保存回读期间 MCP 开关、技能开关与共享开关都禁用，结
     assert.equal(find("onlyboxes").props.disabled, true, "回读未完成时 MCP 开关禁用");
     assert.equal(find("keenable").props.disabled, true);
     assert.equal(find("luno-ops").props.disabled, true, "技能开关同样禁用");
-    assert.equal(find("技能索引").props.disabled, true, "共享开关同样禁用");
+    assert.equal(find("技能索引").props.disabled, true, "索引开关同样禁用");
     await act(async () => {
       releaseMeta();
       await pending;
@@ -496,9 +495,6 @@ test("首次设置被拒后只能显式重置，重置生效后可正常保存",
     const rows = renderer.root.findAll((node) => node.type === "SettingsRow" && node.props.label === "设置状态");
     assert.ok(rows.some((node) => /尚无有效设置快照/.test(node.props.hint)));
     assert.equal(byLabel(renderer.root, "保存")[0].props.disabled, true, "无快照时禁用保存");
-    await act(async () => { byLabel(renderer.root, "查看与编辑")[0].props.onPress(pressEvent); });
-    assert.ok(byLabel(renderer.root, "保存").every((button) => button.props.disabled));
-    assert.equal(byLabel(renderer.root, "恢复并保存")[0].props.disabled, true);
     await act(async () => { byLabel(renderer.root, "重置")[0].props.onPress(pressEvent); });
     await settle(act);
     assert.equal(byLabel(renderer.root, "保存")[0].props.disabled, false);

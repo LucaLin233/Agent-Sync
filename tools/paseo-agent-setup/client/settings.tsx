@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Text, View, useWindowDimensions } from "react-native";
+import { Text, View } from "react-native";
 import {
   type PluginSurfaceProps,
   type SettingsState,
@@ -14,7 +14,6 @@ import {
   SettingsRow,
   SettingsSection,
   SettingsSwitch,
-  TextInput,
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { importSkillRpc, removeSkillRpc } from "../shared/import";
@@ -55,9 +54,8 @@ const skillImportErrors: Record<string, string> = {
  */
 function formValues(settings: SetupMetadata["settings"]): AgentSetupSettings {
   return {
-    sharedEnabled: settings.sharedEnabled,
+    providers: [...settings.providers],
     skillsEnabled: settings.skillsEnabled,
-    ...(settings.sharedPrompt === undefined ? {} : { sharedPrompt: settings.sharedPrompt }),
     disabledSkills: [...(settings.disabledSkills ?? [])],
     servers: settings.servers.map((entry) => ({
       id: entry.id, enabled: entry.enabled, providers: entry.providers,
@@ -101,7 +99,6 @@ function ReadySettings({
   const importSkill = useRpc(importSkillRpc);
   const removeSkill = useRpc(removeSkillRpc);
   const toast = useToast();
-  const { height } = useWindowDimensions();
   const [meta, setMeta] = useState<SetupMetadata | null>(null);
   const [metaError, setMetaError] = useState<string | null>(null);
   const [draft, setDraft] = useState<AgentSetupSettings | null>(null);
@@ -111,9 +108,7 @@ function ReadySettings({
   const [newUrl, setNewUrl] = useState("");
   const [showSource, setShowSource] = useState(false);
   const [showPublic, setShowPublic] = useState(false);
-  const [showPrompt, setShowPrompt] = useState(false);
   const [showImport, setShowImport] = useState(false);
-  const [promptDraft, setPromptDraft] = useState("");
   const [skillLink, setSkillLink] = useState("");
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
@@ -160,7 +155,6 @@ function ReadySettings({
         // 表单与草稿起始 revision 在同一批更新里采用，不能先用新 revision
         // 配旧表单，否则下一次保存会静默覆盖别人的选择。
         setDraft(formValues(value.settings));
-        setPromptDraft(value.settings.sharedPrompt ?? value.shared.startup.text);
         baseRevision.current = revision;
         loadedRevision.current = revision;
         return !value.settingsError && value.settingsAvailable !== false;
@@ -317,11 +311,6 @@ function ReadySettings({
     }
   }, [loadMeta, removeSkill, removeTarget, toast]);
 
-  const editPrompt = (value: string) => {
-    dirty.current = true;
-    setPromptDraft(value);
-  };
-
   /** 受管与导入技能共用停用名单：只影响索引，不改技能文件。 */
   const toggleSkill = useCallback((name: string, enabled: boolean) => {
     edit((current) => {
@@ -332,14 +321,13 @@ function ReadySettings({
     });
   }, [edit]);
 
-  const save = useCallback(async (override?: unknown): Promise<boolean> => {
+  const save = useCallback(async (): Promise<boolean> => {
     if (draft === null || meta === null || meta.settingsAvailable === false) return false;
     setError(null);
     setNotice(null);
     setSaveBusy(true);
     try {
-      // Pressable 会传事件对象；只有显式字符串才是提示词覆盖值。
-      const prepared = prepareSave({ draft, meta, promptDraft, override });
+      const prepared = prepareSave({ draft, meta });
       if (prepared.error !== null) {
         setError(prepared.error);
         return false;
@@ -370,7 +358,7 @@ function ReadySettings({
     } finally {
       setSaveBusy(false);
     }
-  }, [draft, loadMeta, meta, promptDraft, settings, toast, waitForRevision]);
+  }, [draft, loadMeta, meta, settings, toast, waitForRevision]);
 
   const reload = useCallback(() => {
     const previous = currentRevision.current;
@@ -417,40 +405,15 @@ function ReadySettings({
 
   return (
     <View style={{ gap: 16 }}>
-      <SettingsSection title="共享提示词与技能索引">
+      <SettingsSection title="技能">
         <SettingsCard>
           <SettingsSwitch
-            label="共享启动提示词"
-            hint={"注入到所有已登记提供商：" + (meta.providers.join(", ") || "无")
-              + "。原文由受信配置或下方自定义提供。"}
-            value={draft.sharedEnabled ?? false}
-            disabled={settings.saving || saveBusy || !meta.shared.configured}
-            onValueChange={(value) => edit((current) => ({ ...current, sharedEnabled: value }))}
-          />
-          <SettingsSwitch
             label="技能索引"
-            hint="在启动提示词之后追加受管与已导入技能的元数据和真实路径；正文按需读取。"
+            hint="向新会话追加受管与已导入技能的入口，正文按需读取。"
             value={draft.skillsEnabled ?? false}
             disabled={settings.saving || saveBusy || !meta.shared.configured}
             onValueChange={(value) => edit((current) => ({ ...current, skillsEnabled: value }))}
           />
-          <SettingsAction
-            label="提示词正文"
-            hint={!draft.sharedEnabled
-              ? "共享启动提示词已关闭，此处正文不会注入"
-              : (meta.shared.startup.source === "custom" ? "当前为自定义正文" : "当前为受信启动件正文")}
-            actionLabel="查看与编辑"
-            disabled={settings.saving || saveBusy || !meta.shared.configured}
-            onPress={() => setShowPrompt(true)}
-          />
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection title="技能">
-        <SettingsCard>
-          <SettingsRow label="会话技能索引" hint={draft.skillsEnabled
-            ? "新会话会收到已启用技能的入口，正文按需读取。"
-            : "技能索引已关闭，开启并保存后会用于新会话。"} />
           {importError && <SettingsRow label="技能操作失败" hint={importError} />}
           {importNotice && <SettingsRow label={importNotice} />}
           {meta.shared.managedError && <SettingsRow label="受管技能目录读取失败" hint={meta.shared.managedError} />}
@@ -584,8 +547,8 @@ function ReadySettings({
           {showSource && (
             <>
               <SettingsRow
-                label="共享提示词范围"
-                hint={"注入到受信配置里的全部已登记提供商：" + (meta.providers.join(", ") || "无")}
+                label="技能索引范围"
+                hint={meta.effectiveProviders.join(", ") || "无"}
               />
               <SettingsRow
                 label="MCP 范围"
@@ -595,7 +558,7 @@ function ReadySettings({
               <SettingsRow label="技能根" hint={meta.shared.skillsRoot || "未配置"} />
               <SettingsRow
                 label="配置边界"
-                hint="目标、变量名、命令、共享路径都由 daemon 受信配置决定，这里只展示，不能填写。"
+                hint="目标、变量名、命令和技能路径由 daemon 受信配置决定。"
               />
               {trusted.map((server) => (
                 <SettingsRow
@@ -664,62 +627,6 @@ function ReadySettings({
           )}
         </SettingsCard>
       </SettingsSection>
-
-      <Modal title="共享提示词" open={showPrompt}
-        onOpenChange={(open) => { if (!settings.saving && !saveBusy) setShowPrompt(open); }}
-      >
-        <Modal.Content>
-          {meta.shared.startup.error && (
-            <ErrorText text={"默认正文读取失败（" + meta.shared.startup.error + "）"} style={style} />
-          )}
-          <TextInput
-            accessibilityLabel="共享提示词正文"
-            multiline
-            scrollEnabled
-            autoCorrect={false}
-            autoCapitalize="none"
-            textAlignVertical="top"
-            value={promptDraft}
-            onChangeText={editPrompt}
-            placeholder="留空后保存即恢复默认正文"
-            placeholderTextColor={theme.colors.foregroundMuted}
-            editable={!settings.saving && !saveBusy}
-            style={{
-              height: Math.min(520, Math.max(170, Math.round(height * 0.48))),
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: theme.colors.border,
-              backgroundColor: theme.colors.surface1,
-              color: theme.colors.foreground,
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              fontSize: 15,
-              lineHeight: 23,
-            }}
-          />
-          <SettingsRow
-            label="当前注入来源"
-            hint={!draft.sharedEnabled
-              ? "共享开关关闭，当前不会注入"
-              : (meta.shared.startup.source === "custom" ? "自定义覆盖" : "受信 startupArtifact")}
-          />
-          <SettingsAction
-            label="恢复默认正文"
-            actionLabel={settings.saving || saveBusy ? "保存中…" : "恢复并保存"}
-            disabled={saveDisabled || meta.shared.startup.error !== null}
-            onPress={() => {
-              editPrompt(meta.shared.startup.defaultText);
-              void save("");
-            }}
-          />
-          <SettingsAction
-            label="保存共享提示词"
-            actionLabel={settings.saving || saveBusy ? "保存中…" : "保存"}
-            disabled={saveDisabled}
-            onPress={() => { void save().then((ok) => { if (ok) setShowPrompt(false); }); }}
-          />
-        </Modal.Content>
-      </Modal>
 
       <Modal
         title="删除技能"

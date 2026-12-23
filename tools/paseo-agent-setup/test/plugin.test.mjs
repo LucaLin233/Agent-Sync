@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 
 import "./support/ts-resolve.mjs";
 
@@ -25,15 +26,23 @@ function fakeServer(saved) {
   const hooks = [];
   const handlers = new Map();
   const listeners = new Set();
+  let definition;
   const settings = {
-    read: async () => ({ status: "ready", revision: "rev", values: saved ?? {} }),
+    read: async () => {
+      const parsed = await definition.schema.parseAsync(saved ?? {});
+      assert.equal(Object.hasOwn(parsed, "sharedPrompt"), false);
+      const json = z.json().safeParse(parsed);
+      assert.equal(json.success, true);
+      return { status: "ready", revision: "rev", values: json.data };
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
   };
   const server = {
-    registerSettings(definition) {
+    registerSettings(settingsDefinition) {
+      definition = settingsDefinition;
       assert.equal(definition.scope, "host");
       return settings;
     },
@@ -99,72 +108,59 @@ test("受信配置存在时元数据来自文件，设置保存后影响下一�
   await rm(dir, { recursive: true, force: true });
 });
 
-test("入口级自定义共享正文：随共享开关注入，恢复默认重新回读启动件", async () => {
-  const { mkdir, readFile } = await import("node:fs/promises");
-  const home = await mkdtemp(join(tmpdir(), "paseo-settings-prompt-home-"));
-  const dir = await mkdtemp(join(tmpdir(), "paseo-settings-prompt-"));
-  const startup = join(dir, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你受信正文。");
-  await mkdir(join(home, "managed", "luno-core"), { recursive: true });
-  await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
-  const path = join(dir, "agent-setup.json");
+test("旧设置通过 JSON 存储边界，启动与元数据均无退役正文", async (t) => {
+  const { mkdir, rm } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "paseo-settings-legacy-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const skillsRoot = join(home, "managed");
+  await mkdir(join(skillsRoot, "luno-core"), { recursive: true });
+  await writeFile(join(skillsRoot, "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
+  const path = join(home, "agent-setup.json");
   await writeFile(path, JSON.stringify({
-    version: 1,
-    providers: ["codex-cchp"],
-    shared: { enabled: true, checkout: join(home, "managed"), skillsRoot: join(home, "managed"), startupArtifact: startup },
-    mcp: { enabled: false },
+    ...CONFIG,
+    shared: { enabled: true, checkout: home, skillsRoot,
+      startupArtifact: join(home, "missing.md"), startupSha256: "ignored" },
   }));
   process.env.PASEO_AGENT_SETUP_CONFIG = path;
   process.env.PASEO_HOME = home;
-  const { server, hooks, handlers, listeners } = fakeServer({ sharedEnabled: true, skillsEnabled: false, sharedPrompt: "入口自定义" });
+  const legacy = {
+    providers: ["codex-cchp"], sharedEnabled: true, includeSkillIndex: true,
+    sharedPrompt: "retired custom content",
+  };
+  const { server, hooks, handlers } = fakeServer(legacy);
   const cleanup = contribute(server);
-  // 初始 settings.read() 是异步的；等它应用已保存值后再读入口元数据。
-  await new Promise((resolve) => setImmediate(resolve));
-  const hook = hooks[0][1];
-  const request = () => ({ provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [] });
-
+  t.after(() => {
+    cleanup();
+    delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    delete process.env.PASEO_HOME;
+  });
   const meta = await handlers.get("setup-metadata")({});
-  assert.equal(meta.shared.startup.source, "custom");
-  assert.equal(meta.shared.startup.text, "入口自定义");
-  const custom = await hook({ request: request() });
-  assert.deepEqual(custom.appendSystemPrompt, ["入口自定义"], "自定义只随共享开关注入");
-
-  // 共享关、索引关：自定义不注入，也不影响本应存在的 MCP 空结果。
-  for (const listener of listeners) {
-    await listener({ status: "ready", revision: "r2", values: { sharedEnabled: false, skillsEnabled: false, sharedPrompt: "入口自定义" } });
-  }
-  assert.equal(await hook({ request: request() }), undefined);
-
-  // 恢复默认（显式空串）：再次读取受信启动件，而不是沿用自定义缓存。
-  for (const listener of listeners) {
-    await listener({ status: "ready", revision: "r3", values: { sharedEnabled: true, skillsEnabled: false, sharedPrompt: "" } });
-  }
-  const restored = await hook({ request: request() });
-  assert.deepEqual(restored.appendSystemPrompt, [await readFile(startup, "utf8")]);
-  const after = await handlers.get("setup-metadata")({});
-  assert.equal(after.shared.startup.source, "artifact");
-
-  cleanup();
-  delete process.env.PASEO_AGENT_SETUP_CONFIG;
-  delete process.env.PASEO_HOME;
-  const { rm } = await import("node:fs/promises");
-  await rm(dir, { recursive: true, force: true });
-  await rm(home, { recursive: true, force: true });
+  assert.equal(meta.settingsAvailable, true);
+  assert.equal(meta.settings.skillsEnabled, true);
+  assert.equal(Object.hasOwn(meta.settings, "sharedPrompt"), false);
+  assert.equal(Object.hasOwn(meta.shared, "startup"), false);
+  assert.doesNotMatch(JSON.stringify(meta), /retired custom content/);
+  const hook = hooks[0][1];
+  const output = await hook({ request: { provider: "codex-cchp", appendSystemPrompt: ["prior"] } });
+  assert.equal(output.appendSystemPrompt.length, 2);
+  assert.equal(output.appendSystemPrompt[0], "prior");
+  assert.match(output.appendSystemPrompt[1], /受管技能索引/);
+  assert.doesNotMatch(output.appendSystemPrompt[1], /retired custom content/);
+  assert.ok(output.mcpServers.mcp_env_plain);
+  assert.equal(await hook({ request: { provider: "claude-cchp" } }), undefined);
 });
 
 test("入口把导入根固定在 Paseo home，导入与删除共用同一技能列表", async (t) => {
   const { mkdir, readFile } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "paseo-settings-home-"));
   const dir = await mkdtemp(join(tmpdir(), "paseo-settings-entry-"));
-  const startup = join(dir, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   await mkdir(join(home, "managed", "luno-core"), { recursive: true });
   await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
   const path = join(dir, "agent-setup.json");
   await writeFile(path, JSON.stringify({
     version: 1,
     providers: ["codex-cchp"],
-    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed"), startupArtifact: startup },
+    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed") },
     mcp: { enabled: false },
   }));
   process.env.PASEO_AGENT_SETUP_CONFIG = path;
@@ -205,15 +201,13 @@ test("首次会话装配前等待已保存设置初始化，初读失败或非�
   const { mkdir, readFile, rm } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "paseo-init-home-"));
   const dir = await mkdtemp(join(tmpdir(), "paseo-init-"));
-  const startup = join(dir, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   await mkdir(join(home, "managed", "luno-core"), { recursive: true });
   await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
   const configPath = join(dir, "agent-setup.json");
   await writeFile(configPath, JSON.stringify({
     version: 1,
     providers: ["codex-cchp"],
-    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed"), startupArtifact: startup },
+    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed") },
     mcp: { enabled: true, servers: {
       plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
     } },
@@ -318,15 +312,13 @@ test("订阅新快照后迟到的初读成功或失败都不覆写有效值与�
   const { mkdir, rm } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "paseo-race-home-"));
   const dir = await mkdtemp(join(tmpdir(), "paseo-race-"));
-  const startup = join(dir, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   await mkdir(join(home, "managed", "luno-core"), { recursive: true });
   await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
   const configPath = join(dir, "agent-setup.json");
   await writeFile(configPath, JSON.stringify({
     version: 1,
     providers: ["codex-cchp"],
-    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed"), startupArtifact: startup },
+    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed") },
     mcp: { enabled: true, servers: {
       plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
     } },

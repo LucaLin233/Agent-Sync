@@ -33,7 +33,7 @@
 #   运行器、选路表或 CI 测试 workflow → plugin-deps 消费者
 #   统一会话装配插件源码、清单或测试 → 插件（agent-setup）
 #   Paseo 工具箱插件源码、清单或测试 → 插件（tools）
-#   共享提示词、技能入口或启动件渲染被插件测试消费 → 插件（agent-setup）
+#   技能入口被索引测试消费 → 插件（agent-setup）
 #   正文契约变更 → Minis 验收消费者
 #   对象登记变更 → Minis 验收消费者
 #   运行器、选路表或 CI 测试 workflow → auth 消费者

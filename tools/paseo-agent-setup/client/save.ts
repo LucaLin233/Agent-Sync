@@ -1,13 +1,5 @@
 import type { SetupMetadata } from "../shared/metadata";
-import { utf8ByteLength, type AgentSetupSettings } from "../shared/settings";
-
-/**
- * Pressable 的 onPress 会传入 GestureResponderEvent；只有显式字符串才是提示词覆盖值。
- * 旧实现把事件对象当成覆盖正文并调用 .trim()，在保存请求发出前就同步抛错。
- */
-export function promptValueFor(override: unknown, promptDraft: string): string {
-  return typeof override === "string" ? override : promptDraft;
-}
+import type { AgentSetupSettings } from "../shared/settings";
 
 /** 保存前与运行层同口径的地址校验：https、无 userinfo、无 query、无 fragment。 */
 export function publicUrlError(raw: string): string | null {
@@ -42,21 +34,14 @@ function narrowed(binding: string[] | undefined, allowed: string[] | undefined):
 export function buildPayload(input: {
   draft: AgentSetupSettings;
   meta: SetupMetadata;
-  promptValue: string;
 }): AgentSetupSettings {
-  const { draft, meta, promptValue } = input;
-  // 只提交开关与（旧版遗留的）收窄绑定；顶层 provider 与 mcpEnabled 不再写回，
-  // 默认所有已登记 provider，避免把有效值固化成用户覆盖。
+  const { draft, meta } = input;
+  // 保留旧设置收窄的索引和服务范围；等于受信范围时继续跟随受信配置。
+  const providers = narrowed(draft.providers, meta.providers);
   const allowed = new Map(meta.mcp.servers.map((server) => [server.id, server.allowedProviders]));
   return {
-    sharedEnabled: draft.sharedEnabled,
-    // 保存过 skillsEnabled 后两个开关独立；索引不再跟随共享启动。
+    ...(providers === undefined ? {} : { providers }),
     skillsEnabled: draft.skillsEnabled ?? false,
-    // 空白或与受信启动件相同都明确写空串（恢复默认），这样「恢复默认」才能清掉
-    // 已保存的自定义；否则把当前正文写回，但绝不把默认大段原文固化成自定义。
-    sharedPrompt: promptValue.trim() === "" || promptValue === meta.shared.startup.defaultText
-      ? ""
-      : promptValue,
     disabledSkills: [...(draft.disabledSkills ?? [])],
     servers: (draft.servers ?? []).map((entry) => {
       const binding = narrowed(entry.providers, allowed.get(entry.id) ?? meta.providers);
@@ -77,24 +62,11 @@ export type PreparedSave =
   | { payload: AgentSetupSettings; error: null }
   | { payload: null; error: string };
 
-/** 把事件参数、地址校验和长度校验收在一个不抛同步异常的准备步骤里。 */
 export function prepareSave(input: {
   draft: AgentSetupSettings;
   meta: SetupMetadata;
-  promptDraft: string;
-  override?: unknown;
 }): PreparedSave {
   const urlError = publicServerError(input.draft);
   if (urlError !== null) return { payload: null, error: urlError };
-  const promptValue = promptValueFor(input.override, input.promptDraft);
-  const payload = buildPayload({ draft: input.draft, meta: input.meta, promptValue });
-  // 按实际 payload 的 sharedPrompt（已归一化空白/默认正文）的 UTF-8 字节先挡一次；
-  // 含中文、emoji 与孤立代理项，服务端仍按 UTF-8 字节和受信上限复核。
-  if (utf8ByteLength(payload.sharedPrompt ?? "") > input.meta.shared.maxStartupBytes) {
-    return {
-      payload: null,
-      error: "共享提示词过长，超过受信配置的 " + input.meta.shared.maxStartupBytes + " 字节上限",
-    };
-  }
-  return { payload, error: null };
+  return { payload: buildPayload(input), error: null };
 }

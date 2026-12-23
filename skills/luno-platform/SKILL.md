@@ -4,7 +4,7 @@ description: 当前运行端（Minis、宿主端 Codex、Claude Code 及 paseo�
 ---
 # LUNO｜平台配置、运行时与本端记忆
 
-现行 Paseo 六角色（机器键/简名）：`dispatch` 总控、`implement` 编码、`deploy` 运维、`review` 审查、`investigate` 排查、`write` 文稿。总控唯一跨角色派发并承担主会话记忆/状态义务；五专业角色不转派、不承担主会话派发/记忆/状态义务，开始先完整加载 `luno-core`。旧 LUNO/LENS/FORGE、原生 CLI/Minis 入口保留。详见 `references/runtime-paseo.md`。
+现行 Paseo 六角色（机器键/角色名）：`dispatch` 总控调度、`implement` 编码实施、`deploy` 生产运维、`review` 独立审查、`investigate` 故障排查、`write` 文稿撰写。总控调度唯一跨角色派发并承担主会话记忆/状态义务；五专业角色不转派、不承担主会话派发/记忆/状态义务，开始先完整加载 `luno-core`。旧 LUNO/LENS/FORGE、原生 CLI/Minis 入口保留。详见 `references/runtime-paseo.md`。
 
 以下各项仅适用于标明的产品，不跨用能力、入口、实例或凭据。
 
@@ -45,4 +45,4 @@ description: 当前运行端（Minis、宿主端 Codex、Claude Code 及 paseo�
 ## 处理记忆
 
 - 实际涉及记忆读写、检索、更正、整理，或确需保存经验、实施经验固化（包括非平台任务），先完整读取 `references/memory-common.md`〔分支 memory-common〕，再按原触发读取共同维护、纠正及本端资源。
-- Minis 的 LUNO 主会话和 Paseo 的总控或旧入口 LUNO 主会话按端写入：Minis 按 `references/minis-memory.md`〔分支 minis-memory〕，Paseo 按 `references/runtime-host.md`〔分支 host-memory〕。
+- Minis 的 LUNO 主会话和 Paseo 的总控调度或旧入口 LUNO 主会话按端写入：Minis 按 `references/minis-memory.md`〔分支 minis-memory〕，Paseo 按 `references/runtime-host.md`〔分支 host-memory〕。

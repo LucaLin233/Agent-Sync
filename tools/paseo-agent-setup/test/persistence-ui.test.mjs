@@ -52,13 +52,11 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
   const root = await mkdtemp(join(tmpdir(), "paseo-persist-ui-"));
   const home = join(root, "home");
   await mkdir(home, { recursive: true });
-  const startup = join(root, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   const configPath = join(home, "agent-setup.json");
   await writeFile(configPath, JSON.stringify({
     version: 1,
     providers: ["codex-cchp"],
-    shared: { enabled: false, checkout: "/managed", skillsRoot: SKILLS, startupArtifact: startup },
+    shared: { enabled: false, checkout: "/managed", skillsRoot: SKILLS },
     mcp: { enabled: true, servers: {
       plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
     } },
@@ -181,13 +179,11 @@ test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保
   const root = await mkdtemp(join(tmpdir(), "paseo-persist-narrow-"));
   const home = join(root, "home");
   await mkdir(home, { recursive: true });
-  const startup = join(root, "startup.md");
-  await writeFile(startup, "创建会话时可能经启动信道注入角色来源：占位。\n\n仅当前会话角色为总控调度时适用本段。你测试。");
   const configPath = join(home, "agent-setup.json");
   await writeFile(configPath, JSON.stringify({
     version: 1,
     providers: ["codex-cchp", "claude-cchp"],
-    shared: { enabled: false, checkout: "/managed", skillsRoot: SKILLS, startupArtifact: startup },
+    shared: { enabled: false, checkout: "/managed", skillsRoot: SKILLS },
     mcp: { enabled: true, servers: {
       plain: { transport: "http", enabled: true, providers: ["codex-cchp", "claude-cchp"], url: "https://plain.example.invalid/mcp" },
     } },
@@ -199,7 +195,7 @@ test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保
   await writeFile(join(dir, "paseo-agent-setup.json"), JSON.stringify({
     version: 1,
     values: {
-      sharedEnabled: false, skillsEnabled: false, disabledSkills: [],
+      skillsEnabled: false, disabledSkills: [],
       servers: [{ id: "plain", enabled: true, providers: ["codex-cchp"] }],
       publicServers: [{ id: "pub", enabled: true, providers: ["claude-cchp"], url: "https://pub.example.invalid/mcp" }],
     },

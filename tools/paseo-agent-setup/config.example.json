@@ -7,9 +7,8 @@
     "claude-cch"
   ],
   "shared": {
-    "enabled": true,
     "checkout": "/home/example/agent-sync",
-    "startupArtifact": "/home/example/.paseo/shared-startup.md"
+    "includeSkillIndex": true
   },
   "mcp": {
     "enabled": false,

@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.3.0",
   "type": "module",
-  "description": "One launch-only plugin for shared startup context, managed-skill index, and deployer-fixed MCP injection.",
+  "description": "A Paseo plugin for the managed skill index, skill imports, and launch-time MCP attachment.",
   "files": [
     "paseo-plugin.json",
     "README.md",

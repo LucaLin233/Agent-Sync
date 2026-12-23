@@ -1,23 +1,21 @@
 # Paseo 统一会话配置
 
-本插件为 Paseo 中的 Codex 与 Claude 装配共享启动件、技能索引和受信 MCP。[角色 Profile 与启动件](../../platforms/paseo/README.md#现行部署插件模式)分开维护；私人追加只在 `daemon.appendSystemPrompt`。模型按索引读取 Agent-Sync 的技能正文和 `references/`；索引不进入 CLI 技能菜单。
+本插件为 Paseo 中的 Codex 与 Claude 装配技能索引和受信 MCP。[角色 Profile](../../platforms/paseo/README.md#现行部署插件模式)在创建时提供完整角色正文。私人追加只在 `daemon.appendSystemPrompt`。模型按索引读取 Agent-Sync 的技能正文和 `references/`；索引不进入 CLI 技能菜单。
 
 ## 界面设置
 
-Paseo「设置 → 插件 → Paseo 统一会话装配」可编辑共享提示词、管理技能，并逐项启停 MCP。
+Paseo「设置 → 插件 → Paseo 统一会话装配」可管理技能索引、导入和逐项停用技能，并逐项启停 MCP。
 保存值写入 daemon 侧设置文档，只覆盖下列字段；未保存或字段缺省时沿用 `agent-setup.json`。
 
 | 字段 | 界面 | 约束 |
 |---|---|---|
-| 共享启动提示词 | 独立开关 | 默认注入到所有已登记 provider；正文默认读受信 `startupArtifact`，可在「查看或编辑共享提示词」里自定义；空白保存即恢复默认 |
-| 技能索引 | 独立开关 | 单独决定是否追加技能索引，不再要求共享启动同时开启；两开时启动正文在前、索引在后 |
-| MCP 服务 | 每服务一个开关 | 只设开关；打开后注入到该服务在受信配置允许的全部 provider，与共享 provider 范围相互独立 |
+| 技能索引 | 开关 | 决定是否向受信配置指定的 provider 追加技能索引 |
+| MCP 服务 | 每服务一个开关 | 只设开关；打开后注入到该服务在受信配置允许的全部 provider，与技能索引的 provider 范围独立 |
 | 无认证服务加/改/删 | 折叠表单 | 只接受 https、无 userinfo/query/fragment；无 headers/env/command/argv 字段 |
 | 认证目标、变量名、header/prefix、命令、argv | 只读 | 只从受信配置读，界面不可改 |
 | 认证变量值 | 不提供 | 只显示变量名与固定端点，值从 daemon 启动环境读取 |
 
-「配置来源与范围」是展开/收起动作（不再用开关，避免被误读成生效设置），展开后显示共享与 MCP 两条
-provider 范围、受管检出、技能根和每个服务的只读详情（目标、变量名、认证头、传输、注入范围）。
+展开「配置来源与范围」可查看技能索引与 MCP 的 provider 范围、受管检出、技能根和每个服务的只读详情（目标、变量名、认证头、传输、注入范围）。
 
 ### 从仓库安装或切换来源
 
@@ -45,14 +43,6 @@ paseo plugin update paseo-agent-setup --ref main
 如需回退，移除 Git 安装，用原 ID 装回原本地目录，恢复设置与桥接路径，然后重载并回读。
 分支维护见 [Paseo 发布说明](../../platforms/paseo/README.md#仓库分支与插件发布)。部署布局、角色分工、运行时原生委派禁用和更新/回滚见 [现行部署（插件模式）](../../platforms/paseo/README.md#现行部署插件模式)。
 
-### 共享提示词查看与编辑
-
-在「提示词正文」行点「查看与编辑」可打开编辑窗，查看本插件追加的共享正文。默认正文来自受信配置的启动件
-（daemon 端按 `readStartup` 的锚点、哈希和大小校验读取），已自定义时显示自定义正文。可在多行输入框里
-修改并随其它设置一起保存；留空保存或点「恢复默认」会重新读取启动件。自定义只替换本插件追加的共享段，
-不改角色 Profile、`daemon.appendSystemPrompt`/GLOBAL 或其它 prompt，也不会随客户端保存把默认大段原文
-固化成覆盖。读取失败时只显示错误码，不显示半段内容。
-
 ### 导入技能
 
 「技能」列出受管技能和手动导入的技能。通过链接导入可使用公开 GitHub 技能目录、单个
@@ -69,7 +59,7 @@ paseo plugin update paseo-agent-setup --ref main
 可移除导入副本；删除后再次导入同名技能时沿用已保存的停用状态。
 
 设置页首次打开时用服务端 `setup-metadata` 返回的有效值（受信配置与已保存设置合并后）作表单初值，
-不会从空对象起步；没有受信配置时仍注册设置页，只返回空元数据且不装配技能、MCP 或共享启动内容。
+不会从空对象起步；没有受信配置时仍注册设置页，只返回空元数据且不装配技能索引或 MCP。
 首次会话装配前会等待已保存设置初始化完成：订阅先到达的新快照不会被迟到的初读覆盖；非法更新保留
 上一有效快照和固定诊断码，不把旧元数据当新保存成功；初始化失败且尚无有效快照时，本应受管的请求
 以 `settings_unavailable` 明确失败，未命中受管范围的请求保持原行为。保存用当前受控快照的 revision，
@@ -79,9 +69,11 @@ paseo plugin update paseo-agent-setup --ref main
 
 ### 旧设置的兼容
 
-- 共享 provider 名单与逐服务 provider 绑定在 schema 里保留为可选字段，只用于读取旧值。
-  新版界面不写这两类字段：共享缺省即全部已登记 provider，MCP 缺省即该服务在受信配置里的全部允许项；
-  已有条目的旧式收窄 `providers` 在保存时原样保留，不会因界面开关编辑而扩大到全集。
+- 保存了 `skillsEnabled` 时优先使用该值；否则旧技能状态取
+  `(saved.sharedEnabled ?? trusted.shared.enabled) && (saved.includeSkillIndex ?? trusted.shared.includeSkillIndex)`。
+  已保存的顶层 `providers` 保留原有的索引范围。新设置保存技能开关和逐项停用状态。
+- 旧设置的 `sharedPrompt` 只供兼容解析，解析后的设置、元数据和界面保存均不带该键。
+  旧受信文件的 `startupArtifact` 和 `startupSha256` 可原地留存，插件忽略这两个字段。
 - 旧版总开关 `mcpEnabled=false` 视为「保存时全部逐项关闭」，会压过同一份快照里的 `enabled:true`，
   不会因为在新界面打开一项就把其它旧停用服务一起复活。新版保存不写 `mcpEnabled`，以逐项布尔值为准。
 - 初次安装时 host 级 `mcp.enabled=false` 仍让逐项默认全关；受信服务的 `enabled:true` 只有在
@@ -95,38 +87,23 @@ MCP 名会把 `-` 归一为 `_`，所以 `foo-bar` 与 `foo_bar` 是同一个名
 受信配置里的两个服务若归一后同名且 provider 范围重叠（包括已登记但当前禁用的项），加载时以 `ConfigError`（`server_scope_conflict`）拒绝，避免同一 provider 上出现重名 MCP；范围不重叠时允许。
 
 设置 schema 是 strictObject，没有 target/tokenEnv/headers/command/args 键，所以手工 RPC 写入
-同名键会被拒绝；`server/overlay.ts` 合并时也只从受信配置取这些字段。保存后新会话生效，
-正在运行的会话保持原指令。若 daemon 没有自动重载设置订阅，用「重载」按钮或 Paseo 插件页 reload。
+同名键会被拒绝；`server/overlay.ts` 合并时也只从受信配置取这些字段。保存后，新会话按有效设置装配。插件重载后，已打开的 agent 可能在下次发送前重开并重新装配附加内容。若 daemon 没有自动重载设置订阅，用「重载」按钮或 Paseo 插件页 reload。
 
 ## 试用
 
 需要 Paseo 0.18.0 或更高版本。带认证的 MCP 需要 Linux 或 macOS 和 Python 3.8+，且 daemon 和 provider 都可以从 `PATH` 找到 `python3`。
 
-1. 参考 [配置示例](config.example.json)，在测试 daemon 的 home 下创建 `agent-setup.json`。设置实际 provider ID、受管检出、共享指令文件和桥接脚本的绝对路径。共享指令和 MCP 可各自关闭。单个服务可用 `providers` 缩小接收范围，省略则采用顶层名单；共享提示词与 MCP 的范围分别判定。
+1. 参考 [配置示例](config.example.json)，在测试 daemon 的 home 下创建 `agent-setup.json`。设置实际 provider ID、受管检出和桥接脚本的绝对路径。技能索引和 MCP 可各自关闭。单个服务可用 `providers` 缩小接收范围，省略则采用顶层名单。技能索引与 MCP 的范围分别判定。
 2. 需要认证时，将对应变量注入 daemon 的启动环境。配置只保存变量名、非秘密地址和启动参数。`PASEO_AGENT_SETUP_CONFIG` 可指定其他配置文件。使用默认文件时，保存配置后 reload 插件即可应用。
 3. 在启用了可信插件的测试 daemon 上运行 `paseo --home <测试目录> plugin install <本目录绝对路径>`，再用 `paseo --home <测试目录> plugin ls` 确认状态。改配置后对同一 daemon 执行 `plugin reload paseo-agent-setup`。
-4. 给 Codex 与 Claude 使用干净的 provider 家目录，各新建会话核对角色正文、共享指令、技能索引与 MCP 调用。处理完当前 MCP 调用再 reload 或禁用，旧 socket 会随插件关闭。插件禁用后的新会话会停止接收本插件内容。已有会话历史保留原指令。
+4. 给 Codex 与 Claude 使用干净的 provider 家目录，各用完整 Profile 新建会话，核对角色正文、技能索引与 MCP 调用。处理完当前 MCP 调用再 reload 或禁用，旧 socket 会随插件关闭。插件禁用后的新会话会停止接收本插件内容。旧会话的历史仍保留。
 
 验收先看客户端是否已按宿主（`serverId`）和插件 ID 批准该插件的客户端执行；未批准时设置页与贡献不会出现，不能据此判断插件失效。manifest 下限保持 `>=0.18.0`，不要添加 `requirements.app`：旧 daemon 的严格 schema 会拒绝这个新字段。
 
-从与 Profile 同版本的受管检出渲染公开共享指令。更新、回读和回退按[更新与回滚](../../platforms/paseo/README.md#更新与回滚)第 2 步及回滚段执行；插件 Git 更新不能代替重渲染，`paseo reload` 不能代替插件重载。启用 `startupSha256` 时制品与摘要须成对切换和恢复，失配报 `startup_sha_mismatch`。
+按[更新与回滚](../../platforms/paseo/README.md#更新与回滚)生成并回读十二条完整 Profile，再切换同 ID 的插件。
 
-```sh
-tmp="$(mktemp -d)" || exit 1
-trap 'rm -rf -- "$tmp"' EXIT
-python3 -B "$CHECKOUT/tools/link-install.py" --checkout "$CHECKOUT" \
-  --render-paseo-startup-artifact > "$tmp/startup.md" || exit 1
-test -s "$tmp/startup.md" || exit 1
-grep -q '创建会话时可能经启动信道注入角色来源' "$tmp/startup.md" || exit 1
-grep -q '仅当前会话角色为总控调度时适用本段。你' "$tmp/startup.md" || exit 1
-# 校验通过后，再按〈更新与回滚〉成对切换制品与摘要。
-```
-
-`CHECKOUT` 是本次核实的非秘密受管检出路径。
-
-该入口只向 stdout 输出，不直接改写现役 `startupArtifact`；`>` 直写会在渲染失败时先截断旧制品并造成摘要失配。先在独占临时目标校验渲染字节，确认后再按〈更新与回滚〉替换制品，启用 `startupSha256` 时在同一次写入更新摘要并回读。该入口从 `prompt/DISPATCH.md` 渲染现行总控启动件；没有角色来源且入口明确允许裸创建时才默认总控，已知受管创建缺少声明、专业角色正文或总控共享职责段，以及角色未知、来源冲突、声明与正文或预期角色错配时停依赖，不回退总控；不按首条正文的角色行选择。现行插件启动件与旧 LUNO 启动件在锚点校验下有限兼容升级窗口。角色 Profile 的完整形态仍由 `--render-paseo-profile-prompts` 输出（总控为单句声明，其余五角色为完整形态）。
-
-插件默认跳过后台会话和历史读取。后台共享上下文可通过 `shared.includeBackground` 启用。共享指令或受管核心技能不可用时，会话启动返回错误。
+技能索引默认跳过后台会话和历史读取。`shared.includeBackground` 可启用后台索引。
+启用索引且受管核心技能不可用时，会话启动返回错误。
 
 ## 子任务接续
 
@@ -144,23 +121,22 @@ grep -q '仅当前会话角色为总控调度时适用本段。你' "$tmp/startu
 
 先在客户端按宿主（`serverId`）和插件 ID 批准本插件的客户端执行，再逐项核对下列实际场景；页面或贡献不出现时先看批准状态，再查插件状态。
 
-- **切换 provider**：沿用同一 `agentId` 切换 provider 时，保留原 `systemPrompt`（创建时角色来源不变），切换后重跑 `agent.open.before` 启动 hook，新会话仍应带上共享启动件与技能索引。
+- **切换 provider**：沿用同一 `agentId` 切换 provider 时，保留原 `systemPrompt`（创建时角色来源不变），切换后重跑 `agent.open.before` 启动 hook，重开时按目标 provider 的范围装配技能索引与 MCP。
 - **受管角色**：换角色须从对应 Profile 新建会话，按[现行部署](../../platforms/paseo/README.md#现行部署插件模式)核对声明与正文，不改已运行会话的 `systemPrompt`。
-- **目标 provider 的共享启动件**：在该 provider 的新会话核对共享启动件正文逐字一致，技能索引在其后；两开关独立时分别核对只开其一的形态。
 - **技能索引**：核对实际注入的受管技能清单与停用项，索引项能定位到受管检出中的原文。
 - **MCP**：核对受信 MCP 服务按该 provider 的注入范围出现并能完成一次调用。
-- **普通新会话**：确认只收到共享启动件、技能索引和 MCP，不额外获得角色切换能力。
+- **普通新会话**：核对没有受管角色正文，按 provider 范围装配技能索引与 MCP。
 
 ## 验证
 
-在隔离的 Paseo 0.18.1 上，通过真实 Codex CLI 0.172.0 和 Claude Code 2.1.332 各跑了一次会话。回环测试服务核对了角色正文、共享启动指令、技能索引、认证工具调用与返回。Claude 的工具调用经 Paseo 单次审批。两个 provider 的测试家目录都没有共享提示词或技能链接。
+旧共享启动件版本在隔离的 Paseo 0.18.1 上，通过真实 Codex CLI 0.172.0 和 Claude Code 2.1.332 各跑了一次会话。回环测试服务核对了角色正文、共享启动指令、技能索引、认证工具调用与返回。Claude 的工具调用经 Paseo 单次审批。两个 provider 的测试家目录都没有共享提示词或技能链接。
 
-在隔离的 Paseo 0.22.4 上，用本地模拟的 Codex app-server 与回环 MCP 服务复核统一会话装配：Profile `systemPrompt`、完整共享启动件、受管技能索引与 MCP 注入顺序一致，并通过注入的 MCP 完成 `initialize`、`tools/list` 与实际 `tools/call` 返回。该验证不替代真实 provider 与桌面/移动客户端的验收。
+旧共享启动件版本另在隔离的 Paseo 0.22.4 上，用本地模拟的 Codex app-server 与回环 MCP 服务复核统一会话装配：Profile `systemPrompt`、完整共享启动件、受管技能索引与 MCP 注入顺序一致，并通过注入的 MCP 完成 `initialize`、`tools/list` 与实际 `tools/call` 返回。该验证不替代真实 provider 与桌面/移动客户端的验收。
 
-本地开发可运行 `npm install`、`npm run typecheck` 与 `npm test`。`test/settings.test.mjs` 覆盖
+本地开发可用仓库 `tests/plugin-deps.py` 按锁文件准备依赖，再运行 `tests/run-tests.sh case test-paseo-agent-setup.sh`。`test/settings.test.mjs` 覆盖
 设置 schema 的拒绝面、合并优先级、只读元数据不含认证值和保存后参与下次会话装配；
-`test/features.test.mjs` 覆盖四种开关组合与旧配对状态、自定义共享正文、链接导入、同名冲突、受管与
-导入技能停用和删除；`test/client-save.test.mjs` 与 `test/settings-ui.test.mjs` 覆盖保存入口收到
+`test/features.test.mjs` 覆盖索引开关和旧配对状态、链接导入、同名冲突、受管与
+导入技能停用和删除；`test/plugin.test.mjs` 覆盖旧正文键经过 schema 和 JSON 校验后被剔除；`test/client-save.test.mjs` 与 `test/settings-ui.test.mjs` 覆盖保存入口收到
 Pressable 事件、技能开关和失败反馈；`test/persistence.test.mjs` 与 `test/persistence-ui.test.mjs`
 用 daemon 真实设置存储实现（经 `PASEO_SERVER_SETTINGS_STORE` 指定，未指定时跳过）核对保存、重读、
 冲突、MCP 与技能开关，以及 hook 生效。

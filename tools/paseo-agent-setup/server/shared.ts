@@ -1,20 +1,7 @@
-/**
- * 共享启动上下文：只读受管检出里的既有产物，不新增规则副本。
- *
- * 开启时它是硬门槛：原文不可读、超限、UTF-8 不合法、哈希不符，或它不像一份
- * 已渲染的启动件（缺角色启动段/职责段锚点，或新旧锚点冲突），都抛错阻止该新会话启动。
- * 静默跳过会让撤掉旧家目录入口后规则凭空消失，这比启动失败更危险。
- */
-import { createHash } from "node:crypto";
+/** 会话技能索引。读取技能入口的元数据，正文由会话按需加载。 */
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigError, type SharedConfig } from "./config";
-
-/** 已渲染启动件的两个必备锚点：任一缺失说明这不是可用的启动件。
- * 现行启动件与旧 LUNO 启动件各恰有一个职责段锚点；旧件仅在升级/回退窗口保留有限兼容。 */
-export const STARTUP_ANCHOR = "仅当前会话角色为总控调度时适用本段。你";
-export const LEGACY_STARTUP_ANCHOR = "仅当前会话角色为 LUNO 时适用本段。你";
-export const ROLE_BLOCK_ANCHOR = "创建会话时可能经启动信道注入角色来源";
 
 export const INDEX_HEADER = [
   "Paseo 共享技能索引（索引非正文；按需读取，非 provider 发现/加载证据）。",
@@ -141,43 +128,4 @@ export function renderIndex(config: SharedConfig, skills: SkillEntry[], imported
     }
   }
   return lines.join("\n");
-}
-
-export type StartupFailure = "missing" | "too_large" | "sha_mismatch" | "not_utf8" | "anchor_missing";
-
-/**
- * 读并校验已渲染启动件；任何不确定都抛 ConfigError，由 hook 让该次 open 失败。
- */
-export function readStartup(config: SharedConfig): string {
-  let info;
-  try {
-    info = statSync(config.startupArtifact);
-  } catch {
-    throw new ConfigError("startup_missing");
-  }
-  if (!info.isFile()) throw new ConfigError("startup_missing");
-  if (info.size > config.maxStartupBytes) throw new ConfigError("startup_too_large");
-  let bytes: Buffer;
-  try {
-    bytes = readFileSync(config.startupArtifact);
-  } catch {
-    throw new ConfigError("startup_missing");
-  }
-  if (config.startupSha256 && createHash("sha256").update(bytes).digest("hex") !== config.startupSha256) {
-    throw new ConfigError("startup_sha_mismatch");
-  }
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    throw new ConfigError("startup_not_utf8");
-  }
-  // 锚点检查：确认这确实是渲染过的启动件，而不是被截断、错配或替换成别的文件。
-  // 现行总控启动件与旧 LUNO 启动件各恰有一个职责段锚点，二者并存或都缺失均阻断。
-  const anchors = [STARTUP_ANCHOR, LEGACY_STARTUP_ANCHOR]
-    .reduce((count, anchor) => count + text.split(anchor).length - 1, 0);
-  if (!text.includes(ROLE_BLOCK_ANCHOR) || anchors !== 1) {
-    throw new ConfigError("startup_anchor_missing");
-  }
-  return text;
 }
