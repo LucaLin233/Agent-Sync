@@ -113,8 +113,9 @@ enabled = false
 ## 合并、安装与迁移
 
 1. 在同版本隔离实例先合并示例。核对 Codex 家目录中两组的 `model_providers` 配置，以及每个 Claude Code 入口实际使用的网关和指令来源。按各自启动方式注入获准的鉴权，Paseo 示例只放非秘密设置。
-2. 隔离验收通过后，在目标实例按字段合并 `daemon.tools`（总开关与 `groups.orchestration` 等工具组）和 `agents.providers`。目标 daemon 仍只认旧字段时保留 `daemon.mcp`，并按 `mcp.enabled`/`injectIntoAgents` 的兼容映射核对；不要在旧版严格 schema 上写入它不认识的 `daemon.tools`。MCP 服务定义、注入范围和认证不因这次合并改变。十二条 Profile 按〈现行部署〉的 Profile 分工取值，不直接照搬示例。现役旧 `luno/lens/forge` 六条的 `modeId`、`options` 与权限作为本批模板：总控/编码/文稿沿用 `luno`（`gpt-6.2-sol`，high），运维/排查沿用 `forge`（`deepseek-flash`，high），审查沿用 `lens`（`gpt-6.3-astra`，不设 `thinkingOptionId`），两网关同用 `full-access`、`service_tier: default`；参数来源为旧模板与部署前实测目录，现场若目录不同停相应 Profile 交负责人。保留其他 Profile，并核对每个新角色 ID `<网关>-<键>` 只出现一次。保留监听、认证、其他插件及 MCP 设置。旧 `luno/lens/forge` Profile 与旧 provider ID 保留原条目并在维护窗口后禁用，以保留旧会话引用；旧 CCHP/CCH 不自动接新协议单。已有会话的续聊能力须单独验证。由 daemon 提供的私人提示词按 [sync-host](../../skills/luno-core/references/sync.md#branch-sync-host) 维护。来自热修版的迁移仍须核对旧插件和实际程序入口，再按既有迁移与回退范围处理。
-3. 合并后执行 `paseo reload`，按回执处理需要重启的路径，再回读 provider 可用状态和两网关十二条 Profile，核对两条总控逐字等于单句声明、十条专业角色逐字等于渲染输出（Paseo 保存和加载时会 trim，渲染值首尾无空白），并在同一 daemon 短窗口内完成旧链收口、插件启动件/摘要与 Profile 一起回读。从获准的新会话验收实际 provider、模型和权限模式；角色派发时确认声明已注入，首条消息只写任务正文。Claude Code 被选作角色 provider 时，另验角色声明识别、插件共享启动件和受管原文加载。插件布局没有按安装器生成的 Codex/Claude 共享入口，不需要同步生成文件；十二条 Profile 在维护窗口内一并处理，旧会话不迁移。
+2. 隔离验收通过后，在目标实例按字段合并 `daemon.tools`（总开关与 `groups.orchestration` 等工具组）和 `agents.providers`。目标 daemon 仍只认旧字段时保留 `daemon.mcp`，并按 `mcp.enabled`/`injectIntoAgents` 的兼容映射核对；不要在旧版严格 schema 上写入它不认识的 `daemon.tools`。MCP 服务定义、注入范围和认证不因这次合并改变。十二条 Profile 按〈现行部署〉的 Profile 分工取值，不直接照搬示例。**模型来源**与**权限模板来源**分开核对：模型与思考档按本批矩阵及部署前实际模型目录确认——总控/编码/文稿用 `gpt-6.2-sol`（high），运维/排查用 `deepseek-flash`（high），审查用 `gpt-6.3-astra`（不设 `thinkingOptionId`）；现场目录不同或思考档不受支持就停相应 Profile 交负责人。**权限模板来源**只取现役旧角色：旧 `LUNO`→总控，旧 `FORGE`→编码/运维/排查，旧 `LENS`→审查/文稿，沿用其 `modeId`、`options` 与权限上限（本批模板为 `full-access`、`service_tier: default`）；部署前由获准主体核对父会话实际权限，模板不得扩大权限，实际权限扩大或无法验明即停依赖派发。保留其他 Profile，并核对每个新角色 ID `<网关>-<键>` 只出现一次。保留监听、认证、其他插件及 MCP 设置。旧 `luno/lens/forge` Profile 与旧 provider ID 保留原条目并在维护窗口后禁用，以保留旧会话引用；旧 provider ID 仅在确认不再承接新协议后才退出，现役 `codex-cchp`、`codex-cch` 继续使用。旧 CCHP/CCH 不自动接新协议单。已有会话的续聊能力须单独验证。由 daemon 提供的私人提示词按 [sync-host](../../skills/luno-core/references/sync.md#branch-sync-host) 维护。
+3. 切换前由获准主体核对主力 daemon 的私人追加 `daemon.appendSystemPrompt` 与新版启动协议是否冲突，并核现有前态；有冲突或未能核实即暂停开放新协议派发，按私人字段的确切授权与前态另处理，插件不覆盖该字段（核对不读取私人字段则不操作其内容）。实际新会话生效待实机验收。
+4. 合并后执行 `paseo reload`，按回执处理需要重启的路径，再回读 provider 可用状态和两网关十二条 Profile，核对两条总控逐字等于单句声明、十条专业角色逐字等于渲染输出（Paseo 保存和加载时会 trim，渲染值首尾无空白），并在同一 daemon 短窗口内完成旧链收口、插件启动件/摘要与 Profile 一起回读。从获准的新会话验收实际 provider、模型和权限模式；角色派发时确认声明已注入，首条消息只写任务正文。Claude Code 被选作角色 provider 时，另验角色声明识别、插件共享启动件和受管原文加载。插件布局没有按安装器生成的 Codex/Claude 共享入口，不需要同步生成文件；十二条 Profile 在维护窗口内一并处理，旧会话不迁移。
 
 ### 更新与回滚
 
@@ -132,7 +133,7 @@ enabled = false
 
 ## 角色协议（软角色）
 
-插件按创建信道选角色，无角色来源按总控，不认任务首行；创建后不能切换，冲突暂停。只有实际渲染启动段的安装器入口（Codex 显式 `paseo-append-system-prompt`、Claude `claude-main`）才兼容无声明时的首条精确角色行。原生 CLI/Minis 与旧 LUNO/LENS/FORGE 入口继续可用，不随现役入口隐式切换。
+插件按创建时实际注入的来源选角色；没有角色来源且入口明确允许裸创建时才默认总控，不认任务首行；已知受管创建缺少声明、专业角色正文或总控共享职责段，以及角色未知、来源冲突、声明与正文或预期角色错配时停依赖，不回退总控。创建后不能切换。只有实际渲染启动段的安装器入口（Codex 显式 `paseo-append-system-prompt`、Claude `claude-main`）才兼容无声明时的首条精确角色行；原生 CLI/Minis 与旧 LUNO/LENS/FORGE 入口继续可用，不随现役入口隐式切换。
 
 - 角色来源、新六角色/旧 LUNO/LENS/FORGE 原文与 `luno-core` 加载、兼容及免重读条件按 [sync-host 第 3 步](../../skills/luno-core/references/sync.md#branch-sync-host)。Claude 与 Codex 共用角色 Profile。角色不授予权限、不改变准入；受派后不得再委派。
 - MCP 逐字校验、转发与停止条件见[派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)；不得退回角色行。前台迁移按[前台直建与草稿 Speed](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-operations)验收客户端请求、daemon 注入与新会话生效，不把裸模型选择当作角色 Profile。

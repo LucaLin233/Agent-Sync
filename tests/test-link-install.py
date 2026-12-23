@@ -977,7 +977,12 @@ module.main(sys.argv[2:])
         self.assertEqual(proc.stderr, b"", proc.stderr)
         self.assertEqual(proc.returncode, 0)
         text = proc.stdout.decode("utf-8")
-        self.assertIn("没有上述声明时按总控", text)
+        self.assertIn("没有角色来源且入口明确允许裸创建时才默认总控", text)
+        self.assertIn("已知受管创建缺少声明、专业角色正文或总控共享职责段", text)
+        self.assertIn("角色未知、来源冲突、声明与正文或预期角色错配时，停止依赖该角色的任务，不回退为总控", text)
+        self.assertIn("旧单句旧角色声明只用于明确的旧入口迁移或回退，不接受新协议派单", text)
+        self.assertIn("总控的正式 SDK 完整原文以注入的 prompt/DISPATCH.md 与实际受管全文判等识别", text)
+        self.assertIn("总控原文首行是通用回复风格，不以角色名开头", text)
         self.assertIn("首条任务正文即使以", text)
         self.assertIn("也不据此选择角色", text)
         for fragment in ("角色 Profile 的 systemPrompt", "受管会话角色：总控。",
@@ -1073,6 +1078,11 @@ module.main(sys.argv[2:])
         review = self.checkout / "subagents/REVIEW.md"
         original = review.read_bytes()
         review.write_bytes(original + "\n你是审查，第二处\n".encode("utf-8"))
+        with self.assertRaises(INSTALL.InstallError) as caught:
+            self.render_values(("cchp",))
+        self.assertEqual(caught.exception.code, "role_startup_anchor")
+        # 专业角色正文换错角色锚点：渲染入口按预期角色阻断，不把错配正文交付 Profile。
+        review.write_bytes(original.replace("你是审查，".encode("utf-8"), "你是文稿，".encode("utf-8"), 1))
         with self.assertRaises(INSTALL.InstallError) as caught:
             self.render_values(("cchp",))
         self.assertEqual(caught.exception.code, "role_startup_anchor")
