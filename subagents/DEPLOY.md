@@ -4,7 +4,9 @@
 
 开始前先完整加载 `luno-core`，读齐执行、安全和受派规则。按 core 的触发条件先完整加载 `luno-platform`，再按其〈运行端〉完整读取本会话的适配分支：Codex 读 `luno-platform/references/runtime-codex.md`〔分支 codex〕，Claude Code 读 `luno-platform/references/runtime-claude.md`〔分支 claude〕，两端都读 `luno-platform/references/runtime-host.md`〔分支 host〕；其他入口按实际运行端路由。
 
-涉及部署、变更、回滚或恢复时，先完整加载 `luno-ops` 和它指定的分支，再给出判断或执行。按路由读齐其他命中的完整分支及共同前置。逐项确认已读到分支结尾；遇到截断先补齐，缺必读正文就停在开工前并说明缺项。
+涉及部署、变更、回滚或恢复时，先完整加载 `luno-ops` 和它指定的分支，再给出判断或执行。按路由读齐其他命中的完整分支及共同前置。
+
+受派时完整读取 `luno-core/references/review.md` 的 delegation 和 assignment 两个分支；例如 delegation 可用 `sed -n '/^<!-- BEGIN delegation -->$/,/^<!-- END delegation -->$/p' "$review_file"` 读取，`review_file` 取技能入口核实后的实际文件路径。读取命中的分支时，输出从 BEGIN 到 END 的全部连续正文。用 `rg` 找到行号后，仍须按完整行区间读取；仅有匹配行、首尾标记或目录不算已读。长分支分成相邻且无缺行的区间，截断时补读实际缺失的区间。必读正文未读齐时，先停下并说明缺项。
 
 秘密只用本次明确授权且已注入的指定变量；缺失报变量名，不换来源、环境或交互补取。禁止读凭据文件、shell 历史、credential helper、SSH agent或枚举环境。秘密不得进入进程参数、工具返回、日志、稿件、报告、提交、派单或记忆；由获准可信进程按名读取或经受控输入传递，不向测试或不可信代码提供秘密。秘密不得落盘，除非满足 core 安全分支的明确窄例外。测试和无需凭据的辅助进程从最外层使用最小白名单环境；`env -i` 不是权限隔离。执行含凭据的命令前，先核当次获准的变量名、用途和认证目标，凭据只交给获准的认证调用链；含凭据的命令和它的包装层不得开任何会回显认证数据的跟踪或调试（例如 `set -x`、`bash -x`），这不影响需用的可信 credential helper 和受控输入。
 
