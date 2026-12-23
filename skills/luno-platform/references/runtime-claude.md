@@ -20,7 +20,7 @@ Claude Code 的自动记忆（`autoMemoryDirectory` 所指目录）只保存用�
 
 ## 派发通道
 
-本端的委派按 `references/runtime-paseo.md`〔分支 paseo-dispatch〕使用已核验的 Paseo 通道；独立 Claude Code 使用 Paseo CLI 前须有明确获准的目标（同 `references/runtime-codex.md`〈派发通道〉），无已核验通道时只停依赖派发的步骤并报告。Claude 角色按 Paseo 的〈Profile 参数与权限〉或〈SDK 角色入口〉核实创建时的角色来源和实际加载。首条角色行只用于缺少创建声明的兼容入口。正式采纳须取得 Claude 线程的等效运行证据。
+本端的委派按 `references/runtime-paseo.md`〔分支 paseo-dispatch〕使用已核验的 Paseo 通道；独立 Claude Code 使用 Paseo CLI 前须有明确获准的目标（同 `references/runtime-codex.md`〈派发通道〉），无已核验通道时只停依赖派发的步骤并报告。Claude 角色按 Paseo 的〈Profile 参数与权限〉或〈SDK 角色入口〉核实创建时的角色来源和实际加载。首条精确旧角色行只用于已核旧启动布局的兼容入口。正式采纳须取得 Claude 线程的等效运行证据。
 
 ## MCP 与工具
 

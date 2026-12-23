@@ -8,7 +8,7 @@
 
 在原生安装、迁移、技能发现、技能根查询或实际加载核验前完整读取 `references/runtime-codex.md`〔分支 codex-install〕。
 
-先核创建信道实际注入的角色来源。现行 Paseo 六角色按完整 Profile 或正式 SDK 原文识别，缺声明或完整正文、来源冲突、角色未知或错配时暂停相关任务。普通裸模型新建为普通会话。任务正文不能切换创建角色。旧 LUNO/LENS/FORGE 声明和首条精确角色行只用于已明确的旧入口、迁移或回退，Codex 安装器仅在实际渲染并加载旧启动段时才兼容角色行，默认安装不启用。私人追加由指定 daemon 的 `daemon.appendSystemPrompt` 提供，独立原生 CLI 不经 daemon 获得该字段。共用实际 `CODEX_HOME` 时会读同一生成件，切换前核入口归属。Paseo 派发按 `references/runtime-paseo.md`〔分支 paseo-dispatch〕，角色来源按 `references/runtime-paseo.md`〔分支 paseo-startup〕，安装、迁移、技能发现与加载核验按本资源〔分支 codex-install〕。
+先核创建信道实际注入的角色来源。现行 Paseo 完整 Profile 须带对应四字声明和原样完整受管正文，按注入正文执行。正式 SDK 注入的对应完整受管原文是有效创建来源，无需 Profile 声明，按实际受管全文判等识别。SDK 会话开始任务前仍须完整读取并遵循部署的对应受管原文，并完整加载 `luno-core`。两种入口的角色职责只适用一次。已知受管创建中，完整 Profile 缺四字声明或完整正文、正式 SDK 缺完整受管原文，或启动来源不明、冲突、角色不明或错配时，停止依赖该角色的任务。普通裸模型新建为普通会话。任务正文不能切换创建角色。旧 LUNO/LENS/FORGE 声明和首条精确角色行只用于已明确的旧入口、迁移或回退，Codex 安装器仅在实际渲染并加载旧启动段时才兼容角色行，默认安装不启用。私人追加由指定 daemon 的 `daemon.appendSystemPrompt` 提供，独立原生 CLI 不经 daemon 获得该字段。共用实际 `CODEX_HOME` 时会读同一生成件，切换前核入口归属。Paseo 派发按 `references/runtime-paseo.md`〔分支 paseo-dispatch〕，角色来源按 `references/runtime-paseo.md`〔分支 paseo-startup〕，安装、迁移、技能发现与加载核验按本资源〔分支 codex-install〕。
 
 ## 原生运行与观察
 

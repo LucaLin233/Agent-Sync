@@ -1028,6 +1028,20 @@ module.main(sys.argv[2:])
                 declaration = f"受管会话角色：{name}。\n\n".encode("utf-8")
                 self.assertEqual(values[f"{gateway}-{key}"].encode("utf-8"),
                                  declaration + (self.checkout / rel).read_bytes())
+        # 启动提示词的两条入口分别声明前提，SDK 原文不带 Profile 声明。
+        for key, _, rel in specs:
+            with self.subTest(role=key):
+                body = (self.checkout / rel).read_text(encoding="utf-8")
+                self.assertFalse(body.startswith("受管会话角色："))
+                clauses = dict(line.removeprefix("- **").split("**。", 1)
+                               for line in body.splitlines()
+                               if line.startswith(("- **完整 Profile**", "- **正式 SDK 原文**", "- **停止条件**")))
+                self.assertEqual(set(clauses), {"完整 Profile", "正式 SDK 原文", "停止条件"})
+                self.assertRegex(clauses["完整 Profile"], r"四字角色声明.*两个 LF.*完整受管正文.*按注入正文执行")
+                self.assertRegex(clauses["正式 SDK 原文"], r"有效创建来源.*无需 Profile 声明.*全文逐字判等")
+                self.assertRegex(clauses["正式 SDK 原文"], r"任务前.*完整读取并遵循部署.*加载 `luno-core`")
+                self.assertRegex(clauses["停止条件"],
+                                 r"Profile 缺.*声明.*正文、正式 SDK 缺.*原文.*不明.*冲突.*错配.*停止.*只适用一次")
         # 旧 LUNO/LENS/FORGE 渲染入口保留，不删除旧文件或旧原生布局。
         legacy = INSTALL.legacy_profile_prompt_values(self.checkout, ["cchp"])
         self.assertEqual(sorted(legacy), ["cchp-forge", "cchp-lens", "cchp-luno"])
