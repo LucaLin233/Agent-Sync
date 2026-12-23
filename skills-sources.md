@@ -75,10 +75,9 @@ S1–S5 的许可都是 MIT，版权行分别为：S1 与 S2 `Copyright (c) 2026
 
 **未采纳**：与 search/contents 重复的 Exa `common-mistakes.md`、`prompting-and-patterns.md`，同义客户端技能、SDK、Agent、监控、SELECT、求职、安装器；拒绝禁止换源、强制子代理/模型、固定题/条/轮数、401 匿名降级、摘要即定论、厂商独占路由。历史辨析不启用新产品。
 
-**官方接口文档**：以下 URL 于 2026-11-01 返回 200；源仓库、提交、末改日期和版权行不可确认，再分发表达许可未决，故只改写接口事实、不转载或套用 MIT。追新重取原 URL 比快照，取回日不冒充发布日期。
+**官方接口文档**：2026-11-01 下列 URL 返回 200；源仓库、提交、末改日期和版权行未确认，许可未决，只改写接口事实，不转载或套用 MIT。追新重取原 URL 比快照，取回日不是发布日期。
 
-- `https://docs.keenable.ai/api-reference/search.md`：日期参数 before 包含当天整日；query_time 的日期按 UTC 零点计，并受当时索引限制，不是历史原文。
-- `https://docs.keenable.ai/api-reference/fetch.md` 与 `https://api.keenable.ai/openapi.json`（0.1.24）：search 用 POST，fetch 用 GET 查询参数；live 默认为 false；prompt 是定向合成，不能代替事实验证；published_at 的类型存在冲突，没有写死。
+- Keenable 历史取证：`https://docs.keenable.ai/api-reference/search.md`、`https://docs.keenable.ai/api-reference/fetch.md`、`https://api.keenable.ai/openapi.json`（0.1.24）。现查 [OpenAPI](https://docs.keenable.ai/api-reference/openapi.json)（2026-12-23：0.1.88）；实际调用按工具定义，不自动改走 REST。
 - `https://docs.keenable.ai/authentication.md` 与 `https://exa.ai/docs/admin/error-codes`：认证、额度与权限、401 和 429 的分流以及 Retry-After。
 - OnlyBoxes 的官方文档和实测结论在 `skills/luno-ops/references/execution-environment.md`〔分支 onlyboxes〕，这里不重复。
 
@@ -212,7 +211,7 @@ S1–S5 的许可都是 MIT，版权行分别为：S1 与 S2 `Copyright (c) 2026
 
 ## Paseo 官方原版配置
 
-`platforms/paseo/config.example.json` 与 `platforms/paseo/README.md` 只使用 Paseo v0.17.1 固定提交 `043f0995d4d7e91ab12f3eecef1afce055a81972` 的官方 Profile、provider 和 MCP 接口，不复制或分发上游代码，不包含服务端补丁、插件或 wrapper；示例不含 `daemon.appendSystemPrompt`，该字段属 Codex 单端显式模式的私人配置，`trim()` 行为按 v0.17.4 复核。「家目录布局」中钩子写入、Claude 会话定位与自带 skills 路径按 v0.17.4 标签的 `agent-hook-installer.ts`、`providers/claude/project-dir.ts`、`orchestration-skills/internal/paths.ts` 核对，只引用不复制。Ultrafast 依 Codex 模型目录声明：官方原版模拟实测已证 `model_catalog_json` 可添加该档位，GDR 的 3 条请求均发出 `ultrafast`；宿主两个上游目前各自已有 `model_catalog_url`，这是通用机制，现场具体 URL/路径不写入仓库。
+Paseo Profile、provider 和 MCP 的早期依据为 v0.17.1 `043f0995d4d7e91ab12f3eecef1afce055a81972`；v0.17.4 的 `trim()`、家目录路径、v0.18.0 的 `systemPrompt` 和后续接口见[固定来源](platforms/paseo/README.md#固定来源)及[家目录布局](platforms/paseo/README.md#家目录布局)。说明与[示例](platforms/paseo/config.example.json)不分发上游代码、补丁、插件或 wrapper；示例不含 `daemon.appendSystemPrompt`，接收范围见 [sync-host](skills/luno-core/references/sync.md#branch-sync-host)。Ultrafast 依 Codex 模型目录声明；历史模拟中 `model_catalog_json` 可添加该档位，GDR 三条请求均发出 `ultrafast`。两上游使用 `model_catalog_url` 是历史记录，现场 URL/路径不入库。
 
 ## 已移除与退役的来源
 

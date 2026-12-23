@@ -6,7 +6,7 @@ description: Linux/Shell/Docker/Compose、部署与网络代理、GitHub/CI/lint
 
 ## 范围
 
-Debian/Linux、Shell、Docker/Compose、部署、服务、网络和代理（Surge 的配置与控制另见 `luno-surge`）。服务器运维交付的目标默认是 VPS：先探测实际系统，探测不到时按 Debian 13 + Zsh 假设并声明；这个默认**不构成连接授权**，也不覆盖已经明确的本机任务或执行环境。为服务器交付在本端执行环境辅助生成和验证，不代替目标环境验收；需要本机能力的任务、可信测试及执行环境选择，仍按〈资源与触发〉及命中资源，不因上述默认改派或换环境。参考环境以目标的实际证据为准：Debian 13、Zsh + Oh My Zsh、mise、Surge iOS；各端的执行环境按 `luno-platform`〈运行端〉当前端〈执行环境〉。
+Debian/Linux、Shell、Docker/Compose、部署、服务、网络和代理（Surge 配置与控制另见 `luno-surge`）。服务器运维交付目标默认 VPS：先探测实际系统，探测不到时按 Debian 13 + Zsh 假设并声明。此默认**不构成连接授权**，不覆盖已明确的本机任务或执行环境，也不据此改派或换环境。本端辅助生成、验证不替代目标环境验收。本机能力、可信测试及执行环境选择按〈资源与触发〉及命中资源；各端执行环境按 `luno-platform`〈运行端〉当前端〈执行环境〉。Debian 13、Zsh + Oh My Zsh、mise、Surge iOS 仅供参考，以目标实证为准。
 
 ## 资源与触发
 

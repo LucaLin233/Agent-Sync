@@ -75,23 +75,7 @@ Codex 用 5 秒预算刷新目录，所以主请求超时取 4 秒，`totalBudge
 - 没有证据就什么都不写，该路由不会因此继承别的路由的档位；
 - `inheritBaseTiers` 只在希望沿用 `baseCatalog` 中同一模型的速度字段时设为 `true`。
 
-同一型号在多个网关上都有 Fast/Ultrafast 时，**每个路由各写一份**，不要靠 `inheritBaseTiers` 或模块间共享常量互通——那正是把某网关的能力误当成另一网关能力的地方。样例的 `/alpha` 与 `/beta` 两条路由都给 `gpt-6.2-sol`、`gpt-6.2-astra` 各写一份 Fast/Ultrafast，但 `/beta` 的 `inheritBaseTiers` 为 `false`，演示了这种隔离。档位声明只证明配置表达，不证明网关真的接受该档位；真实可用性须单独实测。
-
-思考档位同理。样例给两条路由的 `deepseek-flash` 都写了只支持 `none/low/high/max` 且默认 `none`：
-
-```json
-"models": {
-  "deepseek-flash": {
-    "reasoningLevels": [
-      { "effort": "none", "description": "No extra reasoning; fastest responses" },
-      { "effort": "low", "description": "Fast responses with lighter reasoning" },
-      { "effort": "high", "description": "Greater reasoning depth for complex problems" },
-      { "effort": "max", "description": "Maximum reasoning depth for the hardest problems" }
-    ],
-    "defaultReasoningLevel": "none"
-  }
-}
-```
+即使档位相同，各路由也须独立声明，不能借 `inheritBaseTiers` 或共享常量跨网关复用。见[样例](catalog.example.json)两条路由的 `models`：两款 GPT 都逐路由声明 Fast/Ultrafast，`/beta/v1/models` 禁用档位继承；`deepseek-flash` 也逐路由声明思考档位和默认值。网关实际支持须另测。
 
 `gpt-6.2-sol` 与 `gpt-6.2-astra` 的六档推理（`low/medium/high/xhigh/max/ultra`，默认 `low`）不写在样例里，而是从 `baseCatalog` 模板继承。这只在 `baseCatalog` 确实指向含这两个型号的官方 `models.json` 时成立：模板缺失时它们会退化成无推理档的最小条目，认不出既有能力。样例的 `baseCatalog` 路径只是占位，部署时须换成真实文件。
 
@@ -99,17 +83,7 @@ Codex 用 5 秒预算刷新目录，所以主请求超时取 4 秒，`totalBudge
 
 ## 补充目录
 
-某网关的补充分录可能需要与主目录相同的 `Bearer`。为此服务要求补充 URL 与主 URL 同源，且只接受 `allowIds` 里的精确 ID：
-
-```json
-"supplement": {
-  "url": "https://gateway.example.invalid/v1/models?api_type=openai",
-  "allowIds": ["text-embedding-3-small"],
-  "modelDescriptions": {
-    "text-embedding-3-small": "Text embedding model listed by the gateway; returns embeddings, not chat completions."
-  }
-}
-```
+补充请求与主请求共用调用方的 `Bearer`，因此 `supplement.url` 必须与 `upstream` 同源。只追加 `supplement.allowIds` 中精确匹配的 ID，配置见 [catalog.example.json](catalog.example.json)。
 
 上游返回的其他 ID 一律丢弃，已在主列表中的不重复追加。补充请求的 500、解析失败、重定向、超时都只让补充项缺席，主列表与状态码不受影响；主请求自身的错误语义（401/403 透传，其余 502）保持不变。
 

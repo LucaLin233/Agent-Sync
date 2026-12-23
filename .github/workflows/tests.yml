@@ -1,6 +1,6 @@
 # 仓库测试：PR 与 main 上按变更路径选路，一轮跑完命中入口（含 full 与定向消费者组）。
 # PR 测 base→merge 的净合并结果（B→M，不是 merge-base…H 的三点差）；push 测 before→after。
-# pull_request 只运行 PR 自身代码，只给 contents: read，不用任何秘密、不缓存凭据、不开第二 job。
+# pull_request 运行合并结果，只给 contents: read，不用任何秘密、不缓存凭据、不开第二 job。
 name: tests
 
 on:
@@ -28,10 +28,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq python3-yaml
-      # 复用 runner 自带 Node/npm（Ubuntu 24.04/26.04 镜像当前为 22.23.5/24.22.3，默认支持
-      # TypeScript 类型剥离），不为纯文档批次新增 setup-node 下载。观测台与插件测试都要真实
-      # Node；用 runner 自带 PATH 解析绝对可执行路径，命中插件时由 tests/plugin-deps.py
-      # 校验版本能力并安装依赖，不满足即失败。
+      # 复用 runner 的 Node/npm，不为纯文档新增 setup-node 下载。观测台和插件测试需要真实 Node；
+      # 下方从 PATH 取绝对路径，命中插件时由 tests/plugin-deps.py 核版本能力并安装依赖，不满足即失败。
       # 只用这一步的非秘密变量交给后续 env -i，其余仍是最小白名单。
       # 解析不到或不可执行时留空，相应入口据此显式失败，不跳过、不假绿。
       - name: runner-node

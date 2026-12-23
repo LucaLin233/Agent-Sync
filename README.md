@@ -299,7 +299,7 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 ## Paseo 共享角色体系
 
-[配置示例](platforms/paseo/config.example.json)覆盖 CCHP 和 CCH。六条 Profile 都是单句样例，不能直接部署；按[配置内容](platforms/paseo/README.md#配置内容)渲染，按[派发通道](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)核验角色。
+[CCHP 与 CCH 示例](platforms/paseo/config.example.json)的单句 Profile 不可直接部署；按[现行部署](platforms/paseo/README.md#现行部署插件模式)配置，按[派发通道](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)核验。
 
 ## Paseo 插件
 
