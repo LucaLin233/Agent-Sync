@@ -34,6 +34,9 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
     options: { legacy: true, option: 2, service_tier: "default" } };
   let draftOptions = { legacy: true, option: 2 };
   let launchOverrides = {};
+  let sendFailure = false;
+  let failNextPostSendRefresh = false;
+  let postSendRefreshPending = false;
   const paseo = {
     config: { get: async () => ({ config: { agentProfiles: profiles } }) },
     agents: { ref: () => ({ refresh: async () => ({ agent: parent }) }) },
@@ -55,8 +58,15 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
         const snapshot = { workspaceId: id, cwd: "/test", provider: "codex-cch", model: "writer",
           currentModeId: "full-access", labels: { "paseo.parent-agent-id": "parent" },
           options: { ...draftOptions }, status: "running", ...launchOverrides };
-        return { id: "child", refresh: async () => ({ agent: snapshot }),
-          send: async (task, options) => { sent.push({ task, options }); } };
+        return { id: "child", refresh: async () => {
+          if (postSendRefreshPending) throw new Error("refresh_failed");
+          return { agent: snapshot };
+        },
+        send: async (task, options) => {
+          if (sendFailure) throw new Error("send_failed");
+          sent.push({ task, options });
+          if (failNextPostSendRefresh) postSendRefreshPending = true;
+        } };
       } },
     }) },
   };
@@ -84,10 +94,12 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
   assert.deepEqual(first.structuredContent, {
     agentId: "child", workspaceId: "ws-target", provider: "codex-cch",
     model: "writer", modeId: "full-access", state: "running", pendingApproval: false,
-    subscribed: false, waitFor: "subscribe_agent",
+    subscriptionCreated: false, waitFor: "subscribe_agent",
     waitingGuidance: "dispatch_role 经 SDK 创建子会话，不自动建立持久订阅；请立即用官方 subscribe_agent 订阅该 agentId，已订阅后等完成通知或结束当前轮，不固定休眠、不反复查询状态。",
   });
-  await tool.execute(task, context);
+  const retried = await tool.execute(task, context);
+  assert.equal(retried.structuredContent.agentId, first.structuredContent.agentId);
+  assert.equal(retried.structuredContent.subscriptionCreated, false);
   await tool.execute({ ...task, attempt: 2 }, context);
   assert.equal(issued[0].idempotencyKey, issued[1].idempotencyKey);
   assert.notEqual(issued[0].idempotencyKey, issued[2].idempotencyKey);
@@ -132,6 +144,28 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
   assert.equal(Object.hasOwn(settled.structuredContent, "result"), false);
   launchOverrides = { status: "running", pendingPermissions: [{ id: "approval" }] };
   assert.equal((await tool.execute(task, context)).structuredContent.pendingApproval, true);
+
+  launchOverrides = {};
+  sendFailure = true;
+  const unconfirmed = await tool.execute(task, context);
+  assert.equal(unconfirmed.isError, true);
+  assert.deepEqual(unconfirmed.structuredContent, {
+    agentId: "child", state: "delivery_unconfirmed",
+    subscriptionCreated: false, waitFor: "subscribe_agent",
+  });
+  sendFailure = false;
+
+  failNextPostSendRefresh = true;
+  const unknown = await tool.execute(task, context);
+  assert.equal(unknown.isError, undefined);
+  assert.equal(unknown.structuredContent.agentId, "child");
+  assert.equal(unknown.structuredContent.state, "unknown");
+  assert.equal(Object.hasOwn(unknown.structuredContent, "pendingApproval"), false);
+  assert.equal(unknown.structuredContent.subscriptionCreated, false);
+  assert.equal(unknown.structuredContent.waitFor, "subscribe_agent");
+  assert.match(unknown.structuredContent.waitingGuidance, /subscribe_agent/);
+  failNextPostSendRefresh = false;
+  postSendRefreshPending = false;
   dispose();
   assert.equal(await open({ request: { ...openRequest, reason: "resume" } }), undefined);
 });
