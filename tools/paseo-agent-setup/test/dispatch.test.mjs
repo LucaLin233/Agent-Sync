@@ -13,7 +13,7 @@ const writeBody = await readFile(new URL("subagents/WRITE.md", checkoutUrl), "ut
 const dispatchPrompt = `受管会话角色：总控调度。\n\n${dispatchBody}`;
 const writePrompt = `受管会话角色：文稿撰写。\n\n${writeBody}`;
 
-test("同一网关使用完整配置，换总控模型不改派发，错配在创建前停止", async () => {
+test("同一网关使用完整配置，换总控模型不改派发，错配在创建前停止", async t => {
   const hooks = new Map();
   const server = {
     addHook(name, handler) {
@@ -33,6 +33,7 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
   ]);
   const parent = { labels: {}, id: "parent", workspaceId: "ws-parent", provider: "codex-cch", currentModeId: "full-access",
     options: { legacy: true, option: 2, service_tier: "default" } };
+  const parentSnapshots = [];
   let draftOptions = { legacy: true, option: 2 };
   let launchOverrides = {};
   let sendFailure = false;
@@ -40,7 +41,7 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
   let postSendRefreshPending = false;
   const paseo = {
     config: { get: async () => ({ config: { agentProfiles: profiles } }) },
-    agents: { ref: () => ({ refresh: async () => ({ agent: parent }) }) },
+    agents: { ref: () => ({ refresh: async () => ({ agent: parentSnapshots.shift() ?? parent }) }) },
     providers: {
       listModels: async () => ({ models: [{ id: "writer", thinkingOptions: [{ id: "high" }] }] }),
       listModes: async () => ({ modes: [{ id: "full-access" }] }),
@@ -105,12 +106,17 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
     subscriptionCreated: false, waitFor: "subscribe_agent",
     waitingGuidance: "dispatch_role 经 SDK 创建子会话，不自动建立持久订阅；请立即用官方 subscribe_agent 订阅该 agentId，已订阅后等完成通知或结束当前轮，不固定休眠、不反复查询状态。",
   });
-  const retried = await tool.execute(task, context);
-  assert.equal(retried.structuredContent.agentId, first.structuredContent.agentId);
-  assert.equal(retried.structuredContent.subscriptionCreated, false);
-  await tool.execute({ ...task, attempt: 2 }, context);
-  assert.equal(issued[0].idempotencyKey, issued[1].idempotencyKey);
-  assert.notEqual(issued[0].idempotencyKey, issued[2].idempotencyKey);
+  await t.test("AS-290-01 同一 attempt 重试复用创建键和 messageId，递增 attempt 后两者一起换键", async () => {
+    const retried = await tool.execute({ ...task, attempt: 1 }, context);
+    assert.equal(retried.structuredContent.agentId, first.structuredContent.agentId);
+    assert.equal(retried.structuredContent.subscriptionCreated, false);
+    await tool.execute({ ...task, attempt: 2 }, context);
+    const creationKeys = issued.map(request => request.idempotencyKey);
+    const messageIds = sent.map(({ options }) => options.messageId);
+    assert.equal(messageIds[1], messageIds[0]);
+    assert.notEqual(messageIds[2], messageIds[0]);
+    assert.deepEqual(messageIds, creationKeys);
+  });
   assert.equal(issued[0].parent, "parent");
   assert.equal(Object.hasOwn(issued[0], "prompt"), false);
   assert.deepEqual(sent[0], { task: task.task, options: { sourceAgentId: "parent",
@@ -146,6 +152,17 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
     });
   }
   assert.equal(sent.length, 3);
+  launchOverrides = {};
+  await t.test("AS-290-02 投递前父会话模式变化，保留子会话 ID 并停止投递", async () => {
+    const createdBefore = issued.length;
+    const sentBefore = sent.length;
+    parentSnapshots.push(parent, { ...parent, currentModeId: "plan" });
+    const stopped = await tool.execute(task, context);
+    assert.equal(stopped.isError, true);
+    assert.deepEqual(stopped.structuredContent, { agentId: "child", state: "delivery_stopped" });
+    assert.equal(issued.length, createdBefore + 1);
+    assert.equal(sent.length, sentBefore);
+  });
   launchOverrides = { status: "idle", lastMessage: "未经核定的结果" };
   const settled = await tool.execute(task, context);
   assert.equal(settled.structuredContent.state, "idle");
