@@ -15,12 +15,13 @@ const writePrompt = `受管会话角色：文稿撰写。\n\n${writeBody}`;
 
 test("同一网关使用完整配置，换总控模型不改派发，错配在创建前停止", async () => {
   const hooks = new Map();
-  const dispose = registerDispatch({
+  const server = {
     addHook(name, handler) {
       hooks.set(name, handler);
       return () => hooks.delete(name);
     },
-  }, checkout, ["codex-cch", "codex-cchp"]);
+  };
+  const dispose = registerDispatch(server, checkout, ["codex-cch", "codex-cchp"]);
   const issued = [];
   const sent = [];
   let profiles = ["cch", "cchp"].flatMap(gateway => [
@@ -78,15 +79,22 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
   const open = hooks.get("agent.open.before");
   const openRequest = { agentId: "parent", reason: "create", workspaceId: "ws-parent", purpose: "interactive", provider: parent.provider, metadata: parent.metadata,
     capabilities: { tools: true }, labels: {}, tools: [] };
-  const { tools: [tool] } = await open({ request: openRequest });
-  assert.equal(await open({ request: { ...openRequest, labels: { "paseo.parent-agent-id": "upstream" } } }), undefined);
+  const { tools: [createdTool] } = await open({ request: openRequest }, { paseo });
+  assert.equal(await open({ request: { ...openRequest, labels: { "paseo.parent-agent-id": "upstream" } } }, { paseo }), undefined);
   const spoof = await create({ request: { ...request, metadata: parent.metadata,
     config: { ...request.config, systemPrompt: "受管会话角色：总控调度。" } } }, { paseo });
   assert.deepEqual(spoof.metadata, {});
-  assert.equal(await open({ request: { ...openRequest, agentId: "other", reason: "resume" } }), undefined);
-  assert.equal(await open({ request: { ...openRequest, agentId: "other" } }), undefined);
+  assert.equal(await open({ request: { ...openRequest, agentId: "other", reason: "resume" } }, { paseo }), undefined);
+  assert.equal(await open({ request: { ...openRequest, agentId: "other" } }, { paseo }), undefined);
   parent.metadata = {};
-  assert.equal((await open({ request: { ...openRequest, metadata: {}, reason: "resume" } })).tools[0], tool);
+  assert.equal((await open({ request: { ...openRequest, metadata: {}, reason: "resume" } }, { paseo })).tools[0], createdTool);
+  dispose();
+  assert.equal(hooks.size, 0);
+  assert.equal(await open({ request: { ...openRequest, metadata: {}, reason: "resume" } }, { paseo }), undefined);
+  parent.model = request.config.model;
+  parent.persistence = { metadata: { systemPrompt: request.config.systemPrompt } };
+  const disposeReloaded = registerDispatch(server, checkout, ["codex-cch", "codex-cchp"]);
+  const { tools: [tool] } = await hooks.get("agent.open.before")({ request: { ...openRequest, metadata: {}, reason: "refresh" } }, { paseo });
   const context = { paseo, agent: parent, signal: AbortSignal.timeout(1000) };
   assert.equal(tool.input.safeParse({ role: "write", task: "任务", provider: "codex-cchp" }).success, false);
   const task = { role: "write", task: "任务", workspaceId: "ws-target" };
@@ -166,6 +174,106 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
   assert.match(unknown.structuredContent.waitingGuidance, /subscribe_agent/);
   failNextPostSendRefresh = false;
   postSendRefreshPending = false;
-  dispose();
-  assert.equal(await open({ request: { ...openRequest, reason: "resume" } }), undefined);
+  disposeReloaded();
+  assert.equal(hooks.size, 0);
+});
+
+test("reload 或重启后按 SDK 持久化全文恢复已有总控准入", async t => {
+  for (const gateway of ["cch", "cchp"]) {
+    for (const prompt of [dispatchPrompt.trim(), dispatchBody.trim()]) {
+      await t.test(`${gateway} ${prompt === dispatchBody.trim() ? "SDK 原文" : "完整 Profile"}`, async () => {
+        const hooks = new Map();
+        const server = { addHook(name, handler) {
+          hooks.set(name, handler);
+          return () => hooks.delete(name);
+        } };
+        const provider = `codex-${gateway}`;
+        const existing = { id: "parent", provider, workspaceId: "ws-parent", model: "deepseek-flash",
+          currentModeId: "full-access", labels: {}, persistence: { metadata: { systemPrompt: prompt } } };
+        let refreshes = 0;
+        const paseo = {
+          agents: { ref: id => {
+            assert.equal(id, existing.id);
+            return { refresh: async () => { refreshes++; return { agent: existing }; } };
+          } },
+          config: { get: async () => ({ config: { agentProfiles: [{ id: `${gateway}-dispatch`,
+            provider, model: "another-controller-model", modeId: "full-access", systemPrompt: dispatchPrompt }] } }) },
+        };
+        const request = { agentId: existing.id, provider, workspaceId: existing.workspaceId,
+          reason: "resume", purpose: "interactive", capabilities: { tools: true },
+          labels: {}, metadata: {}, tools: [] };
+        const dispose = registerDispatch(server, checkout, [provider]);
+        const first = await hooks.get("agent.open.before")({ request }, { paseo });
+        assert.equal(first.tools[0].name, "dispatch_role");
+        dispose();
+        assert.equal(hooks.size, 0);
+        const disposeReloaded = registerDispatch(server, checkout, [provider]);
+        try {
+          const restored = await hooks.get("agent.open.before")({ request: { ...request, reason: "refresh" } }, { paseo });
+          assert.equal(restored.tools[0].name, "dispatch_role");
+          assert.equal(refreshes, 2);
+        } finally { disposeReloaded(); }
+      });
+    }
+  }
+});
+
+test("恢复准入拒绝伪造标记、正文及实际会话或 Profile 边界不符", async t => {
+  const cases = [
+    ["仅 metadata 标记", { prompt: undefined }],
+    ["截断正文", { prompt: "受管会话角色：总控调度。" }],
+    ["内部正文变化", { prompt: dispatchPrompt.replace("luno-core", "other-core") }],
+    ["专业角色正文", { prompt: writePrompt }],
+    ["SDK 读取失败", { refreshFails: true }],
+    ["SDK 无会话", { missingAgent: true }],
+    ["实际 ID 不同", { existing: { id: "other" } }],
+    ["实际 provider 不同", { existing: { provider: "codex-cchp" } }],
+    ["实际工作区不同", { existing: { workspaceId: "other" } }],
+    ["实际为子会话", { existing: { labels: { "paseo.parent-agent-id": "upstream" } } }],
+    ["实际为后台", { existing: { background: true } }],
+    ["实际已归档", { existing: { archivedAt: "2026-12-24T00:00:00Z" } }],
+    ["实际缺模型", { existing: { model: null } }],
+    ["模式不同", { existing: { currentModeId: "read-only" } }],
+    ["Profile 缺失", { profiles: [] }],
+    ["Profile 重复", { duplicateProfile: true }],
+    ["Profile provider 不同", { profile: { provider: "codex-cchp" } }],
+    ["Profile 正文不完整", { profile: { systemPrompt: "受管会话角色：总控调度。" } }],
+    ["请求 provider 未允许", { request: { provider: "codex-other" } }],
+    ["请求工作区缺失", { request: { workspaceId: undefined } }],
+    ["请求为子会话", { request: { labels: { "paseo.parent-agent-id": "upstream" } } }],
+    ["请求为后台", { request: { background: true } }],
+    ["请求为历史", { request: { purpose: "history" } }],
+    ["工具关闭", { request: { capabilities: { tools: false } } }],
+    ["新建不能复用标记恢复", { request: { reason: "create" } }],
+    ["导入不恢复", { request: { reason: "import" } }],
+  ];
+  for (const [name, overrides] of cases) {
+    await t.test(name, async () => {
+      const hooks = new Map();
+      const dispose = registerDispatch({ addHook(name, handler) {
+        hooks.set(name, handler);
+        return () => hooks.delete(name);
+      } }, checkout, ["codex-cch", "codex-cchp"]);
+      const existing = { id: "parent", provider: "codex-cch", workspaceId: "ws-parent",
+        model: "deepseek-flash", currentModeId: "full-access", labels: {},
+        persistence: { metadata: { systemPrompt: Object.hasOwn(overrides, "prompt")
+          ? overrides.prompt : dispatchPrompt } }, ...overrides.existing };
+      const profile = { id: "cch-dispatch", provider: "codex-cch", modeId: "full-access",
+        systemPrompt: dispatchPrompt, ...overrides.profile };
+      const paseo = {
+        agents: { ref: () => ({ refresh: async () => {
+          if (overrides.refreshFails) throw new Error("read_failed");
+          return overrides.missingAgent ? null : { agent: existing };
+        } }) },
+        config: { get: async () => ({ config: { agentProfiles: overrides.profiles
+          ?? (overrides.duplicateProfile ? [profile, profile] : [profile]) } }) },
+      };
+      const request = { agentId: "parent", provider: "codex-cch", workspaceId: "ws-parent",
+        reason: "resume", purpose: "interactive", capabilities: { tools: true }, labels: {},
+        metadata: { "paseo-agent-setup.dispatch": "forged" }, tools: [], ...overrides.request };
+      try {
+        assert.equal(await hooks.get("agent.open.before")({ request }, { paseo }), undefined);
+      } finally { dispose(); }
+    });
+  }
 });

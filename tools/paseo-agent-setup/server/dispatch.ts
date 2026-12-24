@@ -213,7 +213,8 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
     if (profile?.provider !== config.provider || profile.systemPrompt?.trim() !== expectedPrompt.trim()
       || !config.model || !config.modeId || config.modeId !== profile.modeId) return unmarked;
     // The metadata value only correlates the original create and open hooks. The
-    // authorization used on later opens and tool calls is bound to the actual agent ID.
+    // cached admission is bound to the actual agent ID. Existing sessions can be
+    // admitted again only by checking their persisted full prompt through the SDK.
     const nonce = randomUUID();
     pending.set(nonce, {
       provider: config.provider,
@@ -223,9 +224,10 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
     });
     return { ...request, metadata: { ...metadata, [marker]: nonce } };
   });
-  const removeOpen = server.addHook("agent.open.before", async ({ request }) => {
+  const removeOpen = server.addHook("agent.open.before", async ({ request }, { paseo }) => {
+    const gateway = gatewayFor(request.provider);
     if (request.purpose !== "interactive" || request.background || !request.capabilities.tools
-      || !gatewayFor(request.provider) || request.labels["paseo.parent-agent-id"]) return;
+      || !gateway || !request.workspaceId || request.labels["paseo.parent-agent-id"]) return;
     if (request.reason === "create") {
       const nonce = request.metadata[marker];
       const creation = typeof nonce === "string" ? pending.get(nonce) : undefined;
@@ -237,6 +239,24 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
           provider: creation.provider, workspaceId: creation.workspaceId, prompt: creation.prompt,
         });
       }
+    }
+    if ((request.reason === "resume" || request.reason === "refresh") && !admitted.has(request.agentId)) {
+      // refresh is read-only. Awaiting an agent write here would deadlock its open.
+      const existing = (await paseo.agents.ref(request.agentId).refresh().catch(() => null))?.agent;
+      const prompt = existing?.persistence?.metadata?.systemPrompt;
+      if (existing?.id !== request.agentId || existing.archivedAt || existing.background
+        || existing.labels["paseo.parent-agent-id"] || existing.provider !== request.provider
+        || existing.workspaceId !== request.workspaceId || !existing.model || !existing.currentModeId
+        || typeof prompt !== "string") return;
+      const expected = await rolePrompt(checkout, "dispatch").catch(() => null);
+      if (!expected || (prompt.trim() !== expected.profile.trim() && prompt.trim() !== expected.body.trim())) return;
+      const profile = selectProfile(await profilesFor(paseo).catch(() => []), `${gateway}-dispatch`);
+      if (profile?.provider !== request.provider || profile.modeId !== existing.currentModeId
+        || profile.systemPrompt?.trim() !== expected.profile.trim()) return;
+      admitted.set(request.agentId, {
+        provider: existing.provider, workspaceId: request.workspaceId,
+        prompt: fingerprint(expected.profile.trim()),
+      });
     }
     const admission = admitted.get(request.agentId);
     if (!admission || admission.provider !== request.provider || admission.workspaceId !== request.workspaceId) return;
