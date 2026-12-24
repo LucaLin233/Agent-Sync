@@ -140,12 +140,12 @@ python3 -B tools/paseo-query.py \
   --path /usr/local/bin:/usr/bin:/bin
 ```
 
-可选参数另列；例如显式指定 Node、Python、观测台桥或调整有界上限与超时：
+可选参数另列；例如显式指定 Node、Python、观测台桥或调整有界上限与超时（以下从仓库根运行，未省略的路径参数须为绝对路径）：
 
 ```sh
 NODE_BIN="$(command -v node)"
 PYTHON_BIN="$(command -v python3)"
-OBSERVATORY_PY="tools/paseo-observatory.py"
+OBSERVATORY_PY="$PWD/tools/paseo-observatory.py"
 PATH_WHITELIST="/usr/local/bin:/usr/bin:/bin"
 
 python3 -B tools/paseo-query.py \
@@ -163,7 +163,7 @@ python3 -B tools/paseo-query.py \
 
 `--timeline-limit` 是锚点请求上限（1..50，默认 10）；服务端沿 span 扩展 projected 行，实际条目数可能超过锚点。输出一行 JSON，顶层含 `ok`/`code`/`serverId`/`agentId`；`daemon` 只留 `serverId`/`daemonVersion`/`connectedDaemon`，`plugins` 只留每项 `id`/`enabled`/`status`，`timeline` 给出 `initialRequestedLimit`、`requestedLimit`、`limitMax`（50）、`actualEntriesReturned`、`attempts` 及既有页面元数据和类型/状态计数。仅当桥以退出码 5 返回 `timeline_entries_exceed_limit` 且原请求小于 50 时，才用固定上限 50 重试一次；`attempts` 记录每次请求上限、退出码与码，其他失败不重试、不吞掉。缺可选字段列入 `missingOptional`，缺必需字段、类型错误或结构异常列入 `shapeIssues`。子进程环境从零重建，只给已校验 `PATH` 白名单与 `LANG`/`LC_ALL=C.UTF-8`，不传递凭据、配置或生产原文；stdout 严格 UTF-8 一行 JSON，孤立代理项以 `\uXXXX` 转义，中文与补充平面 Unicode 保真。
 
-退出码：`0` 成功、`1` 输入不合法、`2` 环境/工具/超时、`3` 认证、`4` daemon `serverId` 身份不符（含时间线回包）、`5` 结构异常、时间线 `agentId` 不符、方向/投影/页长不符或查询失败。只读边界：只调用官方 CLI 的 `status --json`、`plugin ls --json` 与观测台桥的 `timeline summary`，不写反馈、不改配置、不读保存态、凭据、日志或完整会话历史；现场查询须按当次授权选择 daemon 和 agent。
+退出码：`0` 成功、`1` 输入不合法、`2` 环境/工具/超时（含时间线读取或桥接失败，例如 `timeline_fetch_failed`）、`3` 认证、`4` daemon `serverId` 身份不符（含时间线回包）、`5` 结构异常、时间线 `agentId` 不符、方向/投影/页长不符或其他查询失败。只读边界：只调用官方 CLI 的 `status --json`、`plugin ls --json` 与观测台桥的 `timeline summary`，不写反馈、不改配置、不读保存态、凭据、日志或完整会话历史；现场查询须按当次授权选择 daemon 和 agent。
 
 ## Minis 六角色
 
