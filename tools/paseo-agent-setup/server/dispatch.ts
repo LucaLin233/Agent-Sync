@@ -20,11 +20,16 @@ const providerPattern = /^(?:codex|claude)-([a-z0-9]+(?:-[a-z0-9]+)*)$/;
 type Role = keyof typeof roleSources;
 const fingerprint = (prompt: string) => createHash("sha256").update(prompt).digest("hex");
 
+// Codex can persist the disabled plan control after opening a session.
+function sameOptions(left: Record<string, unknown>, right: Record<string, unknown>) {
+  return isDeepStrictEqual({ plan_mode: false, ...left }, { plan_mode: false, ...right });
+}
+
 // service_tier controls request scheduling. Require all other effective options to agree.
 function samePermissionOptions(parent: Record<string, unknown>, target: Record<string, unknown>) {
   const { service_tier: _parentTier, ...parentOptions } = parent;
   const { service_tier: _targetTier, ...targetOptions } = target;
-  return isDeepStrictEqual(parentOptions, targetOptions);
+  return sameOptions(parentOptions, targetOptions);
 }
 
 type Admission = { provider: string; workspaceId: string; prompt: string };
@@ -145,7 +150,7 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
       const verified = actual?.workspaceId === workspace.id && actual.cwd === placement.workspaceDirectory
         && actual.provider === profile.provider && actual.model === profile.model
         && actual.currentModeId === profile.modeId && actual.options
-        && isDeepStrictEqual(draft.options, actual.options)
+        && sameOptions(draft.options, actual.options)
         && actual.labels["paseo.parent-agent-id"] === agent.id;
       if (!verified) {
         return {

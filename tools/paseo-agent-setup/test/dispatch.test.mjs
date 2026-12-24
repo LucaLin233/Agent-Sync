@@ -191,6 +191,34 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
   assert.match(unknown.structuredContent.waitingGuidance, /subscribe_agent/);
   failNextPostSendRefresh = false;
   postSendRefreshPending = false;
+  await t.test("plan_mode false 与省略值在父会话及启动回读中等价", async () => {
+    for (const [parentPlan, draftPlan, actualPlan] of [
+      [{ plan_mode: false }, {}, { plan_mode: false }],
+      [{}, { plan_mode: false }, {}],
+    ]) {
+      parent.options = { ...parentOptions, ...parentPlan };
+      draftOptions = { ...goodDraft, ...draftPlan };
+      launchOverrides = { options: { ...goodDraft, ...actualPlan } };
+      const sentBefore = sent.length;
+      const result = await tool.execute(task, context);
+      assert.equal(result.structuredContent.state, "running");
+      assert.equal(sent.length, sentBefore + 1);
+    }
+  });
+  launchOverrides = {};
+  await t.test("plan_mode true 与省略值不等价且在创建前拒绝", async () => {
+    for (const [parentPlan, draftPlan] of [[{ plan_mode: true }, {}], [{}, { plan_mode: true }]]) {
+      parent.options = { ...parentOptions, ...parentPlan };
+      draftOptions = { ...goodDraft, ...draftPlan };
+      const createdBefore = issued.length;
+      const sentBefore = sent.length;
+      assert.equal((await tool.execute(task, context)).structuredContent.code, "dispatch_options_incompatible");
+      assert.equal(issued.length, createdBefore);
+      assert.equal(sent.length, sentBefore);
+    }
+  });
+  parent.options = parentOptions;
+  draftOptions = goodDraft;
   disposeReloaded();
   assert.equal(hooks.size, 0);
 });
