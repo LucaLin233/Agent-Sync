@@ -90,6 +90,7 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
   assert.equal((await open({ request: { ...openRequest, metadata: {}, reason: "resume" } }, { paseo })).tools[0], createdTool);
   dispose();
   assert.equal(hooks.size, 0);
+  assert.equal(await open({ request: { ...openRequest, metadata: {}, reason: "resume" } }, { paseo }), undefined);
   parent.model = request.config.model;
   parent.persistence = { metadata: { systemPrompt: request.config.systemPrompt } };
   const disposeReloaded = registerDispatch(server, checkout, ["codex-cch", "codex-cchp"]);
