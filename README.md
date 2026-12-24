@@ -102,6 +102,69 @@ python3 -B tools/paseo-observatory.py --paseo-cli <@getpaseo/cli 包根> \
 
 专项：`sh tests/run-tests.sh case test-paseo-observatory.py`（[离线夹具与逐项断言](tests/test-paseo-observatory.py)，默认不进 full）。实际 daemon 读写仍须按当次授权在现场验收，工具通过不代表观测台条目已核。
 
+
+### 只读查询脚本
+
+`tools/paseo-query.py` 复用上述官方 CLI 与同目录 `tools/paseo-observatory.py`，以同一只读入口汇总 daemon 状态、插件状态和指定完整 agent UUID 的时间线摘要；仅标准库，默认桥为同目录 `paseo-observatory.py`、Python 为当前解释器，Paseo CLI 包根可显式指定，Node 用可信绝对路径或按已校验 `--path` 白名单解析，不依赖部署路径。
+
+先从本机已核 Paseo CLI 的官方 status JSON 读取同一 daemon 的 `ownerEndpoint` 与 `serverId`（默认 status 输出含这两个字段；`--host unix://… status --json` 可用于核对 `serverId`，但不含 `ownerEndpoint`）：
+
+```sh
+PASEO_HOME_DIR="$HOME/.paseo"
+paseo --home "$PASEO_HOME_DIR" status --json
+```
+
+把上一步输出中的 `ownerEndpoint`、`serverId` 和要查询的完整 agent UUID（8-4-4-4-12，不截短）分别填入同名环境变量；下面给出可直接执行的赋值形式，值换成已核实际值即可：
+
+```sh
+OWNER_SOCKET="/actual/ownerEndpoint/value"
+SERVER_ID="actual-server-id"
+AGENT_ID="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+```
+
+CLI 由版本管理器安装时，`command -v paseo` 可能是转发 shim 而非 `@getpaseo/cli` 包根。应解析到真实安装入口，并确认 `<包根>/package.json` 的 `name` 为 `@getpaseo/cli` 且 `<包根>/bin/paseo` 存在。mise 下可这样取得真实包根（非 mise 安装用实际 `paseo` 路径按同样两级父目录处理，不要把只转发到版本管理器的 shim 当包根）：
+
+```sh
+PASEO_BIN="$(mise which paseo)"
+PASEO_CLI="$(dirname "$(dirname "$(readlink -f "$PASEO_BIN")")")"
+```
+
+最小可复制调用（只依赖已核变量）；`--path` 每段必须是绝对非空目录：
+
+```sh
+python3 -B tools/paseo-query.py \
+  --owner-socket "$OWNER_SOCKET" \
+  --server-id "$SERVER_ID" \
+  --agent-id "$AGENT_ID" \
+  --paseo-cli "$PASEO_CLI" \
+  --path /usr/local/bin:/usr/bin:/bin
+```
+
+可选参数另列；例如显式指定 Node、Python、观测台桥或调整有界上限与超时：
+
+```sh
+NODE_BIN="$(command -v node)"
+PYTHON_BIN="$(command -v python3)"
+OBSERVATORY_PY="tools/paseo-observatory.py"
+PATH_WHITELIST="/usr/local/bin:/usr/bin:/bin"
+
+python3 -B tools/paseo-query.py \
+  --owner-socket "$OWNER_SOCKET" \
+  --server-id "$SERVER_ID" \
+  --agent-id "$AGENT_ID" \
+  --paseo-cli "$PASEO_CLI" \
+  --node "$NODE_BIN" \
+  --python "$PYTHON_BIN" \
+  --observatory "$OBSERVATORY_PY" \
+  --path "$PATH_WHITELIST" \
+  --timeline-limit 10 \
+  --timeout 30
+```
+
+`--timeline-limit` 是锚点请求上限（1..50，默认 10）；服务端沿 span 扩展 projected 行，实际条目数可能超过锚点。输出一行 JSON，顶层含 `ok`/`code`/`serverId`/`agentId`；`daemon` 只留 `serverId`/`daemonVersion`/`connectedDaemon`，`plugins` 只留每项 `id`/`enabled`/`status`，`timeline` 给出 `initialRequestedLimit`、`requestedLimit`、`limitMax`（50）、`actualEntriesReturned`、`attempts` 及既有页面元数据和类型/状态计数。仅当桥以退出码 5 返回 `timeline_entries_exceed_limit` 且原请求小于 50 时，才用固定上限 50 重试一次；`attempts` 记录每次请求上限、退出码与码，其他失败不重试、不吞掉。缺可选字段列入 `missingOptional`，缺必需字段、类型错误或结构异常列入 `shapeIssues`。子进程环境从零重建，只给已校验 `PATH` 白名单与 `LANG`/`LC_ALL=C.UTF-8`，不传递凭据、配置或生产原文；stdout 严格 UTF-8 一行 JSON，孤立代理项以 `\uXXXX` 转义，中文与补充平面 Unicode 保真。
+
+退出码：`0` 成功、`1` 输入不合法、`2` 环境/工具/超时、`3` 认证、`4` daemon `serverId` 身份不符（含时间线回包）、`5` 结构异常、时间线 `agentId` 不符、方向/投影/页长不符或查询失败。只读边界：只调用官方 CLI 的 `status --json`、`plugin ls --json` 与观测台桥的 `timeline summary`，不写反馈、不改配置、不读保存态、凭据、日志或完整会话历史；现场查询须按当次授权选择 daemon 和 agent。
+
 ## Minis 六角色
 
 同一仓库中的 `prompt/DISPATCH.md` 和 `subagents/{IMPLEMENT,DEPLOY,REVIEW,INVESTIGATE,WRITE}.md` 为 Minis 和 Paseo 提供角色正文。Minis 使用以下只读入口取得各角色的名称和原文：
