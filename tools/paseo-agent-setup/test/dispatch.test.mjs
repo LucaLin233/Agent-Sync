@@ -84,6 +84,8 @@ test("同一网关使用完整配置，换总控模型不改派发，错配在�
   assert.deepEqual(first.structuredContent, {
     agentId: "child", workspaceId: "ws-target", provider: "codex-cch",
     model: "writer", modeId: "full-access", state: "running", pendingApproval: false,
+    subscribed: false, waitFor: "subscribe_agent",
+    waitingGuidance: "dispatch_role 经 SDK 创建子会话，不自动建立持久订阅；请立即用官方 subscribe_agent 订阅该 agentId，已订阅后等完成通知或结束当前轮，不固定休眠、不反复查询状态。",
   });
   await tool.execute(task, context);
   await tool.execute({ ...task, attempt: 2 }, context);

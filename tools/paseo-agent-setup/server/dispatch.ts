@@ -171,7 +171,10 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
         return {
           isError: true,
           text: "任务投递未获确认。请按原子会话 ID 订阅并检查原投递，核实后方可用原参数重试。",
-          structuredContent: { agentId: child.id, state: "delivery_unconfirmed" },
+          structuredContent: {
+            agentId: child.id, state: "delivery_unconfirmed",
+            subscribed: false, waitFor: "subscribe_agent",
+          },
         };
       }
       const delivered = (await child.refresh().catch(() => null))?.agent;
@@ -184,6 +187,10 @@ export function registerDispatch(server: PluginServerContext, checkout: string, 
           modeId: profile.modeId,
           state: delivered?.status ?? "unknown",
           ...(delivered && { pendingApproval: (delivered.pendingPermissions?.length ?? 0) > 0 }),
+          subscribed: false,
+          waitFor: "subscribe_agent",
+          waitingGuidance:
+            "dispatch_role 经 SDK 创建子会话，不自动建立持久订阅；请立即用官方 subscribe_agent 订阅该 agentId，已订阅后等完成通知或结束当前轮，不固定休眠、不反复查询状态。",
         },
       };
     },
