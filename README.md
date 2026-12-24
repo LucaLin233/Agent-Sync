@@ -115,6 +115,8 @@ python3 -B tools/link-install.py --render-minis-role-prompts
 3. 现场通过后，将 `tools/sync-targets.json` 的 SOUL 生效字段及文件归属从 `prompt/LUNO.md` 移至 `prompt/DISPATCH.md`，按真实 App UUID 登记五个对应的 `subagents.<UUID>.instructions` 并标为 `present:true`。旧入口按实际退役状态登记，保留旧配置的可恢复副本。以更新登记后的提交用普通 `--object` 复核 SOUL、五助理和在用技能。新布局验收通过后开放，保留回退入口。
 4. 任一步失败时维持暂停。先停用新助理，恢复原 SOUL 字段与文件、原助理配置与启停状态及原技能版本。已更新登记时按恢复后的真实布局回读登记。以切换前版本验证旧 SOUL、旧助理和技能包，再用本端原生派发验证角色和回包后恢复新建。实际启动、等待和回包见 [Minis 运行端适配](skills/luno-platform/references/runtime-minis.md#派发通道)。
 
+Minis 内置 General 提供通用执行兜底，正文见 [General 提示词](subagents/minis-general-fallback.md)。按本端名册中的 `builtin.general` 核对身份，只对 `subagents.general.instructions` 做源头投影。用下节验收器和对应提交运行 `--object subagents/minis-general-fallback.md --projection <投影文件>`，写前、写后分别回读该字段并比较正文。字段判等后，实际使用仍须核对原生回执中的 General 身份。
+
 ## Minis 本端只读验收
 
 `tools/minis-verify.py` 将所选 Minis受管对象与指定提交比较；只读，不采集配置、不联网、不修复或 chmod。
@@ -141,7 +143,7 @@ python3 -I -B tools/minis-verify.py --repo REPO \
 
 SOUL文件 frontmatter不在本入口覆盖内，不从 `prompt/SOUL-frontmatter.yaml` 猜造现场完整文件；配置中的 SOUL名称、图标等也不读取。SOUL文件正文、`soul.body`及 Git正文分别比较，不能因其中两项相等而豁免第三项。
 
-字段默认严格比较。仅对登记所覆盖的子代理 instructions，沿用既有“允许去掉恰好一个尾 LF”的有限例外；不得 `rstrip`或归一换行。仓库当前三份子代理本来不带尾 LF，不能再删字节。SOUL不应用该例外。
+字段默认严格比较。仅对登记所覆盖的子代理 instructions，沿用既有“允许去掉恰好一个尾 LF”的有限例外；不得 `rstrip`或归一换行。只有源文件确有尾 LF 时才应用该例外。SOUL不应用该例外。
 
 Git `100644/100755` 在本入口只映射为**属主执行位关闭／开启**；同时要求目标为普通文件。其他 POSIX权限位、所有者、ACL等没有在 Git中表达，不报“全部权限一致”，也不自动 chmod。SOUL文件使用其登记源文件的 Git执行位口径；纯配置字段没有 filemode检查。其他 Git文件类型为不支持的期望输入，rc2。
 
@@ -192,7 +194,7 @@ Git `100644/100755` 在本入口只映射为**属主执行位关闭／开启**�
   },
   "objects": [
     {
-      "object": "prompt/LUNO.md",
+      "object": "prompt/DISPATCH.md",
       "observationId": "obs-example",
       "instanceRef": "minis-example",
       "field": "soul.body",

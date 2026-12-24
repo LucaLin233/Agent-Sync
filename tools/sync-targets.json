@@ -12,7 +12,7 @@
     "fieldTrailingNewline": {
       "measured": {
         "minis.soul.body": "保留（写入 3790 B → 回读 3791 B：**强制补尾换行**，故仓库须带尾换行）",
-        "minis.subagents.*.instructions": "**剥除**（写入带尾换行 → 回读无），故仓库三份子代理文件**不带**尾换行"
+        "minis.subagents.*.instructions": "旧入口观测到剥除尾 LF（写入带尾 LF，回读无）；仓库保留各源文件的原始结尾"
       },
       "boundedRule": "默认逐字节相等；确需新增形态例外须逐对象审定。只允许去掉恰好一个已登记尾 LF；禁止 rstrip 或无界规范化。"
     }
@@ -28,10 +28,7 @@
           "present": true
         },
         "minis": {
-          "present": true,
-          "kind": "field",
-          "field": "soul.body",
-          "alsoFile": "/var/minis/memory/SOUL.md"
+          "present": false
         },
         "codex": {
           "present": true,
@@ -64,9 +61,7 @@
           "present": true
         },
         "minis": {
-          "present": true,
-          "kind": "field",
-          "field": "subagents.8DF7ECDE-B73E-411C-80D1-02DCA7542D75.instructions"
+          "present": false
         },
         "codex": {
           "present": true,
@@ -101,9 +96,7 @@
           "present": true
         },
         "minis": {
-          "present": true,
-          "kind": "field",
-          "field": "subagents.9FF19B3C-3D0A-4E22-9986-4FC5900DCDA3.instructions"
+          "present": false
         },
         "codex": {
           "present": true,
@@ -417,7 +410,10 @@
           "present": true
         },
         "minis": {
-          "present": false
+          "present": true,
+          "kind": "field",
+          "field": "soul.body",
+          "alsoFile": "/var/minis/memory/SOUL.md"
         },
         "codex": {
           "present": false
@@ -440,7 +436,9 @@
           "present": true
         },
         "minis": {
-          "present": false
+          "present": true,
+          "kind": "field",
+          "field": "subagents.C1FCA1DD-2C0C-4CDA-875E-3A9993D75DFC.instructions"
         },
         "codex": {
           "present": false
@@ -463,7 +461,9 @@
           "present": true
         },
         "minis": {
-          "present": false
+          "present": true,
+          "kind": "field",
+          "field": "subagents.8C20D3FE-5304-48E7-9B98-7092D1C3B6DD.instructions"
         },
         "codex": {
           "present": false
@@ -486,7 +486,9 @@
           "present": true
         },
         "minis": {
-          "present": false
+          "present": true,
+          "kind": "field",
+          "field": "subagents.0DF471D7-15B8-42F6-BA30-84CB4852F33D.instructions"
         },
         "codex": {
           "present": false
@@ -509,7 +511,9 @@
           "present": true
         },
         "minis": {
-          "present": false
+          "present": true,
+          "kind": "field",
+          "field": "subagents.AF5F964F-4008-493C-B969-53EB0A6E434D.instructions"
         },
         "codex": {
           "present": false
@@ -532,7 +536,9 @@
           "present": true
         },
         "minis": {
-          "present": false
+          "present": true,
+          "kind": "field",
+          "field": "subagents.F8EA38DA-5007-455A-B90D-4274532A6DE0.instructions"
         },
         "codex": {
           "present": false
