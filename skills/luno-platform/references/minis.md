@@ -14,7 +14,7 @@ Minis 自身的目录、挂载、CLI、`minis-config` 字段、报错、deeplink
 
 ## 本机能力
 
-系统和架构、运行时版本以及网络限制以当次的本机证据为准；手册 `faq/ish-limits.md` 只适用于入口确实是 iSH 且版本适配的情形，其他执行环境不据它判断限制，也不拿历史版本当当前能力。不假设 iSH 里有 Docker、systemd 或可用的入站监听，也不把「没有某个二进制」当成 App 侧功能不存在。环境变量的语义查 `config/envvars.md`，只引用当次授权的变量，不凭列表顺序推断能力。
+系统和架构、运行时版本以及网络限制以当次实际入口的证据为准。手册 `platforms.md`、`faq/ish-limits.md` 的 Shell 说明针对 iPhone/iPad 上的 Alpine aarch64 iSH，只在入口、架构与版本适配时引用。会话绑定电脑时按电脑侧 Shell 的当次证据判断，不套用手机侧限制，也不拿历史版本当当前能力。不假设 iSH 里有 Docker、systemd 或可用的入站监听，也不把「没有某个二进制」当成 App 侧功能不存在。环境变量的语义查 `config/envvars.md`，只引用当次授权的变量，不凭列表顺序推断能力。
 
 ## 资源与触发
 
@@ -118,7 +118,7 @@ Minis 自身的目录、挂载、CLI、`minis-config` 字段、报错、deeplink
 
 ## 目录与挂载
 
-目录分工、会话隔离和挂载读写按手册 `concepts/directories.md`、`faq/shared-vs-workspace.md`、`concepts/mounts.md`。跨会话、跨话题的交接写进 `shared/`（按项目分目录，不放临时文件，备份附校验清单）；`mounts/` 写入被拒就如实报错，不改写到别处；找用户文件先看 `mounts/`，不全盘扫描。
+目录分工、会话隔离和挂载读写按手册 `concepts/directories.md`、`faq/shared-vs-workspace.md`、`concepts/mounts.md`。跨会话、跨话题的交接写进 `shared/`（按项目分目录，不放临时文件，备份附校验清单）；规则仓库的 Git 工作副本另按 `luno-platform/references/runtime-minis.md`〈工作副本〉，不把活动检出当交接件；`mounts/` 写入被拒就如实报错，不改写到别处；找用户文件先看 `mounts/`，不全盘扫描。
 <!-- END minis-runtime-context -->
 
 <a id="branch-minis-runtime-device"></a>
@@ -131,8 +131,8 @@ Minis 自身的目录、挂载、CLI、`minis-config` 字段、报错、deeplink
 
 - 系统和架构、Python/Node 版本、磁盘余量按当次目标现查；限制按 `luno-platform/references/minis.md`〔分支 minis〕〈本机能力〉和当前手册，不拿旧版本代替。
 - BusyBox 的 `cut -c` 按字节切分，会截断中文，验证中文输出时不要用。
-- 原生 `apple-*` 以本机 `/usr/local/bin` 下的二进制和 `--help` 为准（手册 `cli/_gotchas.md`），不按旧文档的表格调用。原生查询出现截断、分页或总量大于返回量时，结果只代表已读取的范围；排序没有保证时，不能当作最早、最新或优先级最高的子集，也不能据此说「全部」「没有」或「已清空」。优先在既有数据授权内缩小范围或补齐必要的分页；补不齐就说明覆盖范围，不为求全量而扩大个人数据的访问。
-- **后台与调度**：独立 Shell 进程、后台服务、定时任务、后台开关和 `minis-bonjour`，按手册 `faq/ish-limits.md`、`cli/minis-scheduled.md`、`config/topics/background.md`、`cli/minis-bonjour.md` 和各命令的 `--help`。补充：定时任务只在 App 运行期间执行，「已注册」不等于「会执行」，必须送达的场景改用 Apple Shortcuts，创建后核对 `delivery` 去向；后台开关不保证 App 被杀后继续执行；Bonjour 的发现、连接或发布仍须覆盖相应网络对象的授权，不顺带扫描周边设备。
+- 手机侧原生 `apple-*` 以该侧 `/usr/local/bin` 下的二进制和 `--help` 为准（手册 `cli/_gotchas.md`）；从电脑侧调用时以实际 App 通道和当次结果为准，不按旧文档的表格调用。原生查询出现截断、分页或总量大于返回量时，结果只代表已读取的范围；排序没有保证时，不能当作最早、最新或优先级最高的子集，也不能据此说「全部」「没有」或「已清空」。优先在既有数据授权内缩小范围或补齐必要的分页；补不齐就说明覆盖范围，不为求全量而扩大个人数据的访问。
+- **后台与调度**：独立 Shell 进程和后台服务的生命周期按实际执行入口核；手机 iSH 查手册 `faq/ish-limits.md`，不把 App 的挂起或退出规则套到电脑侧进程，也不保证电脑侧进程在 App 退出后继续运行。App 定时任务、后台开关和 `minis-bonjour` 按手册 `cli/minis-scheduled.md`、`config/topics/background.md`、`cli/minis-bonjour.md` 和各命令的 `--help`。App 定时任务只在 App 运行期间执行，「已注册」不等于「会执行」，必须送达的场景改用 Apple Shortcuts，创建后核对 `delivery` 去向；后台开关不保证 App 被杀后继续执行；Bonjour 的发现、连接或发布仍须覆盖相应网络对象的授权，不顺带扫描周边设备。
 - **`minis-debug`**：Release 版只有 `logs`（手册 `cli/_gotchas.md`）；`write`/`exec` 涉及写入和执行，不因排障自动获准。日志（以及 Debug 版的视图和 trace）可能含会话内容或秘密，只按非秘密字段投影，不能安全投影就停，不全量导出。
 - **iSH 文件和进程异常**：上游 ios-dev 报告过 `shutil.copy2` 失败、`cp` 偶尔报 `file replaced`、`pgrep -x` 漏检。2026-10-25 本机实测：从 `/var/minis/{skills,memory,mounts}` 复制已测文件到 workspace 或 shared 会报 `replaced while being copied`，workspace 内部和 workspace → shared 成功（现版本未复测，不外推）。只需要内容时，在授权内用 `cat` 重定向或 `tar` 管道并核对内容，不要反复重试 `cp`；需要保留元数据时不能直接用 `copyfile` 代替 `copy2`，另核权限。判断进程是否退出要交叉核对 `ps` 的完整命令，不凭一次 `pgrep` 未命中下结论。
 - **Codex/iSH TLS**：上游 codex-on-ish 报告，官方 musl 二进制 ≥v0.143 首次 TLS 握手出现 `installed rustls crypto provider must support ECDSA_NISTP521_SHA512`（v0.130/ring 只接受 ECDSA P-256），远端异步连接另报 `connect errno 65`/`error sending request`，而 curl 和 loopback 正常（2026-10-25 记录，现版本未核）。先核对当前版本和原始错误，不自动降级、关闭校验、安装 MITM 或伪装版本。
