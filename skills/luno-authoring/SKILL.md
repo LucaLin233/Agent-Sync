@@ -1,6 +1,6 @@
 ---
 name: luno-authoring
-description: 代码编写、修复、重构与回归；翻译润色、地区语气适配、软件i18n、文章/SEO及WordPress/Gutenberg编辑发布。
+description: 代码编写、修复、重构与回归，翻译润色、地区与语气适配、软件 i18n、文章与 SEO、WordPress/Gutenberg 编辑发布。仅查 CI 或运行脚本不触发代码编写。
 ---
 # LUNO｜代码与文字制作
 

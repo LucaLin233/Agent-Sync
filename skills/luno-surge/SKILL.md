@@ -1,6 +1,6 @@
 ---
 name: luno-surge
-description: Surge配置、模块、规则、脚本与日志诊断；CLI/External Controller状态检查和控制。默认iOS。
+description: Surge 配置、模块、规则、脚本和日志诊断，以及 CLI/External Controller 状态检查与控制。默认 iOS。明确涉及 Mac、有 Mac 专属证据或需要跨平台时，进入 macOS 或共享配置。
 ---
 
 # Surge（iOS 优先）
