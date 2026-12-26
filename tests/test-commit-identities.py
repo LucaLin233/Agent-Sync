@@ -68,11 +68,11 @@ def rule_text(luno=LUNO[1], forge=FORGE[1], lens=LENS[1], lin=LIN, luca=LUCA):
     """与 review.md〈Git 提交署名〉段同形态的合成规则文件。"""
     luca = (LUCA[0], luca) if isinstance(luca, str) else luca
     return ('# 夹具规则\n\n## Git 提交署名\n\n'
-            '新建普通提交的 Author 和 Committer 统一为 `%s <%s>`。\n'
-            '历史兼容保留 `LUNO <%s>`、`FORGE <%s>`、`LENS <%s>`、`%s <%s>`、`%s <%s>`。\n'
+            '新建普通提交的 Author 和 Committer 统一为 `%s <%s>` 或 `%s <%s>`。\n'
+            '历史兼容只保留旧角色 `LUNO <%s>`、`FORGE <%s>`、`LENS <%s>`。\n'
             '受限自动名称族声明为 %s。\n'
             '平台自动生成的合并提交保留平台身份。\n\n## 其他段\n\n不相关正文。\n'
-            % (luca + (luno, forge, lens) + lin + CLAUDE + ('、'.join(family_decl(name) for name, _p, _m in FAMILY_DECLS),)))
+            % (luca + lin + (luno, forge, lens) + ('、'.join(family_decl(name) for name, _p, _m in FAMILY_DECLS),)))
 
 
 def ident(pair):
@@ -656,21 +656,18 @@ class FamilyRulesTest(Base):
         # 角色/人工同邮箱限制不放宽：占用者不是 Codex/GPT 时必须 rc=2
         self.verdict(self.run_rules(rule_text(luno='noreply@openai.com')),
                      2, '邮箱与其他身份相同')
-        self.verdict(self.run_rules(rule_text(lens='noreply@anthropic.com')), 2, '同一邮箱')
+        self.verdict(self.run_rules(rule_text(lens='noreply@anthropic.com')), 2, '名称族邮箱与其他身份相同')
         self.verdict(self.run_rules(rule_text(luca='noreply@deepseek.com')),
                      2, '名称族邮箱与其他身份相同')
         # LucaLin 可取独立 GitHub noreply 邮箱
         self.verdict(self.run_rules(rule_text(luca=OTHER[1])), 0, '通过')
 
-    def test_legacy_exact_ai_cannot_bypass_family_constraints(self):
-        legacy = 'legacy@example.invalid'
-        text = rule_text().replace('`Claude Opus 5.5 <noreply@anthropic.com>`',
-                                   '`Claude Opus 5.5 <%s>`' % legacy, 1)
-        self.assertIn(legacy, text)
-        self.repo.rules.write_text(text, encoding='utf-8')
-        base, head = self.repo.line(CLAUDE, CLAUDE)          # 旧姓名配正确族邮箱仍准入
+    def test_claude_opus_display_name_uses_claude_family(self):
+        # Claude Opus 5.5 不单列精确身份，按 Claude 名称族放行；错邮箱不得兜底
+        self.assertNotIn('`Claude Opus 5.5 <', rule_text())
+        base, head = self.repo.line(CLAUDE, CLAUDE)
         self.verdict(self.repo.run(base, head), 0, '通过')
-        for pair in (('Claude Opus 5.5', legacy),):          # 错邮箱不得凭精确表兜底
+        for pair in (('Claude Opus 5.5', 'claude@local'), ('Claude Opus 5.5', OTHER[1])):
             base, head = self.repo.line(pair, pair)
             self.verdict(self.repo.run(base, head), 1, 'author', '身份不在署名表内')
 
