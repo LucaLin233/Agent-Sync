@@ -32,7 +32,7 @@ from pathlib import Path
 DEFAULT_RULES = 'skills/luno-core/references/review.md'
 SECTION_TITLE = 'Git 提交署名'
 # 必需精确项（人工/角色及保留的旧身份）；AI 型号只走规则里的受限名称族，不在此硬编码。
-EXACT_NAMES = (b'LUNO', b'FORGE', b'LENS', b'LucaLin', b'Claude Opus 5.5', b'LIN student')
+EXACT_NAMES = (b'LUNO', b'FORGE', b'LENS', b'LucaLin', b'LIN student')
 FAMILY_BASES = (b'Claude', b'Codex', b'GPT', b'DeepSeek')
 # 每族登记的固定公开邮箱；Codex/GPT 共用 OpenAI noreply，其余各族独立。
 FAMILY_EMAILS = {b'Claude': b'noreply@anthropic.com', b'Codex': b'noreply@openai.com',
@@ -116,8 +116,7 @@ def read_rules(path):
     for base in FAMILY_BASES:
         if not any(f[0] == base for f in families):
             raise Env('规则〈%s〉段缺少 %s 名称族声明（不回退）' % (SECTION_TITLE, base.decode()))
-    # 同邮箱：角色/人工及族间都不放宽；只允许 Claude 旧精确身份与 Claude 族共用，
-    # 以及 Codex/GPT 两族共用登记的 OpenAI 邮箱。
+    # 同邮箱：角色/人工及族间都不放宽；只允许 Codex/GPT 两族共用登记的 OpenAI 邮箱。
     fam_mail = {f[0]: f[2] for f in families}
     for base in FAMILY_BASES:
         if fam_mail[base] != FAMILY_EMAILS[base]:
@@ -133,8 +132,7 @@ def read_rules(path):
     for base, _pattern, mail in families:
         shared_openai = (base in (b'Codex', b'GPT')
                          and seen.get(mail) in (b'Codex', b'GPT'))
-        if mail in seen and not shared_openai and not (
-                base == b'Claude' and seen[mail] == b'Claude Opus 5.5'):
+        if mail in seen and not shared_openai:
             raise Env('规则〈%s〉段 %s 名称族邮箱与其他身份相同（不回退）'
                       % (SECTION_TITLE, base.decode()))
         seen.setdefault(mail, base)
@@ -144,7 +142,7 @@ def read_rules(path):
 def admitted(rules, name, email):
     """Author、Committer、每条 Co-authored-by 共用的唯一准入判据。"""
     exact, families = rules
-    if name != b'Claude Opus 5.5' and exact.get(name) == email:
+    if exact.get(name) == email:
         return True
     return any(pattern.fullmatch(name) and email == mail for _base, pattern, mail in families)
 
