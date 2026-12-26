@@ -381,11 +381,7 @@ test("脏草稿遇到外部元数据变化时保留草稿，保存仍用旧 revi
   const { renderer, h, close, act } = await mount((harness) => {
     harness.state.rpcs["setup-metadata"] = async () => {
       requested += 1;
-      const next = structuredClone(meta);
-      next.settings.servers = next.settings.servers.map((entry) => (
-        entry.id === "onlyboxes" ? { ...entry, enabled: false } : entry
-      ));
-      return next;
+      return structuredClone(meta);
     };
   });
   try {

@@ -138,6 +138,9 @@ test("旧设置通过 JSON 存储边界，技能与退役正文被忽略且不�
     delete process.env.PASEO_AGENT_SETUP_CONFIG;
     delete process.env.PASEO_HOME;
   });
+  assert.equal(handlers.has("skills.import"), false);
+  assert.equal(handlers.has("skills.remove"), false);
+  assert.deepEqual(hooks.map(([name]) => name), ["agent.open.before"]);
   const meta = await handlers.get("setup-metadata")({});
   assert.equal(meta.settingsAvailable, true);
   assert.equal(Object.hasOwn(meta.settings, "skillsEnabled"), false);

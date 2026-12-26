@@ -1,12 +1,12 @@
 # Paseo 统一会话装配
 
-本插件只负责为选定 Paseo provider 装配**受信第三方 MCP**，包括配置校验、认证桥接、设置页和 `agent.open.before` 启动注入。角色派发与技能由 Paseo 与各 provider 的原生能力承担，本插件不再提供角色派发工具、角色准入、技能索引、技能导入或停用管理。
+本插件只负责第三方 MCP 装配。受信配置决定可接收装配的 provider、认证目标、变量名、命令与桥接脚本；设置页可启停已登记服务及管理无认证 HTTPS 服务，不能改变认证目的地或命令。角色派发与技能由 Paseo 与各 provider 的原生能力承担，本插件不再提供角色派发工具、角色准入、技能索引、技能导入或停用管理。
 
 角色派发按 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)：总控从 `list_profiles` 选择目标角色 Profile，手工映射到 `create_agent` 的 `provider` 与 `settings`（`systemPrompt`、`modeId`、`thinkingOptionId`、`options` 对应 `features`）。技能通过 provider 原生技能目录发现（例如 Codex `$CODEX_HOME/skills` 或用户技能根、Claude `$CLAUDE_CONFIG_DIR/skills`）。[角色 Profile](../../platforms/paseo/README.md#现行部署插件模式)在创建时提供完整角色正文；私人追加仍在 `daemon.appendSystemPrompt`。
 
 ## 受信配置与安全边界
 
-受信配置默认是 `<PASEO_HOME>/agent-setup.json`，可用 `PASEO_AGENT_SETUP_CONFIG` 指定其他非秘密文件。配置决定 provider 名单、服务目标、认证变量名、传输方式和桥接脚本。所有认证目标、变量名、header/prefix 与命令只从该文件读取；设置文档与界面无法扩大认证目的地或读取其他宿主文件。
+受信配置默认是 `<PASEO_HOME>/agent-setup.json`，可用 `PASEO_AGENT_SETUP_CONFIG` 指定其他非秘密文件。配置决定 provider 名单、认证服务目标、认证变量名、传输方式和桥接脚本。认证目标、变量名、header/prefix 与命令只从该文件读取；设置文档与界面无法扩大认证目的地或读取其他宿主文件。设置页另可管理无认证 HTTPS 公开服务，它不携带认证目标、变量或命令。
 
 ```json
 {
@@ -38,7 +38,7 @@ Paseo「设置 → 插件 → Paseo 统一会话装配」只管理 MCP 服务：
 
 | 字段 | 界面 | 约束 |
 |---|---|---|
-| MCP 服务 | 每服务一个开关 | 只设开关；打开后注入到该服务在受信配置允许的全部 provider |
+| MCP 服务 | 每服务一个开关 | 只设开关；受信服务打开后注入到该服务在受信配置允许的全部 provider |
 | 无认证服务加/改/删 | 折叠表单 | 只接受 https、无 userinfo/query/fragment；无 headers/env/command/argv 字段 |
 | 认证目标、变量名、header/prefix、命令、argv | 只读 | 只从受信配置读，界面不可改 |
 | 认证变量值 | 不提供 | 只显示变量名与固定端点，值从 daemon 启动环境读取 |
@@ -60,7 +60,7 @@ Paseo「设置 → 插件 → Paseo 统一会话装配」只管理 MCP 服务：
 
 ## 启动注入
 
-`agent.open.before` 在交互前台会话启动时按 provider 与受信配置注入已启用的 MCP，保留请求原有的 `appendSystemPrompt` 与 `mcpServers`；历史会话与后台任务不注入。切换 provider 后重开时会按目标 provider 的范围重新装配 MCP。插件重载后，已打开的 agent 可能在下次发送前重开并重新装配 MCP；旧历史保留。
+`agent.open.before` 在交互前台会话启动时按 provider 与有效配置（受信配置及设置保存的公开服务）注入已启用的 MCP，保留请求原有的 `appendSystemPrompt` 与 `mcpServers`；历史会话与后台任务不注入。公开服务只接受无认证 HTTPS 地址。切换 provider 后重开时会按目标 provider 的范围重新装配 MCP。插件重载后，已打开的 agent 可能在下次发送前重开并重新装配 MCP；旧历史保留。
 
 ## MCP 认证
 

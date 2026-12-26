@@ -55,6 +55,7 @@ export function resolveSettings(base: SetupConfig, values: AgentSetupSettings): 
   });
 
   // 界面可以启停已登记服务，但不能把认证请求交给一个未登记的桥接入口。
+  // 公开服务只来自设置文档，且仅含无认证 HTTPS 地址；其认证字段不在 schema 中。
   const wantsBridge = servers.some((spec) => spec.enabled && spec.transport === "bridge-http");
   if (wantsBridge && !base.mcp.bridgeEntry) throw new ConfigError("bridge_entry_missing");
 
