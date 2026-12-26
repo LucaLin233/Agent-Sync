@@ -29,6 +29,7 @@ LUNO = ('LUNO', 'luno@local')  # 现役形态：域名无点的本地地址
 FORGE = ('FORGE', 'forge@local')
 LENS = ('LENS', 'lens@local')
 LIN = ('LIN student', '86354789+MiCat-S@users.noreply.github.com')
+LUCA = ('LucaLin', '78164141+LucaLin233@users.noreply.github.com')
 CLAUDE = ('Claude Opus 5.5', 'noreply@anthropic.com')
 OTHER = ('someone', 'someone@example.invalid')
 PLATFORM = ('GitHub', 'noreply@github.com')
@@ -44,16 +45,34 @@ T = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(T)
 
 
-def rule_text(luno=LUNO[1], forge=FORGE[1], lens=LENS[1], lin=LIN):
-    """与 delegation.md〈Git 提交署名〉段同形态的合成规则文件。"""
+FAMILY_DECLS = (
+    ('Claude', r'Claude(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|claude-[a-z0-9][a-z0-9.-]*', 'noreply@anthropic.com'),
+    ('Codex', r'Codex(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|codex-[a-z0-9][a-z0-9.-]*', 'noreply@openai.com'),
+    ('GPT', r'GPT(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|gpt-[a-z0-9][a-z0-9.-]*', 'noreply@openai.com'),
+    ('DeepSeek', r'DeepSeek(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|deepseek-[a-z0-9][a-z0-9.-]*',
+     'noreply@deepseek.com'),
+)
+
+
+FAMILY_EMAILS = dict((name, mail) for name, _p, mail in FAMILY_DECLS)
+
+
+def family_decl(base):
+    for name, pattern, mail in FAMILY_DECLS:
+        if name == base:
+            return '`%s <%s>`' % (pattern, mail)
+    raise KeyError(base)
+
+
+def rule_text(luno=LUNO[1], forge=FORGE[1], lens=LENS[1], lin=LIN, luca=LUCA):
+    """与 review.md〈Git 提交署名〉段同形态的合成规则文件。"""
+    luca = (LUCA[0], luca) if isinstance(luca, str) else luca
     return ('# 夹具规则\n\n## Git 提交署名\n\n'
-            'Git提交按实际编写者设置 Author：LUNO 使用 `LUNO <%s>`，FORGE 使用 `FORGE <%s>`，LENS 使用 `LENS <%s>`。'
-            '并登记 `%s <%s>`、`%s <%s>`。\n'
-            '受限自动名称族声明为 `Claude(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)? <noreply@anthropic.com>`、'
-            '`Codex(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)? <noreply@openai.com>`、'
-            '`GPT(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)? <noreply@openai.com>`。\n'
+            '新建普通提交的 Author 和 Committer 统一为 `%s <%s>`。\n'
+            '历史兼容保留 `LUNO <%s>`、`FORGE <%s>`、`LENS <%s>`、`%s <%s>`、`%s <%s>`。\n'
+            '受限自动名称族声明为 %s。\n'
             '平台自动生成的合并提交保留平台身份。\n\n## 其他段\n\n不相关正文。\n'
-            % ((luno, forge, lens) + lin + CLAUDE))
+            % (luca + (luno, forge, lens) + lin + CLAUDE + ('、'.join(family_decl(name) for name, _p, _m in FAMILY_DECLS),)))
 
 
 def ident(pair):
@@ -224,7 +243,7 @@ class Base(unittest.TestCase):
 
     def verdict(self, proc, rc, *needles):
         out = proc.stdout + proc.stderr
-        for secret in (LUNO[1], FORGE[1], LENS[1], LIN[1], CLAUDE[1], OTHER[1], PLATFORM[1],
+        for secret in (LUNO[1], FORGE[1], LENS[1], LIN[1], LUCA[1], CLAUDE[1], OTHER[1], PLATFORM[1],
                        PLACEHOLDER, '@'):
             self.assertNotIn(secret, out, '输出不得含邮箱、占位形态或 @')
         self.assertEqual(proc.returncode, rc, out)
@@ -267,12 +286,12 @@ class Base(unittest.TestCase):
 
 class PositiveTest(Base):
     def test_registered_identities_and_coauthors(self):
-        # 含 LENS 制稿、FORGE 代提交与两个外部身份；尾行身份同样逐条放行
+        # 含 LENS 制稿、FORGE 代提交、LucaLin 统一身份与两个外部身份；尾行身份同样逐条放行
         self.batch([('%s/%s' % (a[0], c[0]), a, c, 'subject\n', 0, ())
                     for a, c in ((LUNO, LUNO), (FORGE, FORGE), (FORGE, LUNO), (LENS, FORGE),
-                                 (LIN, LIN), (CLAUDE, LENS))]
+                                 (LUCA, LUCA), (LIN, LIN), (CLAUDE, LENS))]
                    + [(pair[0], FORGE, FORGE, 'subject\n\nCo-authored-by: %s <%s>\n' % pair, 0, ())
-                      for pair in (LUNO, LENS, LIN, CLAUDE)])
+                      for pair in (LUNO, LENS, LUCA, LIN, CLAUDE)])
 
     def test_midbody_coauthor_not_parsed(self):
         # 同 git 口径：不在尾部 trailer 块里的同名行不参与解析
@@ -281,15 +300,23 @@ class PositiveTest(Base):
         self.verdict(self.repo.run(base, head), 0, '通过')
 
 
-FAMILIES = (('Claude Next 99.1', 'noreply@anthropic.com'),
-           ('Codex-Next-99.1', 'noreply@openai.com'),
-           ('GPT-99.1', 'noreply@openai.com'))
+FAMILIES = (
+    ('Claude Opus 5.5', 'noreply@anthropic.com'),
+    ('Claude Next 99.1', 'noreply@anthropic.com'),
+    ('claude-opus-5-6', 'noreply@anthropic.com'),
+    ('Codex-Next-99.1', 'noreply@openai.com'),
+    ('codex-6.3-astra', 'noreply@openai.com'),
+    ('GPT-99.1', 'noreply@openai.com'),
+    ('gpt-6.3-astra', 'noreply@openai.com'),
+    ('DeepSeek V4 0.1', 'noreply@deepseek.com'),
+    ('deepseek-flash', 'noreply@deepseek.com'),
+)
 
 
 class FamilyTest(Base):
     """受限名称族的语法夹具（不是已发布型号事实）：不逐型号登记即可准入三个字段。"""
 
-    def test_future_names_pass_author_committer_and_coauthor(self):
+    def test_future_and_live_names_pass_author_committer_and_coauthor(self):
         cases = []
         for name, mail in FAMILIES:
             pair = (name, mail)
@@ -299,13 +326,44 @@ class FamilyTest(Base):
                           'subject\n\nCo-authored-by: %s <%s>\n' % pair, 0, ()))
         self.batch(cases)
 
-    def test_names_outside_the_three_families_are_rejected(self):
-        anthropic, openai = 'noreply@anthropic.com', 'noreply@openai.com'
-        bad = (('NotClaude', anthropic), ('ClaudeX', anthropic), ('Claude-', anthropic),
-               ('Claude  Next', anthropic), ('Claude_Next', anthropic),
-               ('claude Next', anthropic), (' Claude Next', anthropic),
-               ('Claude Next ', anthropic), ('Claude Next', openai),
-               ('GPT-99.1', anthropic), ('LENS', anthropic))
+    def test_historical_branch_absorbs_capitalized_base_hyphen_lowercase(self):
+        # 规则草案明确列 DeepSeek-flash、GPT-6.3-astra 为“ID 大小写错误”，但四族声明里的
+        # 历史显示名分支（[ -] 分隔 + 混合大小写段）本就覆盖这类名称；以规则正文为准时二者
+        # 经历史分支准入。真正被拒的大小写错误见下一用例（小写 ID 分支只收小写，历史分支须
+        # 以原大写基名开头）。此用例仅固化规则正文的实际语义，不修改规则声明。
+        for name, mail in (('DeepSeek-flash', 'noreply@deepseek.com'),
+                           ('GPT-6.3-astra', 'noreply@openai.com'),
+                           ('Claude opus 5.5', 'noreply@anthropic.com')):
+            with self.subTest(name=name):
+                self.batch([(name, (name, mail), FORGE, 'subject\n', 0, ())])
+
+    def test_names_outside_the_four_families_are_rejected(self):
+        anthropic, openai, deepseek = 'noreply@anthropic.com', 'noreply@openai.com', 'noreply@deepseek.com'
+        bad = (
+            # 族内前缀/后缀额外字符与空后缀
+            ('NotClaude', anthropic), ('ClaudeX', anthropic), ('Claude-', anthropic),
+            ('NotCodex', openai), ('CodexX', openai), ('Codex-', openai),
+            ('NotGPT', openai), ('GPTX', openai), ('GPT-', openai),
+            ('NotDeepSeek', deepseek), ('DeepSeekX', deepseek), ('DeepSeek-', deepseek),
+            # 分隔符与空白：连续空格、下划线、前后空白
+            ('Claude  Next', anthropic), ('Claude_Next', anthropic), ('claude Next', anthropic),
+            (' Claude Next', anthropic), ('Claude Next ', anthropic), ('CLAUDE NEXT', anthropic),
+            (' deepseek-flash', deepseek), (' deepseek-flash ', deepseek),
+            (' claude-opus-5-6', anthropic),
+            # 小写 ID 分支与历史显示名分支的大小写变体
+            ('CLAUDE', anthropic), ('Deepseek-flash', deepseek), ('deepseek-FLASH', deepseek),
+            ('deepseek-Flash', deepseek), ('gpt-6.3-Astra', openai), ('codex-6.3-Astra', openai),
+            ('claude-Opus-5-6', anthropic), ('Gpt-99.1', openai), ('DEEPSEEK-V4', deepseek),
+            # 缺连字符、空后缀与未知厂商
+            ('deepseek-', deepseek), ('deepseek', deepseek), ('gpt', openai), ('gpt-', openai),
+            ('claude-', anthropic), ('codex-', openai), ('gemini-2.0', openai),
+            ('Gemini 2.0', openai), ('LLama-3', deepseek),
+            # 每族错误邮箱（含历史显示名与现役 ID）
+            ('Claude Next', openai), ('Codex Next', deepseek), ('GPT-99.1', anthropic),
+            ('DeepSeek V4', openai), ('claude-opus-5-6', openai),
+            ('deepseek-flash', openai), ('codex-6.3-astra', anthropic),
+            ('gpt-6.3-astra', deepseek), ('Claude_Next', openai), ('Codex_Next', openai),
+            ('GPT_99.1', openai), ('LENS', anthropic))
         self.batch([(name, (name, mail), OTHER, 'subject\n', 1,
                      ('author', '身份不在署名表内')) for name, mail in bad])
 
@@ -427,7 +485,10 @@ class NegativeIdentityTest(Base):
                  (('LENS', LUNO[1]), LUNO, 'author'),
                  (LUNO, ('LUNO', OTHER[1]), 'committer'),
                  ((LIN[0], LUNO[1]), LUNO, 'author'),
-                 ((CLAUDE[0], 'claude@local'), LUNO, 'author')]
+                 ((LUCA[0], OTHER[1]), LUNO, 'author'),
+                 (('Lucalin', LUCA[1]), LUCA, 'author'),
+                 ((CLAUDE[0], 'claude@local'), LUNO, 'author'),
+                 ((CLAUDE[0], OTHER[1]), LUCA, 'author')]
         # 大小写敏感：只改名字大小写，邮箱仍是正确地址
         cases += [((n, FORGE[1]), LUNO, 'author') for n in ('forge', 'Forge')]
         cases += [((n, LUNO[1]), FORGE, 'author') for n in ('luno', 'Luno')]
@@ -483,20 +544,30 @@ class RulesTest(Base):
         self.verdict(self.run_rules(path=self.repo.dir / 'bad.md'), 2, '规则文件不是 UTF-8')
         self.verdict(self.run_rules('# 夹具规则\n\n## 其他段\n\n无署名段。\n'), 2, '缺少')
 
+    def test_duplicate_signing_section_fails_closed(self):
+        text = rule_text() + '\n## Git 提交署名\n'
+        self.verdict(self.run_rules(text), 2, '段重复')
+
     def test_identity_registration_errors(self):
         anchor = '平台自动生成的合并提交保留平台身份。'
-        for pair in (LUNO, LENS, LIN):                     # 重复登记
+        for pair in (LUNO, LENS, LIN, LUCA):               # 重复登记
             with self.subTest(dup=pair[0]):
                 text = rule_text().replace(anchor, anchor + '\n\n`%s <%s>`' % pair, 1)
                 self.verdict(self.run_rules(text), 2, '身份重复')
-        text = rule_text().replace('，LENS 使用 `LENS <%s>`' % LENS[1], '', 1)   # 缺项
-        self.assertNotEqual(text, rule_text())
-        self.verdict(self.run_rules(text), 2, '缺少 LENS')
+        for label, needle in (('LUNO', '`LUNO <%s>`' % LUNO[1]), ('LENS', '`LENS <%s>`' % LENS[1]),
+                              ('LucaLin', '`%s <%s>`' % LUCA), ('LIN student', '`%s <%s>`' % LIN)):
+            with self.subTest(missing=label):
+                text = rule_text().replace(needle, '', 1)                       # 缺项
+                self.assertNotEqual(text, rule_text())
+                self.verdict(self.run_rules(text), 2, '缺少 ' + label)
         # 只认完整声明：带前缀的名字不算登记名
         self.verdict(self.run_rules(rule_text(lin=('NotLIN student', LIN[1]))), 2, '缺少 LIN student')
-        for a, b in ((LUNO, FORGE), (LUNO, LENS), (FORGE, LENS)):              # 同一邮箱
+        keys = {LUNO[0]: 'luno', FORGE[0]: 'forge', LENS[0]: 'lens', LUCA[0]: 'luca'}
+        for a, b in ((LUNO, FORGE), (LUNO, LENS), (FORGE, LENS), (LUCA, LUNO), (LUCA, LENS)):  # 同一邮箱
             with self.subTest(a=a[0], b=b[0]):
-                self.verdict(self.run_rules(rule_text(**{a[0].lower(): b[1]})), 2, '同一邮箱')
+                kw = dict(luno=LUNO[1], forge=FORGE[1], lens=LENS[1], lin=LIN, luca=LUCA)
+                kw[keys[a[0]]] = b[1]
+                self.verdict(self.run_rules(rule_text(**kw)), 2, '同一邮箱')
         values = [{'luno': PLACEHOLDER}, {'forge': PLACEHOLDER}, {'luno': 'address'}]  # 形态非法
         values += [{'luno': v % LUNO[1]} for v in (' %s', '%s ', ' %s ')]  # 两侧空白不 strip
         for kw in values:
@@ -556,13 +627,28 @@ class FamilyRulesTest(Base):
     run_rules = RulesTest.run_rules
 
     def test_missing_duplicate_or_malformed_families_fail_closed(self):
-        gpt = '`GPT(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)? <noreply@openai.com>`'
-        self.assertIn(gpt, rule_text())
-        self.verdict(self.run_rules(rule_text().replace(gpt, '', 1)), 2, '缺少 GPT')
-        self.verdict(self.run_rules(rule_text().replace(gpt, gpt + '、`Claude Next(?:[ -]X)? <noreply@anthropic.com>`', 1)),
-                     2, '名称族重复')
+        for base in ('Claude', 'Codex', 'GPT', 'DeepSeek'):
+            with self.subTest(missing=base):
+                decl = family_decl(base)
+                self.assertIn(decl, rule_text())
+                self.verdict(self.run_rules(rule_text().replace(decl, '', 1)), 2, '缺少 ' + base)
+        for base in ('Claude', 'Codex', 'GPT', 'DeepSeek'):
+            with self.subTest(dup=base):
+                decl = family_decl(base)
+                extra = '`%s Next(?:[ -]X)? <%s>`' % (base, FAMILY_DECLS[[n for n, _p, _m in FAMILY_DECLS].index(base)][2])
+                self.verdict(self.run_rules(rule_text().replace(decl, decl + '、' + extra, 1)),
+                             2, '名称族重复')
         self.verdict(self.run_rules(rule_text().replace('平台自动生成的合并提交保留平台身份。', '`Gemini(?:[ -]Next)? <noreply@example.invalid>`。\n\n平台自动生成的合并提交保留平台身份。', 1)),
                      2, '未纳入')
+        for base in ('Claude', 'Codex', 'GPT', 'DeepSeek'):
+            decl = family_decl(base)
+            for badmail in ('noreply@example.invalid', 'noreply@openai.com'
+                            if base not in ('Codex', 'GPT') else 'noreply@anthropic.com'):
+                with self.subTest(family=base, newmail=badmail):
+                    bad = decl.replace(FAMILY_EMAILS[base], badmail)
+                    text = rule_text().replace(decl, bad, 1)
+                    self.assertNotEqual(text, rule_text())
+                    self.verdict(self.run_rules(text), 2, '固定地址不符')
         self.verdict(self.run_rules(rule_text().replace('noreply@openai.com', 'noreply', 1)),
                      2, '名称族邮箱')
 
@@ -570,6 +656,11 @@ class FamilyRulesTest(Base):
         # 角色/人工同邮箱限制不放宽：占用者不是 Codex/GPT 时必须 rc=2
         self.verdict(self.run_rules(rule_text(luno='noreply@openai.com')),
                      2, '邮箱与其他身份相同')
+        self.verdict(self.run_rules(rule_text(lens='noreply@anthropic.com')), 2, '同一邮箱')
+        self.verdict(self.run_rules(rule_text(luca='noreply@deepseek.com')),
+                     2, '名称族邮箱与其他身份相同')
+        # LucaLin 可取独立 GitHub noreply 邮箱
+        self.verdict(self.run_rules(rule_text(luca=OTHER[1])), 0, '通过')
 
     def test_legacy_exact_ai_cannot_bypass_family_constraints(self):
         legacy = 'legacy@example.invalid'

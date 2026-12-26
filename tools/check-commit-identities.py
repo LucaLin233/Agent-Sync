@@ -3,9 +3,10 @@
 （大小写敏感）等于规则文件〈Git 提交署名〉段登记的身份之一。
 
 - 身份只取自规则文件：整行标题 `## Git 提交署名` 下反引号内的完整声明 `Name <email>`。
-  人工/角色身份逐字节精确匹配；另三条受限名称族声明（名称位置为正则）按原始名称 ASCII 字节
-  区分大小写完整匹配，只承接 Claude／Codex／GPT 三族及各自固定公开邮箱，不逐型号登记。
-  段、必需精确项或三族声明缺失/重复、邮箱非法、模式不可编译、非法同邮箱 → rc=2，不回退。
+  人工/角色身份逐字节精确匹配；另四条受限名称族声明（名称位置为正则）按原始名称 ASCII 字节
+  区分大小写完整匹配，承接 Claude／Codex／GPT／DeepSeek 四族及各自固定公开邮箱，并兼容历史
+  显示名与现役小写 model ID，不逐型号登记。
+  段、必需精确项或四族声明缺失/重复、邮箱非法、模式不可编译、非法同邮箱 → rc=2，不回退。
 - 平台合并（≥2 父）与 squash（恰 1 父，仅 --allow-squash，供 push 到 main 使用）只在 committer
   为 `GitHub <noreply@github.com>` 且 web-flow 签名验证通过时跳过 author／committer 校验；
   Co-authored-by 仍逐条核对，squash 还须至少一条。验签只用随仓库的公钥与临时 GNUPGHOME，
@@ -31,8 +32,11 @@ from pathlib import Path
 DEFAULT_RULES = 'skills/luno-core/references/review.md'
 SECTION_TITLE = 'Git 提交署名'
 # 必需精确项（人工/角色及保留的旧身份）；AI 型号只走规则里的受限名称族，不在此硬编码。
-EXACT_NAMES = (b'LUNO', b'FORGE', b'LENS', b'Claude Opus 5.5', b'LIN student')
-FAMILY_BASES = (b'Claude', b'Codex', b'GPT')
+EXACT_NAMES = (b'LUNO', b'FORGE', b'LENS', b'LucaLin', b'Claude Opus 5.5', b'LIN student')
+FAMILY_BASES = (b'Claude', b'Codex', b'GPT', b'DeepSeek')
+# 每族登记的固定公开邮箱；Codex/GPT 共用 OpenAI noreply，其余各族独立。
+FAMILY_EMAILS = {b'Claude': b'noreply@anthropic.com', b'Codex': b'noreply@openai.com',
+                 b'GPT': b'noreply@openai.com', b'DeepSeek': b'noreply@deepseek.com'}
 IDENT_LINE = re.compile(rb'^(.*?) <([^<>]*)> (\d+) ([+-]\d{4})$')
 # 比 RFC 窄，拒绝方括号、空白等占位形态；域名可以无点（现役身份是不可路由的 `名@local`）。
 EMAIL = re.compile(
@@ -69,9 +73,12 @@ def read_rules(path):
     except UnicodeError:
         raise Env('规则文件不是 UTF-8')
     lines = text.split('\n')
-    start = next((i for i, line in enumerate(lines) if line.rstrip() == '## ' + SECTION_TITLE), None)
-    if start is None:
+    starts = [i for i, line in enumerate(lines) if line.rstrip() == '## ' + SECTION_TITLE]
+    if not starts:
         raise Env('规则文件缺少〈%s〉段' % SECTION_TITLE)
+    if len(starts) != 1:
+        raise Env('规则文件〈%s〉段重复（不回退）' % SECTION_TITLE)
+    start = starts[0]
     body = []
     for line in lines[start + 1:]:
         if line.lstrip().startswith('#'):
@@ -112,6 +119,10 @@ def read_rules(path):
     # 同邮箱：角色/人工及族间都不放宽；只允许 Claude 旧精确身份与 Claude 族共用，
     # 以及 Codex/GPT 两族共用登记的 OpenAI 邮箱。
     fam_mail = {f[0]: f[2] for f in families}
+    for base in FAMILY_BASES:
+        if fam_mail[base] != FAMILY_EMAILS[base]:
+            raise Env('规则〈%s〉段 %s 名称族邮箱与该族固定地址不符（不回退）'
+                      % (SECTION_TITLE, base.decode()))
     if fam_mail[b'Codex'] != fam_mail[b'GPT']:
         raise Env('规则〈%s〉段 Codex/GPT 名称族邮箱不一致（不回退）' % SECTION_TITLE)
     seen = {}
