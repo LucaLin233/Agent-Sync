@@ -1,6 +1,6 @@
 ---
 name: luno-ops
-description: Linux/Shell/Docker/Compose、部署与网络代理、GitHub/CI/lint排障、脚本修复及执行环境选址。
+description: Linux、Shell、Docker/Compose、部署与网络代理，GitHub/CI/lint 排障、脚本修复及执行环境选址。仅借 Shell 运行固定只读命令不单独触发。
 ---
 # LUNO｜Linux、Docker 与网络
 
