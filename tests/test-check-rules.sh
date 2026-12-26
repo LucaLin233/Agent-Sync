@@ -130,6 +130,21 @@ def no_loads(p):
         t=f.read_text(encoding='utf-8');u=G.LOAD_RE.sub('加载说明',t)
         if u!=t:f.write_text(u,encoding='utf-8')
 case('加载语句核对为空（同时报必需加载降级）',1,'0 条加载语句被核对',no_loads)
+# 加载触发结构回归：普通问答不单独触发 delegation；仅判断委派或判定任务归属、受派、正式独立判断触发 delegation；
+# 负责人分支只在组织或跟进实际派发时触发，仅判定任务归属不加载负责人分支。
+case('普通问答不单独加载派发规则的触发守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luno-core/SKILL.md',
+                   lambda s:s.replace('普通问答不因本条单独加载派发规则。', '', 1)))
+case('需判断是否委派的触发守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luno-core/SKILL.md',
+                   lambda s:s.replace('需判断是否委派', '', 1)))
+case('任务归属判断的正向触发守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luno-core/SKILL.md',
+                   lambda s:s.replace('或任务归属时，', '，', 1)))
+case('仅判定任务归属不加载负责人分支的守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luno-core/SKILL.md',
+                   lambda s:s.replace('，仅判定任务归属不因此加载负责人分支',
+                                      '；即使仅判定任务归属也须加载负责人分支', 1)))
 
 # 运行端必读入口：任一端判定或合用指针被删掉都要失败。
 for rel,fragment in G.REQUIRED_READS:
