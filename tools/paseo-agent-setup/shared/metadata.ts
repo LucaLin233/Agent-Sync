@@ -25,8 +25,6 @@ const serverView = z.object({
 
 /** 设置页提交的完整表单值；等价于保存文档。 */
 const settingsView = z.object({
-  providers: z.array(ID),
-  skillsEnabled: z.boolean(),
   mcpEnabled: z.boolean(),
   servers: z.array(z.object({
     id: z.string(), enabled: z.boolean(), providers: z.array(z.string()),
@@ -34,13 +32,11 @@ const settingsView = z.object({
   publicServers: z.array(z.object({
     id: z.string(), enabled: z.boolean(), providers: z.array(z.string()), url: z.string(),
   })),
-  disabledSkills: z.array(z.string()),
 });
 
 /** 只读元数据：受信配置里可公开的部分，加上首次打开设置页所需的有效值。 */
 export const setupMetadataSchema = z.object({
   providers: z.array(z.string()),
-  effectiveProviders: z.array(z.string()),
   /** 当前生效的完整设置值：设置页用它作首次表单值，避免表单从空对象起步。 */
   settings: settingsView,
   /** 服务端实际忽略的客户端条目，界面照实反馈。 */
@@ -51,22 +47,6 @@ export const setupMetadataSchema = z.object({
   settingsAvailable: z.boolean().optional(),
   /** 服务端实际采用的设置 revision；无有效快照时为 null。 */
   settingsRevision: z.string().nullable().optional(),
-  shared: z.object({
-    includeBackground: z.boolean(),
-    /** 受管检出与技能根：daemon 受信配置的固定路径，界面只展示，不可填写。 */
-    checkout: z.string(),
-    skillsRoot: z.string(),
-    configured: z.boolean(),
-    /** Paseo 管理的导入技能根；只展示，不接受客户端路径。 */
-    importedRoot: z.string(),
-    managed: z.array(z.object({ name: z.string(), description: z.string(), enabled: z.boolean() })),
-    managedError: z.string().nullable(),
-    /** 导入根读取失败时的错误码；此时 imported 为空，不代表没有已导入技能。 */
-    importedError: z.string().nullable(),
-    imported: z.array(z.object({
-      name: z.string(), path: z.string(), description: z.string(), enabled: z.boolean(),
-    })),
-  }),
   mcp: z.object({
     enabled: z.boolean(),
     bridgeConfigured: z.boolean(),
@@ -76,21 +56,14 @@ export const setupMetadataSchema = z.object({
 
 export type SetupMetadata = z.infer<typeof setupMetadataSchema>;
 
-/** 没有受信配置时的空元数据：设置页可用，但没有任何可装配的服务或路径。 */
+/** 没有受信配置时的空元数据：设置页可用，但没有任何可装配的服务。 */
 export function emptyMetadata(): SetupMetadata {
   return {
     providers: [],
-    effectiveProviders: [],
     settings: {
-      providers: [], skillsEnabled: false,
-      mcpEnabled: false, servers: [], publicServers: [], disabledSkills: [],
+      mcpEnabled: false, servers: [], publicServers: [],
     },
     ignored: [],
-    shared: {
-      includeBackground: false,
-      checkout: "", skillsRoot: "", configured: false,
-      importedRoot: "", managed: [], managedError: null, importedError: null, imported: [],
-    },
     mcp: { enabled: false, bridgeConfigured: false, servers: [] },
   };
 }

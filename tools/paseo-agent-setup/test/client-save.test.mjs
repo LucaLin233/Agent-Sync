@@ -9,7 +9,7 @@ const meta = {
   mcp: { servers: [{ id: "keep", allowedProviders: ["codex-cchp", "claude-cchp"] }] },
 };
 
-test("新保存只写现代索引开关，保留旧收窄的技能和 MCP 绑定", () => {
+test("保存只写现代 MCP 字段，忽略旧顶层 provider 与技能字段，保留旧收窄的服务绑定", () => {
   const prepared = prepareSave({ meta, draft: {
     providers: ["codex-cchp"], sharedEnabled: false, includeSkillIndex: true,
     skillsEnabled: true, sharedPrompt: "retired content",
@@ -18,8 +18,6 @@ test("新保存只写现代索引开关，保留旧收窄的技能和 MCP 绑定
     publicServers: [],
   } });
   assert.deepEqual(prepared, { error: null, payload: {
-    providers: ["codex-cchp"], skillsEnabled: true,
-    disabledSkills: ["imported-skill", "managed-skill"],
     servers: [{ id: "keep", enabled: false, providers: [] }],
     publicServers: [],
   } });

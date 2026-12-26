@@ -7,7 +7,6 @@ import {
   useSettings,
 } from "@getpaseo/plugin/client";
 import {
-  Modal,
   SettingsAction,
   SettingsCard,
   SettingsInput,
@@ -16,7 +15,6 @@ import {
   SettingsSwitch,
   useToast,
 } from "@getpaseo/plugin/client/ui";
-import { importSkillRpc, removeSkillRpc } from "../shared/import";
 import { setupMetadataRpc, type SetupMetadata } from "../shared/metadata";
 import { agentSetupSettings, type AgentSetupSettings } from "../shared/settings";
 import { prepareSave, publicUrlError } from "./save";
@@ -27,36 +25,11 @@ function ErrorText({ text, style }: { text: string; style: { color: string } }) 
   return <Text accessibilityRole="alert" style={style}>{text}</Text>;
 }
 
-const skillImportErrors: Record<string, string> = {
-  skill_name_invalid: "SKILL.md 的 frontmatter 缺少合法 name（小写字母、数字、连字符）。",
-  skill_md_missing: "包中缺少 SKILL.md。",
-  skill_exists: "已导入同名技能，未覆盖。",
-  skill_conflicts_with_managed: "技能名称与受管技能或核心技能冲突。",
-  skill_import_busy: "同名技能正在导入或删除，请稍后重试。",
-  skill_url_invalid: "只支持公开 GitHub 仓库目录、单个 SKILL.md 直链或 skills.sh 技能详情页。",
-  skill_download_failed: "公开来源读取失败，或来源内容不是可导入的技能包。",
-  skill_not_imported: "该技能不是当前 Paseo 导入目录中的技能。",
-  skill_directory_required: "无法唯一定位技能，请使用 GitHub 技能目录链接。",
-  skill_special_file: "技能包包含软链或子模块，请提供普通文件组成的技能包。",
-  skill_cleanup_failed: "技能已移出索引，清理导入文件时失败。",
-  content_invalid: "技能包只能包含 UTF-8 文本文件。",
-  path_invalid: "包含越界或非法的相对路径；只允许普通目录段。",
-  path_duplicate: "包含重复路径（大小写不敏感）。",
-  path_conflict: "同一路径既当文件又当目录。",
-  file_too_large: "单个文件超过 256 KiB。",
-  package_too_large: "整包超过 1 MiB。",
-  files_count_invalid: "文件数量超过 100。",
-  import_root_invalid: "导入根目录不可用（可能是软链或被占用）。",
-};
-
 /**
- * 新版只编辑开关。逐服务的旧收窄绑定留在草稿中，由 buildPayload 决定是否写回。
+ * 新版只编辑 MCP 开关。逐服务的旧收窄绑定留在草稿中，由 buildPayload 决定是否写回。
  */
 function formValues(settings: SetupMetadata["settings"]): AgentSetupSettings {
   return {
-    providers: [...settings.providers],
-    skillsEnabled: settings.skillsEnabled,
-    disabledSkills: [...(settings.disabledSkills ?? [])],
     servers: settings.servers.map((entry) => ({
       id: entry.id, enabled: entry.enabled, providers: entry.providers,
     })),
@@ -96,8 +69,6 @@ function ReadySettings({
   style: { color: string };
 }) {
   const metadata = useRpc(setupMetadataRpc);
-  const importSkill = useRpc(importSkillRpc);
-  const removeSkill = useRpc(removeSkillRpc);
   const toast = useToast();
   const [meta, setMeta] = useState<SetupMetadata | null>(null);
   const [metaError, setMetaError] = useState<string | null>(null);
@@ -108,13 +79,6 @@ function ReadySettings({
   const [newUrl, setNewUrl] = useState("");
   const [showSource, setShowSource] = useState(false);
   const [showPublic, setShowPublic] = useState(false);
-  const [showImport, setShowImport] = useState(false);
-  const [skillLink, setSkillLink] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [importNotice, setImportNotice] = useState<string | null>(null);
-  const [removeTarget, setRemoveTarget] = useState<string | null>(null);
-  const [removing, setRemoving] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
   // 只有「用户已开始编辑且尚未保存」时才阻止外部快照覆盖表单。
   const dirty = useRef(false);
@@ -138,8 +102,6 @@ function ReadySettings({
       try {
         const value = await metadata(reload && attempt === 0 ? { reload: true } : {});
         if (request !== metaRequest.current) return false;
-        // 只读清单（含导入/删除后的技能列表）始终更新，导入或删除成功后
-        // 即使还有未保存的开关草稿，也能立刻看到并切换新清单。
         setMeta(value);
         // 用户已编辑时保留旧草稿与旧 revision，慢回包不覆盖编辑中的草稿，
         // 保存时按旧 revision 如实报冲突。
@@ -260,67 +222,6 @@ function ReadySettings({
     setError(null);
   }, [draft?.publicServers, edit, meta?.mcp.servers, newId, newUrl]);
 
-  const runImport = useCallback(async () => {
-    setImportError(null);
-    setImportNotice(null);
-    let url: URL;
-    try {
-      url = new URL(skillLink.trim());
-    } catch {
-      setImportError("请输入公开的 https:// 技能链接。");
-      return;
-    }
-    if (url.protocol !== "https:" || url.username || url.password || url.hash || url.search) {
-      setImportError("链接必须使用 https，且不能带用户名、密码、查询参数或片段。");
-      return;
-    }
-    setImporting(true);
-    try {
-      const result = await importSkill({ url: url.href });
-      setSkillLink("");
-      setImportNotice("已导入 " + result.name + "（" + result.files + " 个文件）。");
-      toast.show("技能已导入", { variant: "success" });
-      loadMeta();
-    } catch (failure) {
-      const message = failure instanceof Error ? failure.message : String(failure);
-      const friendly = Object.entries(skillImportErrors).find(([code]) => message.includes(code))?.[1];
-      setImportError("导入失败：" + (friendly ?? message) + "；未写入半包。");
-    } finally {
-      setImporting(false);
-    }
-  }, [importSkill, loadMeta, skillLink, toast]);
-
-  const confirmRemove = useCallback(async () => {
-    if (removeTarget === null) return;
-    setRemoving(true);
-    setImportError(null);
-    setImportNotice(null);
-    try {
-      await removeSkill({ name: removeTarget });
-      setImportNotice("已删除 " + removeTarget + "。正在运行的会话保持原指令。");
-      toast.show("技能已删除", { variant: "success" });
-      setRemoveTarget(null);
-      loadMeta();
-    } catch (failure) {
-      const message = failure instanceof Error ? failure.message : String(failure);
-      const friendly = Object.entries(skillImportErrors).find(([code]) => message.includes(code))?.[1];
-      setImportError("删除失败：" + (friendly ?? message));
-      if (message.includes("skill_cleanup_failed")) loadMeta();
-    } finally {
-      setRemoving(false);
-    }
-  }, [loadMeta, removeSkill, removeTarget, toast]);
-
-  /** 受管与导入技能共用停用名单：只影响索引，不改技能文件。 */
-  const toggleSkill = useCallback((name: string, enabled: boolean) => {
-    edit((current) => {
-      const disabled = new Set(current.disabledSkills ?? []);
-      if (enabled) disabled.delete(name);
-      else disabled.add(name);
-      return { ...current, disabledSkills: [...disabled] };
-    });
-  }, [edit]);
-
   const save = useCallback(async (): Promise<boolean> => {
     if (draft === null || meta === null || meta.settingsAvailable === false) return false;
     setError(null);
@@ -405,82 +306,6 @@ function ReadySettings({
 
   return (
     <View style={{ gap: 16 }}>
-      <SettingsSection title="技能">
-        <SettingsCard>
-          <SettingsSwitch
-            label="技能索引"
-            hint="向新会话追加受管与已导入技能的入口，正文按需读取。"
-            value={draft.skillsEnabled ?? false}
-            disabled={settings.saving || saveBusy || !meta.shared.configured}
-            onValueChange={(value) => edit((current) => ({ ...current, skillsEnabled: value }))}
-          />
-          {importError && <SettingsRow label="技能操作失败" hint={importError} />}
-          {importNotice && <SettingsRow label={importNotice} />}
-          {meta.shared.managedError && <SettingsRow label="受管技能目录读取失败" hint={meta.shared.managedError} />}
-          {meta.shared.managed.map((skill) => (
-            <SettingsSwitch
-              key={skill.name}
-              label={skill.name}
-              hint={["受管", skill.description].filter(Boolean).join(" · ")}
-              value={!(draft.disabledSkills ?? []).includes(skill.name)}
-              disabled={settings.saving || saveBusy || removing || skill.name === "luno-core"}
-              onValueChange={(enabled) => toggleSkill(skill.name, enabled)}
-            />
-          ))}
-          {meta.shared.importedError && <SettingsRow label="导入目录读取失败" hint={meta.shared.importedError} />}
-          {meta.shared.imported.map((skill) => (
-            <View key={skill.name} style={{ gap: 8 }}>
-              <SettingsSwitch
-                label={skill.name}
-                hint={["已导入", skill.description].filter(Boolean).join(" · ")}
-                value={!(draft.disabledSkills ?? []).includes(skill.name)}
-                disabled={settings.saving || saveBusy || removing}
-                onValueChange={(enabled) => toggleSkill(skill.name, enabled)}
-              />
-              <SettingsAction
-                label={"管理 " + skill.name}
-                actionLabel="⋯"
-                disabled={settings.saving || saveBusy || removing}
-                onPress={() => { setImportError(null); setRemoveTarget(skill.name); }}
-              />
-            </View>
-          ))}
-          {meta.shared.managed.length === 0 && meta.shared.imported.length === 0
-            && !meta.shared.managedError && !meta.shared.importedError && <SettingsRow label="还没有可用技能" />}
-          <SettingsAction
-            label="通过链接导入技能"
-            actionLabel={showImport ? "收起" : "展开"}
-            disabled={settings.saving || saveBusy || !meta.shared.importedRoot || importing}
-            onPress={() => setShowImport((value) => !value)}
-          />
-          {showImport && (
-            <>
-              <SettingsRow
-                label="技能链接"
-                hint="支持公开 GitHub 技能目录、SKILL.md 或 skills.sh 技能详情页。"
-              />
-              <SettingsInput
-                label="公开链接"
-                initialValue={skillLink}
-                onChangeText={setSkillLink}
-                placeholder="https://skills.sh/..."
-                disabled={importing}
-              />
-              <SettingsAction
-                label="导入到 Paseo 管理目录"
-                actionLabel={importing ? "导入中…" : "导入"}
-                disabled={importing || skillLink.trim() === ""}
-                onPress={runImport}
-              />
-              <SettingsRow
-                label="导入位置"
-                hint={(meta.shared.importedRoot || "未配置")
-                  + " · 同名、越界路径、软链或超过 100 个文件 / 1 MiB 会被拒绝。"}
-              />
-            </>
-          )}
-        </SettingsCard>
-      </SettingsSection>
       <SettingsSection title="MCP 服务">
         <SettingsCard>
           {trusted.length === 0 && publicServers.length === 0
@@ -519,8 +344,6 @@ function ReadySettings({
           />
         )}
         {error && <SettingsRow label="保存失败" hint={error} />}
-        {importError && <SettingsRow label="技能操作失败" hint={importError} />}
-        {importNotice && <SettingsRow label={importNotice} />}
         {notice && <SettingsRow label={notice} />}
         <SettingsAction
           label="保存设置"
@@ -547,18 +370,12 @@ function ReadySettings({
           {showSource && (
             <>
               <SettingsRow
-                label="技能索引范围"
-                hint={meta.effectiveProviders.join(", ") || "无"}
-              />
-              <SettingsRow
                 label="MCP 范围"
                 hint="每个服务默认使用受信配置允许的提供商，旧设置保留已有收窄绑定。"
               />
-              <SettingsRow label="受管检出" hint={meta.shared.checkout || "未配置"} />
-              <SettingsRow label="技能根" hint={meta.shared.skillsRoot || "未配置"} />
               <SettingsRow
                 label="配置边界"
-                hint="目标、变量名、命令和技能路径由 daemon 受信配置决定。"
+                hint="目标、变量名和命令由 daemon 受信配置决定；角色与技能由 Paseo/Provider 原生提供。"
               />
               {trusted.map((server) => (
                 <SettingsRow
@@ -627,32 +444,6 @@ function ReadySettings({
           )}
         </SettingsCard>
       </SettingsSection>
-
-      <Modal
-        title="删除技能"
-        open={removeTarget !== null}
-        onOpenChange={(open) => { if (!open && !removing) setRemoveTarget(null); }}
-      >
-        <Modal.Content>
-          <Text style={style}>
-            {removeTarget === null ? "" : "删除 “" + removeTarget + "” 的 Paseo 管理副本？"}
-          </Text>
-          <ErrorText text={importError ?? "此操作会移除技能文件，不能撤销。"}
-            style={{ color: theme.colors.statusDanger }} />
-          <SettingsAction
-            label="确认删除"
-            actionLabel={removing ? "删除中…" : "删除"}
-            disabled={removing}
-            onPress={confirmRemove}
-          />
-          <SettingsAction
-            label="取消"
-            actionLabel="取消"
-            disabled={removing}
-            onPress={() => setRemoveTarget(null)}
-          />
-        </Modal.Content>
-      </Modal>
 
       {meta.ignored.length > 0 && (
         <SettingsCard>

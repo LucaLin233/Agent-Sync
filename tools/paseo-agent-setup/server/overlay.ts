@@ -2,14 +2,12 @@
  * 设置文档只覆盖可安全变更的字段，其余一律来自 daemon 受信配置 `agent-setup.json`。
  *
  * 受信字段——认证服务的 url/tokenEnv/tokenHeader/tokenPrefix、stdio 的 command/args、
- * 技能根路径、桥接脚本——只从受信配置读。设置 schema 里根本没有这些键，
+ * 桥接脚本——只从受信配置读。设置 schema 里根本没有这些键，
  * 因此即便有人绕过 UI 直接写设置文档，也无法扩大认证目的地、换用别的变量或读出别的宿主文件。
  */
 import { ConfigError, checkedPublicUrl, serverName, type ServerSpec, type SetupConfig } from "./config";
 import type { AgentSetupSettings } from "../shared/settings";
 import type { SetupMetadata } from "../shared/metadata";
-import { listSkills, readImportedSkills } from "./shared";
-
 
 function dedupe(values: readonly string[]): string[] {
   return [...new Set(values)];
@@ -24,7 +22,7 @@ export interface Resolved {
 }
 
 /**
- * MCP 缺省绑定使用该服务在受信配置里的全部允许项，独立于技能索引的 provider 范围。
+ * MCP 缺省绑定使用该服务在受信配置里的全部允许项。
  * 旧版逐服务 `providers` 仍按原许可与已登记名单取交集，保留旧停用结果。
  */
 function trustedBinding(spec: ServerSpec, selected: string[], registered: string[]): string[] {
@@ -32,8 +30,7 @@ function trustedBinding(spec: ServerSpec, selected: string[], registered: string
 }
 
 export function resolveSettings(base: SetupConfig, values: AgentSetupSettings): Resolved {
-  // 索引 provider 名单只能取自受信名单。
-  const providers = dedupe(values.providers ?? base.providers).filter((id) => base.providers.includes(id));
+  // 顶层 provider 名单只来自受信配置；旧版设置里的顶层 providers 已退役并忽略。
   const registered = dedupe(base.providers);
 
   const chosenMap = new Map((values.servers ?? []).map((entry) => [entry.id, entry]));
@@ -58,6 +55,7 @@ export function resolveSettings(base: SetupConfig, values: AgentSetupSettings): 
   });
 
   // 界面可以启停已登记服务，但不能把认证请求交给一个未登记的桥接入口。
+  // 公开服务只来自设置文档，且仅含无认证 HTTPS 地址；其认证字段不在 schema 中。
   const wantsBridge = servers.some((spec) => spec.enabled && spec.transport === "bridge-http");
   if (wantsBridge && !base.mcp.bridgeEntry) throw new ConfigError("bridge_entry_missing");
 
@@ -101,28 +99,13 @@ export function resolveSettings(base: SetupConfig, values: AgentSetupSettings): 
     });
   }
 
-  // 未保存独立开关的旧设置仍按原来的成对开关解析。
-  const indexEnabled = values.skillsEnabled ?? (
-    (values.sharedEnabled ?? base.shared.legacySharedEnabled)
-    && (values.includeSkillIndex ?? base.shared.includeSkillIndex)
-  );
-  if (indexEnabled && !base.shared.skillsRoot) throw new ConfigError("skills_not_configured");
   const config: SetupConfig = {
     version: 1,
-    providers,
-    shared: {
-      ...base.shared,
-      includeSkillIndex: indexEnabled,
-      // 核心技能是索引与加载顺序的锚点，不允许停用；旧数据里的同名项也一并忽略。
-      disabledSkills: dedupe(values.disabledSkills ?? []).filter((name) => name !== "luno-core"),
-    },
+    providers: [...registered],
     // 任一服务启用即允许注入；旧总开关 false 下没有显式打开的项时保持全关。
     mcp: { ...base.mcp, enabled: servers.some((spec) => spec.enabled), servers },
   };
   const effective: AgentSetupSettings = {
-    providers,
-    skillsEnabled: config.shared.includeSkillIndex,
-    disabledSkills: [...config.shared.disabledSkills],
     mcpEnabled: config.mcp.enabled,
     servers: trustedEffective,
     publicServers,
@@ -135,48 +118,12 @@ export function overlaySettings(base: SetupConfig, values: AgentSetupSettings): 
   return resolveSettings(base, values).config;
 }
 
-/**
- * 元数据是同步 RPC：已导入根还没建视为空；存在但读不了时返回错误码，
- * 界面如实显示，不能把已有技能静默当成「没有」。
- */
-function importedView(importedRoot: string) {
-  if (importedRoot === "") return { imported: [], importedError: null as string | null };
-  try {
-    return {
-      imported: readImportedSkills(importedRoot).map((skill) => ({
-        name: skill.name, path: skill.skillMd, description: skill.description,
-      })),
-      importedError: null as string | null,
-    };
-  } catch (error) {
-    return {
-      imported: [],
-      importedError: error instanceof ConfigError ? error.code : "import_root_unreadable",
-    };
-  }
-}
-
 /** 供 RPC 输出的公开元数据：受信配置里的固定路径、服务目标与变量名，不含任何认证值。 */
 export function setupMetadata(base: SetupConfig, values: AgentSetupSettings = {}): SetupMetadata {
   const resolved = resolveSettings(base, values);
-  const imported = importedView(base.shared.importedSkillsRoot);
-  let managed: SetupMetadata["shared"]["managed"] = [];
-  let managedError: string | null = null;
-  if (base.shared.skillsRoot) {
-    try {
-      managed = listSkills(base.shared.skillsRoot, { strict: true }).map(({ name, description }) => ({
-        name, description, enabled: !resolved.config.shared.disabledSkills.includes(name),
-      }));
-    } catch {
-      managedError = "skills_root_unreadable";
-    }
-  }
   return {
     providers: [...base.providers],
-    effectiveProviders: [...resolved.config.providers],
     settings: {
-      providers: [...(resolved.effective.providers ?? [])],
-      skillsEnabled: resolved.effective.skillsEnabled ?? false,
       mcpEnabled: resolved.effective.mcpEnabled ?? false,
       servers: (resolved.effective.servers ?? []).map((entry) => ({
         id: entry.id, enabled: entry.enabled, providers: entry.providers ?? [],
@@ -184,23 +131,8 @@ export function setupMetadata(base: SetupConfig, values: AgentSetupSettings = {}
       publicServers: (resolved.effective.publicServers ?? []).map((entry) => ({
         id: entry.id, enabled: entry.enabled, providers: entry.providers ?? [], url: entry.url,
       })),
-      disabledSkills: [...(resolved.effective.disabledSkills ?? [])],
     },
     ignored: resolved.ignored,
-    shared: {
-      includeBackground: base.shared.includeBackground,
-      checkout: base.shared.checkout,
-      skillsRoot: base.shared.skillsRoot,
-      configured: base.shared.checkout !== "",
-      importedRoot: base.shared.importedSkillsRoot,
-      managed,
-      managedError,
-      importedError: imported.importedError,
-      imported: imported.imported.map((skill) => ({
-        ...skill,
-        enabled: !resolved.config.shared.disabledSkills.includes(skill.name),
-      })),
-    },
     mcp: {
       enabled: resolved.config.mcp.enabled,
       bridgeConfigured: base.mcp.bridgeEntry !== "",

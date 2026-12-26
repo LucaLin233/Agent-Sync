@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.3.0",
   "type": "module",
-  "description": "A Paseo plugin for the managed skill index, skill imports, and launch-time MCP attachment.",
+  "description": "A Paseo plugin for launch-time MCP attachment across selected providers.",
   "files": [
     "paseo-plugin.json",
     "README.md",
