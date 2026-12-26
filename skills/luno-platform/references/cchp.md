@@ -15,7 +15,7 @@
 
 - 需要官方技能原文时，先用当前环境的 `cchp version` 核 CLI 与内置规范标识；`spec.tag` 为空时，记录 `spec.commit`，结合匹配发行的官方说明核定规范来源，不据空标签判定规范缺失或推断服务端版本。再查 `cchp skill show --help`，支持时用 `cchp skill show` 完整读取内置入口，按入口的相对路径以 `cchp skill show --file <相对路径>` 读取命中资源。具体命令与参数查该子命令的 `--help`，本机内置操作契约查 `cchp schema <operationId>`。读取原文不安装技能；已核发行的具体标识与文件比对记录见仓库 skills-sources.md〈cchp〉。
 - CLI 缺失、版本无法核实、子命令不支持、原文不全或不能安全执行时，已核本机 CLI 版本的，从 [CCHP 官方 CLI 发行页](https://github.com/CCH-HQ/cchp-cli/releases) 定位匹配发行，核对标签对应的提交后读取该提交的官方技能入口及命中资源。无可核本机 CLI 版本时，直接完整读取 [v0.2.7 固定提交的官方技能入口](https://raw.githubusercontent.com/CCH-HQ/cchp-cli/15f7230aba46f7958113f354266fc2f805b353c4/skills/cchp/SKILL.md)，并沿该入口的相对链接读取同一提交的命中资源。远端原文仅作官方资料，本机命令、内置契约和实例状态须分别核实。所需原文仍不可得时，只停依赖项。
-- CLI 资料查询从最外层使用无凭据的最小白名单，不读保存登录态。对有启动探测的版本，显式设 `CCHP_CREDENTIAL_STORE=file` 以跳过钥匙串探测。2026-11-23 在 Linux amd64 实测，不提供 `HOME` 或 `XDG_*` 时，显式设 `CCHP_CONFIG_DIR=/dev/null`、`CCHP_CACHE_DIR=/dev/null` 后，v0.2.0 与 v0.2.1 的 `version`、`schema` 均成功，v0.2.1 缺前两项会启动即报找不到配置或缓存目录。v0.2.1 的纯帮助、`skill show` 及 5 个引用文件也已在无凭据模式核对。2026-11-27 同法核对了 v0.2.2 的 `version`、`schema`、纯帮助、`skill show` 及 5 个引用文件；2026-12-04 同法核对了 v0.2.5 的同一组命令，内置规范为 v1.0.18。只对已确认无需真实目录的离线命令使用 `/dev/null`，`docs`、`cache` 和实际更新按各自目录、写入及授权要求处理。
+- CLI 资料查询从最外层使用无凭据的最小白名单，不读保存登录态。对有启动探测的版本，显式设 `CCHP_CREDENTIAL_STORE=file` 以跳过钥匙串探测。2026-11-23 在 Linux amd64 实测，不提供 `HOME` 或 `XDG_*` 时，显式设 `CCHP_CONFIG_DIR=/dev/null`、`CCHP_CACHE_DIR=/dev/null` 后，v0.2.0 与 v0.2.1 的 `version`、`schema` 均成功，v0.2.1 缺前两项会启动即报找不到配置或缓存目录。v0.2.1 的纯帮助、`skill show` 及 5 个引用文件也已在无凭据模式核对。2026-11-27 同法核对了 v0.2.2 的 `version`、`schema`、纯帮助、`skill show` 及 5 个引用文件；2026-12-04 同法核对了 v0.2.5 的同一组命令，内置规范为 v1.0.18。2026-12-26 同法核对了 v0.2.8 的同一组命令，内置规范为 v1.0.19.294。只对已确认无需真实目录的离线命令使用 `/dev/null`，`docs`、`cache` 和实际更新按各自目录、写入及授权要求处理。
 - `update --check --json` 只做公开版本检查，实际执行更新仍需授权。v0.2.1 在本机 direct 安装、2026-11-23 Linux amd64 实测退出 0，`check_only` 为 true、`updated` 为 false；`install_method` 为 `direct` 仅是该安装端的识别结果，不外推到其他安装方式。
 - CLI v0.2.4 起普通身份查询走 `getAccountWhoami`（`GET /api/account/whoami`），仅该请求返回 404 时回退旧服的 `getWhoami`；401/403 不回退，按认证或权限问题处理。
 
@@ -27,6 +27,7 @@
 
 - 部署、升级、迁移、自动更新、插件、连接池、就绪检查或相关故障（含 HTTP 503）：`references/cchp.md`〈部署与升级〉。
 - 供应商、端点、供应商 key、模型映射、排序、倍率、复用、测活或探测：`references/cchp.md`〈本组织写入约定〉。会话复用脚本无参、`--dry-run` 和 `--apply` 均涉及全部可见 key，须先读本节核授权。
+- 隐私过滤、自定义规则、规则测试或内置规则目录：`references/cchp.md`〈隐私过滤〉。
 - 用量、配额、计费、套餐、成本和财务：`references/cchp.md`〈用量与配额〉。
 
 ## 管理入口
@@ -113,6 +114,24 @@ Docker Compose 部署按[官方说明](https://cch-plus.com/zh-CN/docs/installat
   - `--apply` 重新查询，不受预览结果约束。仅当当次授权覆盖所有可能写入，且已另按〈恢复与链路〉逐项记录前态、确认可恢复并排除并发变更时才可用；脚本不记录版本，逐项写前只复查草稿。仅写判为需写的本级值，逐项回读本级和生效值；上级阻断导致不符的项交人工处理。上述契约、安全与回读要求不变。
 - **供应商定时测活（v1.0.17–v1.0.18）**：升级会转换旧测活任务和设置。先用 `listProviderTestTasks` 查既有及迁移任务，再用 `getProviderTestTask` 核对详情，只维护归属已确认的任务。供应商有合格的启用 key 且确认没有对应任务时，才建一条。用 `listProviderTestKeyContexts` 查看各 key 的默认端点、模型和模板，再用 `listProviderTestTargetCandidates` 核实共同可用的模板、模型和目标资格。`createProviderTestTask` / `updateProviderTestTask` 均须提供 `name`、`cron`、`templateRef`、`modelName`、`prompts`，每条任务只用一个模型。每小时一次（`0 * * * *`），保持启用和不通知，用显式目标模式和 `selectedKeyIds` 选入该供应商下全部合格的启用 key。占位 key 替换真实秘密并启用后才加入。key 增减、启停或撤销后同步目标，回读任务及调度。所有合格目标之间没有共同可用的模板和模型组合、任务归属不明或出现新的取舍时，报告并停止相关写入。v1.0.18 起，定时测试跳过已撤销 key，继续探测由测试停用的 key，并在探测通过后自动重新启用；手动停用的 key 不受影响（[v1.0.18 发布说明](https://cch-plus.com/zh-CN/release-notes/1.0.18)）。维护 v1.0.18 的任务时先核对 `failurePolicy.probeAutoDisabledKeys`，保留任务已明确选择的行为；只有用户明确要求保持测试停用，才可设 `false` 并回读，不自行改写该字段或启用失败自动停用。不得自行拆任务、扩大目标、启用失败自动停用或立即运行测试。`upstream_probe` 单独用于余额与倍率探测。 [CLI 契约变更](https://github.com/CCH-HQ/cchp-cli/pull/14)
 - **撤销删除的引用清理**：只移除本次 key 在 `upstream_probe.ratio.key_denylist` 的 ID，或本次 provider 在 ratio/balance 的 `provider_denylist` 中的 ID，不清理历史失效项。两类名单不混用。
+
+## 隐私过滤
+
+功能开关、替换方式、内置规则来源和界面操作见[官方说明](https://cch-plus.com/zh-CN/docs/operations/privacy-filter)；本端命令在 `cchp safety`（`privacy-settings`、`privacy-rules`、`test-privacy-filter`、`save-privacy-settings`、`preview-privacy-import`），字段按当次 `cchp schema` 核。
+
+保存契约：GET 回读不能直接当 PUT 请求体——PUT 需 `settings` 与 `overriddenKeys`；`blockedKeys` 写入是布尔映射而回读是数组；`fieldOrigins`、`blocks`、`ruleErrors` 只读；保留 `enabledRuleIds` 等既有设置。写前读完整 `global:*` 设置，只在现有 `customRules` 上增删授权项；用 `--dry-run` 核提交范围，保存后回读完整设置并用生效配置重测，不拿草稿冒充结果；回滚只撤销本次新增规则，不清空 `customRules`。
+
+作用域：`overriddenKeys` 只列本级要覆盖的键，空数组为全继承；自定义规则沿作用域向上取并集，继承规则的 `origin` 仍是创建它的作用域。
+
+自定义规则（Go RE2）：支持捕获组；是否可用按 `testPrivacyFilter` 的 `spans` 和两种 `outputs` 逐项核，`hit=true` 或只替换半段都不算通过；只用合成样本，`pattern` 不得含真实秘密或可识别片段。
+
+- 赋值上下文里变量名、连接词与值之间用 `[ \t]*`，`\s*` 会跨行把下一行普通文本当值。
+- 引号或反引号包住的值按成对引号分支整体捕获，有限字符集会把带空格、逗号、转义引号的值截成半段。
+- RE2 不支持前后断言，主机、路径、查询的右边界要显式写，否则相似域名也被命中。
+- 弱赋值语境（如「是」）与强赋值（`=`、`:`、JSON、「的值为」）分开处理；短值（用户名、短口令、数字 ID）脱离赋值上下文不保证命中，不为追覆盖放宽通配，也不按现场口令的字符排列写规则。
+- `placeholder` 模式会连同句末英文句号一起替换，`obfuscate` 模式保留。
+
+内置规则随服务端版本发布，没有独立规则包；`cchp admin about` 的版本对应发布说明即最新，`privacy-rules` 可列条目。经验结论（2026-12-26，CLI v0.2.8 / 服务端 v1.0.19.324）：以上自定义规则写法与模式差异均按此版本实测。
 
 ## 用量与配额
 
