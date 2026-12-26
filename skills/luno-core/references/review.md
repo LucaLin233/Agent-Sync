@@ -146,6 +146,31 @@
 <!-- BEGIN git-signing -->
 ## Git 提交署名
 
-Git 提交按实际编写者设置 Author：LUNO 使用 `LUNO <luno@local>`，FORGE 使用 `FORGE <forge@local>`，LENS 使用 `LENS <lens@local>`。作者按实际内容贡献判定，与谁操作仓库无关。并保留精确身份对：`LIN student <86354789+MiCat-S@users.noreply.github.com>`、`Claude Opus 5.5 <noreply@anthropic.com>`。受限自动名称族声明为 `Claude(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)? <noreply@anthropic.com>`、`Codex(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)? <noreply@openai.com>`、`GPT(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)? <noreply@openai.com>`。三条模式只对原始名称作区分大小写的 ASCII 字节完整匹配：基名可单独使用；有后缀时以一个 ASCII 空格或连字符开始，后缀由非空 ASCII 字母数字段组成，段间只许单个空格、点或连字符。不得 strip、折叠大小写、前缀匹配或仅凭邮箱放行；NotClaude、ClaudeX、空后缀及其他名称族均不准入。人工和角色身份仍逐字节精确匹配；邮箱和名称族边界以本段登记为真源，不逐型号登记，不扩新厂商或新邮箱，不改写旧身份或历史。按原始 Name/email 对保留和去重；此处仅检查署名格式，不证明实际运行模型或贡献，运行解析/响应模型证据须另核。代提交保留原作者，Committer 记实际提交者；共同编写用 `Co-authored-by` 补充，纯审查不署名；平台自动生成的合并提交（merge 与 squash）保留平台身份。提交前用 `git -c user.name=<角色名> -c user.email=<对应地址>` 或 `GIT_AUTHOR_*`/`GIT_COMMITTER_*` 显式指定身份，不依赖默认配置，也不沿用上一提交的身份；机械检查不代替对实际编写者的确认。规则仓库的 squash 署名和提交前检查见 `luno-core/references/sync.md`〔分支 sync-workflow〕。
+新建普通提交的 Author 和 Committer 统一为 `LucaLin <78164141+LucaLin233@users.noreply.github.com>`（GitHub 登录名 `LucaLin233`）。提交前显式设置并核对两者，不依赖默认配置或上一提交；代提交也不换身份，按实际分工记录原贡献者和代提交者。平台自动生成的 merge 与 squash 保留平台身份，不另设 Author 或 Committer。
+
+历史兼容保留精确身份对：`LUNO <luno@local>`、`FORGE <forge@local>`、`LENS <lens@local>`、`LIN student <86354789+MiCat-S@users.noreply.github.com>`、`Claude Opus 5.5 <noreply@anthropic.com>`。不改写历史，不用角色名或历史显示名为新参与的模型署名。
+
+受限自动名称族声明为 `Claude(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|claude-[a-z0-9][a-z0-9.-]* <noreply@anthropic.com>`、`Codex(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|codex-[a-z0-9][a-z0-9.-]* <noreply@openai.com>`、`GPT(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|gpt-[a-z0-9][a-z0-9.-]* <noreply@openai.com>`、`DeepSeek(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|deepseek-[a-z0-9][a-z0-9.-]* <noreply@deepseek.com>`。
+
+精确身份对逐字节匹配。四族只对原始名称作区分大小写的 ASCII 字节完整匹配，邮箱须与所属族逐字节一致。显示名可只用基名；小写 ID 必须有连字符和非空后缀。不得 strip、折叠大小写、前缀匹配或仅凭邮箱放行；拒绝 NotClaude、ClaudeX、空后缀及未登记的族。Claude Opus 5.5 也须通过 Claude 族校验。名称和邮箱以本节为准，不逐型号登记。
+
+普通提交的尾部 trailer 块用 `Co-authored-by` 逐项列出实际参与该提交的模型，按原始 Name/email 对去重。名称照录经运行元数据核实的精确 model ID，不用代理名、缩写、配置别名或推测值；无法核实或不在准入范围时停下确认。多个代理或模型参与时，在 trailer 块前按实际职责逐项写明模型 ID；同一模型兼任多职时保留各项分工，只列一次身份。纯审查或仅代提交的模型也按实际职责记录，不据此认定其编写了内容或具备独立资格。提交后才发生的审查不倒填原提交。机械检查不证明实际参与、模型身份或授权。
+
+普通提交示例（仅示格式，按实际参与填写）：
+
+```text
+统一提交署名规则
+
+制稿：gpt-6.3-astra
+独立审查：claude-opus-5-6
+操作：deepseek-flash
+提交：deepseek-flash
+
+Co-authored-by: gpt-6.3-astra <noreply@openai.com>
+Co-authored-by: claude-opus-5-6 <noreply@anthropic.com>
+Co-authored-by: deepseek-flash <noreply@deepseek.com>
+```
+
+规则仓库的 squash 身份与角色记录、推送前检查见 `luno-core/references/sync.md`〔分支 sync-workflow〕。
 <!-- END git-signing -->
 
