@@ -544,6 +544,10 @@ class RulesTest(Base):
         self.verdict(self.run_rules(path=self.repo.dir / 'bad.md'), 2, '规则文件不是 UTF-8')
         self.verdict(self.run_rules('# 夹具规则\n\n## 其他段\n\n无署名段。\n'), 2, '缺少')
 
+    def test_duplicate_signing_section_fails_closed(self):
+        text = rule_text() + '\n## Git 提交署名\n'
+        self.verdict(self.run_rules(text), 2, '段重复')
+
     def test_identity_registration_errors(self):
         anchor = '平台自动生成的合并提交保留平台身份。'
         for pair in (LUNO, LENS, LIN, LUCA):               # 重复登记

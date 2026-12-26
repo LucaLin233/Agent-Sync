@@ -73,9 +73,12 @@ def read_rules(path):
     except UnicodeError:
         raise Env('规则文件不是 UTF-8')
     lines = text.split('\n')
-    start = next((i for i, line in enumerate(lines) if line.rstrip() == '## ' + SECTION_TITLE), None)
-    if start is None:
+    starts = [i for i, line in enumerate(lines) if line.rstrip() == '## ' + SECTION_TITLE]
+    if not starts:
         raise Env('规则文件缺少〈%s〉段' % SECTION_TITLE)
+    if len(starts) != 1:
+        raise Env('规则文件〈%s〉段重复（不回退）' % SECTION_TITLE)
+    start = starts[0]
     body = []
     for line in lines[start + 1:]:
         if line.lstrip().startswith('#'):
