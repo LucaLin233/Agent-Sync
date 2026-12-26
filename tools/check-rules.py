@@ -106,7 +106,7 @@ REQUIRED_READS = (
     ('skills/luno-core/references/execution.md',
      '涉及页面布局、视觉层级或主要交互时，先完整读取 `references/execution.md`〔分支 page〕。'),
     ('skills/luno-core/SKILL.md',
-     '普通问答不因本条单独加载派发规则。需判断是否委派时，或制稿、改稿、实施、实际派发、受派或正式独立判断前，先完整读取 `references/review.md`〔分支 delegation〕'),
+     '普通问答不因本条单独加载派发规则。需判断是否委派或任务归属时，或制稿、改稿、实施、实际派发、受派或正式独立判断前，先完整读取 `references/review.md`〔分支 delegation〕'),
     ('skills/luno-core/SKILL.md',
      '负责人在组织或跟进实际派发前另完整读取 `references/review.md`〔分支 delegation-lead〕，仅判定任务归属不因此加载负责人分支'),
     ('skills/luno-core/SKILL.md',
