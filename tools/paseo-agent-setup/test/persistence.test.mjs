@@ -4,13 +4,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve, dirname } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import "./support/ts-resolve.mjs";
 
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const SKILLS = join(REPO, "skills");
 const STORE = process.env.PASEO_SERVER_SETTINGS_STORE;
 
 const contribute = (await import("../index.server.ts")).default;
@@ -37,7 +35,7 @@ test("daemon 设置存储保存、重读、冲突与 hook 生效", { skip: STORE
   await writeFile(configPath, JSON.stringify({
     version: 1,
     providers: ["codex-cchp"],
-    shared: { enabled: false, checkout: "/managed", skillsRoot: SKILLS },
+    shared: { enabled: false, checkout: "/managed" },
     mcp: { enabled: true, servers: {
       plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
     } },
@@ -59,10 +57,11 @@ test("daemon 设置存储保存、重读、冲突与 hook 生效", { skip: STORE
     assert.equal(initial.revision, "missing");
     assert.deepEqual(Object.keys((await hook({ request: request() })).mcpServers), ["mcp_env_plain"]);
 
-    // 保存 MCP off + 停用受管技能；用真实 revision。
+    // 保存 MCP off，附带旧技能键；新 schema 丢弃技能键，不报错。
     const saved = await registered.write.handle({
       revision: initial.revision,
       values: {
+        providers: ["codex-cchp"],
         skillsEnabled: true,
         disabledSkills: ["luno-ops"],
         servers: [{ id: "plain", enabled: false }],
@@ -71,7 +70,10 @@ test("daemon 设置存储保存、重读、冲突与 hook 生效", { skip: STORE
     assert.equal(saved.status, "saved");
     const persisted = JSON.parse(await readFile(join(home, "plugin-settings", "paseo-agent-setup", "paseo-agent-setup.json"), "utf8"));
     assert.equal(persisted.version, 1);
-    assert.deepEqual(persisted.values.disabledSkills, ["luno-ops"]);
+    assert.equal(Object.hasOwn(persisted.values, "providers"), false);
+    assert.equal(Object.hasOwn(persisted.values, "skillsEnabled"), false);
+    assert.equal(Object.hasOwn(persisted.values, "disabledSkills"), false);
+    assert.deepEqual(persisted.values.servers, [{ id: "plain", enabled: false }]);
 
     // 模拟插件重载：新 store 实例读同一文件。
     const reloadedStore = new PluginSettingsStore(join(home, "plugin-settings", "paseo-agent-setup"), () => {});
@@ -79,32 +81,29 @@ test("daemon 设置存储保存、重读、冲突与 hook 生效", { skip: STORE
     const reread = await reloaded.read.handle({});
     assert.equal(reread.status, "ready");
     assert.equal(reread.revision, saved.revision);
-    assert.deepEqual(reread.values.disabledSkills, ["luno-ops"]);
+    assert.deepEqual(reread.values.servers, [{ id: "plain", enabled: false }]);
 
-    // 订阅把保存值推到 hook：新会话无 MCP，索引不含停用的受管技能。
+    // 订阅把保存值推到 hook：新会话无 MCP，也不追加技能索引。
     const latest = await hook({ request: request() });
-    assert.deepEqual(latest.mcpServers, {});
-    assert.doesNotMatch(latest.appendSystemPrompt[0], /luno-ops/);
-    assert.match(latest.appendSystemPrompt[0], /luno-core/);
+    assert.equal(latest, undefined);
 
     // 旧 revision 再写必须冲突，不能覆盖。
     const conflict = await registered.write.handle({
       revision: initial.revision,
-      values: { skillsEnabled: true, disabledSkills: [], servers: [{ id: "plain", enabled: true }] },
+      values: { servers: [{ id: "plain", enabled: true }] },
     });
     assert.equal(conflict.status, "conflict");
 
     // 用当前 revision 重新打开 MCP，hook 下一次会话恢复注入。
-    // 仍用原 store 实例写，才能经它自己的订阅推到 hook（真实插件进程同理）。
     const current = await registered.read.handle({});
     const reopened = await registered.write.handle({
       revision: current.revision,
-      values: { skillsEnabled: true, disabledSkills: [], servers: [{ id: "plain", enabled: true }] },
+      values: { servers: [{ id: "plain", enabled: true }] },
     });
     assert.equal(reopened.status, "saved");
     const on = await hook({ request: request() });
     assert.deepEqual(Object.keys(on.mcpServers), ["mcp_env_plain"]);
-    assert.match(on.appendSystemPrompt[0], /luno-ops/);
+    assert.deepEqual(on.appendSystemPrompt, []);
   } finally {
     cleanup();
     delete process.env.PASEO_AGENT_SETUP_CONFIG;

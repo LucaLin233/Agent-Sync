@@ -76,9 +76,6 @@ PATHS_RULES = (
       'tools/paseo-tools/shared/*', 'tools/paseo-tools/test/*',
       'tests/test-paseo-tools.sh', 'tests/paseo-plugin-entry.sh'),
      ('case', 'test-paseo-tools.sh'), 'Paseo 工具箱插件源码、清单或测试 → 插件（tools）'),
-    # 插件索引回归直接读取候选仓库的技能入口。
-    (('skills/*/SKILL.md',),
-     ('case', 'test-paseo-agent-setup.sh'), '技能入口被索引测试消费 → 插件（agent-setup）'),
     (('tools/body_contract.py',),
      ('case', 'test-minis-verify.py'), '正文契约变更 → Minis 验收消费者'),
     (('tools/sync-targets.json',),

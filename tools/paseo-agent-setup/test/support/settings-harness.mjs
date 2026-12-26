@@ -50,7 +50,6 @@ export function useToast() { return globalThis.__PASEO_SETTINGS_HARNESS__.toast;
 const FILES = [
   "client/settings.tsx",
   "client/save.ts",
-  "shared/import.ts",
   "shared/metadata.ts",
   "shared/settings.ts",
 ];

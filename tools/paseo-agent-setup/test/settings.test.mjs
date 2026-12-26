@@ -12,11 +12,6 @@ const { applySetup } = await import("../server/context.ts");
 const CONFIG = {
   version: 1,
   providers: ["codex-cchp", "claude-cchp"],
-  shared: {
-    enabled: true,
-    checkout: "/managed/agent-sync",
-    skillsRoot: "/managed/agent-sync/skills",
-  },
   mcp: {
     enabled: true,
     bridgeEntry: "/opt/paseo/mcp_http_bridge.py",
@@ -76,7 +71,6 @@ test("client 新增服务只接受无凭据 HTTPS", () => {
 test("未保存设置时合并结果与受信配置逐字节相同", () => {
   const base = parseConfig(CONFIG);
   const merged = overlaySettings(base, {});
-  assert.equal(merged.shared.includeSkillIndex, base.shared.includeSkillIndex);
   assert.equal(merged.mcp.enabled, base.mcp.enabled);
   assert.deepEqual(merged.providers, base.providers);
   assert.deepEqual(merged.mcp.servers.map((spec) => [spec.id, spec.enabled, spec.providers]),
@@ -87,11 +81,12 @@ test("native 设置为空对象时可读为 ready，且首次表单值来自受�
   assert.equal(agentSetupSettings.schema.safeParse({}).success, true);
   const base = parseConfig(CONFIG);
   const resolved = resolveSettings(base, {});
-  assert.deepEqual(resolved.effective.providers, base.providers);
+  assert.equal(Object.hasOwn(resolved.effective, "providers"), false);
   assert.equal(resolved.effective.mcpEnabled, base.mcp.enabled);
   assert.equal(resolved.effective.servers.length, base.mcp.servers.length);
   const meta = setupMetadata(base, {});
-  assert.deepEqual(meta.settings.providers, base.providers);
+  assert.equal(Object.hasOwn(meta.settings, "providers"), false);
+  assert.equal(Object.hasOwn(meta, "effectiveProviders"), false);
   assert.equal(meta.settings.mcpEnabled, base.mcp.enabled);
   assert.deepEqual(meta.mcp.servers.map((server) => server.allowedProviders),
     base.mcp.servers.map((spec) => spec.providers));
@@ -101,7 +96,6 @@ test("设置缺省字段沿用受信配置；旧总开关 false 关闭全部逐�
   const base = parseConfig(CONFIG);
   const merged = overlaySettings(base, { mcpEnabled: false });
   assert.equal(merged.mcp.enabled, false);
-  assert.equal(merged.shared.includeSkillIndex, base.shared.includeSkillIndex);
   assert.deepEqual(merged.providers, base.providers);
   assert.deepEqual(merged.mcp.servers.map((spec) => spec.enabled), [false, false]);
 });
@@ -178,7 +172,7 @@ test("只读元数据只给出变量名与配对目标，不含认证值", () =>
   assert.deepEqual(keep.editable, { enabled: true, providers: false, target: false });
   const serialized = JSON.stringify(meta);
   assert.equal(serialized.includes("SYNTH_KEEP_KEY="), false);
-  assert.equal(serialized.includes("/managed/agent-sync"), true);
+  assert.equal(serialized.includes("/managed/agent-sync"), false);
 });
 
 test("只读元数据契约与服务端输出一致", async () => {
@@ -289,9 +283,13 @@ test("可启用的已登记禁用项也计入受信服务范围重叠", () => {
   assert.throws(() => parseConfig(conflict), { code: "server_scope_conflict" });
 });
 
-test("技能索引开启但受信配置没有路径时拒绝切换", () => {
-  const base = parseConfig({ ...CONFIG, shared: { enabled: false }, mcp: { enabled: false } });
-  assert.throws(() => overlaySettings(base, { skillsEnabled: true }), { code: "skills_not_configured" });
+test("旧技能与共享设置被兼容读取并忽略，不影响 MCP 装配", () => {
+  const base = parseConfig({ ...CONFIG, shared: { enabled: true, checkout: "/managed", skillsRoot: "/managed/skills" }, mcp: { enabled: false } });
+  const resolved = resolveSettings(base, {
+    skillsEnabled: true, sharedEnabled: true, includeSkillIndex: true, disabledSkills: ["luno-ops"],
+  });
+  assert.equal(resolved.config.mcp.enabled, false);
+  assert.equal(resolved.effective.mcpEnabled, false);
 });
 
 test("保存后的设置参与下次会话装配", async () => {
@@ -343,12 +341,7 @@ test("旧版全量设置：总开关 false 压过同批 enabled:true，受信与
   const meta = setupMetadata(base, legacy);
   assert.deepEqual(meta.settings.servers.map((entry) => entry.enabled), [false, false]);
   assert.deepEqual(meta.settings.publicServers.map((entry) => entry.enabled), [false]);
-  // 旧配对语义下技能索引随共享启动；直接构造配置时两项都要关，才是旧版「全关」。
-  const offShared = {
-    ...resolved.config,
-    shared: { ...resolved.config.shared, enabled: false, includeSkillIndex: false },
-  };
-  assert.equal(await applySetup(offShared, request("codex-cchp"), async () => assert.fail("bridge invoked")),
+  assert.equal(await applySetup(resolved.config, request("codex-cchp"), async () => assert.fail("bridge invoked")),
     undefined);
 });
 
@@ -387,7 +380,7 @@ test("旧总开关关闭后，新界面按逐项 bool 只重开指定服务", ()
     [["keep", false], ["other", true]]);
 });
 
-test("MCP 不受共享 provider 子集影响，共享只按自己的名单注入", async () => {
+test("MCP 不受共享 provider 子集影响", async () => {
   const base = parseConfig({
     version: 1,
     providers: ["codex-cchp", "claude-cchp", "codex-cch", "claude-cch"],

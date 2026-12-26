@@ -4,11 +4,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_PATH_ENV, ConfigError, loadConfig, type SetupConfig } from "./server/config";
 import { applySetup } from "./server/context";
-import { registerDispatch } from "./server/dispatch";
 import { createBridgeSockets } from "./server/socket";
 import { resolveSettings, setupMetadata } from "./server/overlay";
-import { importSkill, removeSkill } from "./server/skills";
-import { importSkillRpc, removeSkillRpc } from "./shared/import";
 import { emptyMetadata, setupMetadataRpc } from "./shared/metadata";
 import { agentSetupSettings, type AgentSetupSettings } from "./shared/settings";
 
@@ -25,16 +22,7 @@ export default function contribute(server: PluginServerContext) {
     return () => {};
   }
 
-  const loaded = loadConfig(path);
-  // 导入技能固定放在 Paseo home 下的本插件专用目录，独立于插件源目录、设置文档
-  // 和受管检出；不嵌套进任何可能由 Paseo 管理的插件目录。
-  const importedSkillsRoot = join(home, "paseo-agent-setup", "skills");
-  const base: SetupConfig = {
-    ...loaded,
-    shared: { ...loaded.shared, importedSkillsRoot },
-  };
-  const importedRoot = importedSkillsRoot;
-  const managedRoot = base.shared.skillsRoot;
+  const base: SetupConfig = loadConfig(path);
   // 受信配置决定桥接脚本与所有认证目标；设置文档改不了它，所以桥接器只建一次。
   const bridges = createBridgeSockets(base.mcp.bridgeEntry);
 
@@ -79,9 +67,6 @@ export default function contribute(server: PluginServerContext) {
       settingsAvailable: appliedRevision !== null, settingsRevision: appliedRevision,
     };
   });
-  // 导入只接收公开链接，导入根由 daemon 固定；删除只接受已导入目录名。
-  server.handle(importSkillRpc, ({ url }) => importSkill({ managedRoot, importedRoot, url }));
-  server.handle(removeSkillRpc, ({ name }) => removeSkill({ managedRoot, importedRoot, name }));
   // 首次读取或手动重载期间，迟到的读回不能覆盖较新的订阅。
   let updates = 0;
   const unsubscribe = settings.subscribe((state) => {
@@ -101,11 +86,11 @@ export default function contribute(server: PluginServerContext) {
 
   // 本请求是否本应由插件装配：受信配置的 base 开关可能为 false 而保存设置开启，
   // 甚至受信 MCP 列表为空也可保存公开 MCP，所以只按受信配置可证明「永不装配」的边界排除：
-  // 历史、受信名单外、后台且不允许后台索引。
+  // 历史、受信名单外、后台。
   const expectsManaged = (request: { purpose?: string; provider: string; background?: boolean }) => {
     if (request.purpose === "history") return false;
     if (!base.providers.includes(request.provider)) return false;
-    if (request.background && !base.shared.includeBackground) return false;
+    if (request.background) return false;
     return true;
   };
   // 未命中受管范围的请求不等待初始化；首次装配前等待初读完成，无有效快照时明确失败。
@@ -115,12 +100,8 @@ export default function contribute(server: PluginServerContext) {
     if (appliedRevision === null) throw new ConfigError("settings_unavailable");
     return applySetup(config, request, bridges.open);
   });
-  const removeDispatch = base.shared.checkout
-    ? registerDispatch(server, base.shared.checkout, base.providers)
-    : undefined;
   return () => {
     unsubscribe();
-    removeDispatch?.();
     remove();
     bridges.close();
   };

@@ -36,13 +36,10 @@ export function buildPayload(input: {
   meta: SetupMetadata;
 }): AgentSetupSettings {
   const { draft, meta } = input;
-  // 保留旧设置收窄的索引和服务范围；等于受信范围时继续跟随受信配置。
-  const providers = narrowed(draft.providers, meta.providers);
+  // 服务绑定只在旧设置显式收窄时保留；等于允许范围时继续跟随受信配置。
+  // 旧版顶层 providers 已退役，不写回保存载荷。
   const allowed = new Map(meta.mcp.servers.map((server) => [server.id, server.allowedProviders]));
   return {
-    ...(providers === undefined ? {} : { providers }),
-    skillsEnabled: draft.skillsEnabled ?? false,
-    disabledSkills: [...(draft.disabledSkills ?? [])],
     servers: (draft.servers ?? []).map((entry) => {
       const binding = narrowed(entry.providers, allowed.get(entry.id) ?? meta.providers);
       return binding === undefined

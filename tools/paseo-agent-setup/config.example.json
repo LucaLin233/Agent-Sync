@@ -6,10 +6,6 @@
     "codex-cch",
     "claude-cch"
   ],
-  "shared": {
-    "checkout": "/home/example/agent-sync",
-    "includeSkillIndex": true
-  },
   "mcp": {
     "enabled": false,
     "bridgeEntry": "/home/example/agent-sync/tools/paseo-agent-setup/bridge/mcp_http_bridge.py",

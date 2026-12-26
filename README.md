@@ -381,7 +381,7 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 ## Paseo 插件
 
-[Paseo 工具箱](tools/paseo-tools/README.md)与[统一会话装配](tools/paseo-agent-setup/README.md)分别从 `main` 安装更新。发布与固定版本见[插件发布](platforms/paseo/README.md#仓库分支与插件发布)；完整 Profile、插件重载与技能验收见[更新与回滚](platforms/paseo/README.md#更新与回滚)。角色正文随对应 Profile 更新。
+[Paseo 工具箱](tools/paseo-tools/README.md)与[统一会话装配](tools/paseo-agent-setup/README.md)分别从 `main` 安装更新。发布与固定版本见[插件发布](platforms/paseo/README.md#仓库分支与插件发布)；完整 Profile、provider 原生技能发现、插件 MCP 装配与插件重载验收见[更新与回滚](platforms/paseo/README.md#更新与回滚)。角色正文随对应 Profile 更新。
 
 ## 测试与历史
 

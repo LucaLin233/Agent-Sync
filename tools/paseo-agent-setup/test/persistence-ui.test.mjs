@@ -9,8 +9,6 @@ import { loadSettings } from "./support/settings-harness.mjs";
 
 import "./support/ts-resolve.mjs";
 
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const SKILLS = join(REPO, "skills");
 const STORE = process.env.PASEO_SERVER_SETTINGS_STORE;
 const contribute = (await import("../index.server.ts")).default;
 const { agentSetupSettings } = await import("../shared/settings.ts");
@@ -56,7 +54,7 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
   await writeFile(configPath, JSON.stringify({
     version: 1,
     providers: ["codex-cchp"],
-    shared: { enabled: false, checkout: "/managed", skillsRoot: SKILLS },
+    shared: { enabled: false, checkout: "/managed" },
     mcp: { enabled: true, servers: {
       plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
     } },
@@ -103,8 +101,6 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
     settings,
     rpcs: {
       "setup-metadata": async () => handlers.get("setup-metadata")({}),
-      "skills.import": async () => { throw new Error("unused"); },
-      "skills.remove": async () => { throw new Error("unused"); },
     },
     toast: { show() {}, error() {} },
   };
@@ -126,21 +122,18 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
   try {
     assert.deepEqual(Object.keys((await hook({ request: request() })).mcpServers), ["mcp_env_plain"]);
 
-    // 点真实 UI：开启技能索引、MCP on→off，并停用受管技能 luno-ops。
+    // 点真实 UI：MCP on→off；页面不再出现技能索引与逐项技能开关。
     const switches = () => renderer.root.findAll((node) => node.type === "SettingsSwitch");
-    await act(async () => { switches().find((node) => node.props.label === "技能索引").props.onValueChange(true); });
+    assert.equal(switches().some((node) => node.props.label === "技能索引"), false);
     await act(async () => { switches().find((node) => node.props.label === "plain").props.onValueChange(false); });
-    await act(async () => { switches().find((node) => node.props.label === "luno-ops").props.onValueChange(false); });
     await pressSave(act, renderer, registered);
     const saved = await registered.read.handle({});
     assert.deepEqual(saved.values.servers, [{ id: "plain", enabled: false }]);
-    assert.deepEqual(saved.values.disabledSkills, ["luno-ops"]);
+    assert.equal(Object.hasOwn(saved.values, "disabledSkills"), false);
 
-    // 新会话 hook：MCP 关，索引里没有停用的受管技能，luno-core 保留。
+    // 新会话 hook：MCP 关，插件不追加技能索引。
     const off = await hook({ request: request() });
-    assert.deepEqual(off.mcpServers, {});
-    assert.doesNotMatch(off.appendSystemPrompt[0], /luno-ops/);
-    assert.match(off.appendSystemPrompt[0], /luno-core/);
+    assert.equal(off, undefined);
 
     // 重新打开设置页（真实页面重挂载）：表单与 revision 从当前存储重读。
     await act(async () => {
@@ -153,18 +146,15 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
     });
     const reopenedSwitches = () => renderer.root.findAll((node) => node.type === "SettingsSwitch");
     assert.equal(reopenedSwitches().find((node) => node.props.label === "plain").props.value, false);
-    assert.equal(reopenedSwitches().find((node) => node.props.label === "luno-ops").props.value, false);
 
-    // 再点 off→on，保存后新会话恢复 MCP 与技能。
+    // 再点 off→on，保存后新会话恢复 MCP。
     await act(async () => { reopenedSwitches().find((node) => node.props.label === "plain").props.onValueChange(true); });
-    await act(async () => { reopenedSwitches().find((node) => node.props.label === "luno-ops").props.onValueChange(true); });
     await pressSave(act, renderer, registered);
     const savedAgain = await registered.read.handle({});
     assert.deepEqual(savedAgain.values.servers, [{ id: "plain", enabled: true }]);
-    assert.deepEqual(savedAgain.values.disabledSkills, []);
     const on = await hook({ request: request() });
     assert.deepEqual(Object.keys(on.mcpServers), ["mcp_env_plain"]);
-    assert.match(on.appendSystemPrompt[0], /luno-ops/);
+    assert.deepEqual(on.appendSystemPrompt, []);
   } finally {
     cleanup();
     await close();
@@ -183,7 +173,7 @@ test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保
   await writeFile(configPath, JSON.stringify({
     version: 1,
     providers: ["codex-cchp", "claude-cchp"],
-    shared: { enabled: false, checkout: "/managed", skillsRoot: SKILLS },
+    shared: { enabled: false, checkout: "/managed" },
     mcp: { enabled: true, servers: {
       plain: { transport: "http", enabled: true, providers: ["codex-cchp", "claude-cchp"], url: "https://plain.example.invalid/mcp" },
     } },
@@ -195,7 +185,8 @@ test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保
   await writeFile(join(dir, "paseo-agent-setup.json"), JSON.stringify({
     version: 1,
     values: {
-      skillsEnabled: false, disabledSkills: [],
+      providers: ["codex-cchp"],
+      skillsEnabled: false, disabledSkills: [], sharedPrompt: "retired",
       servers: [{ id: "plain", enabled: true, providers: ["codex-cchp"] }],
       publicServers: [{ id: "pub", enabled: true, providers: ["claude-cchp"], url: "https://pub.example.invalid/mcp" }],
     },
@@ -233,8 +224,6 @@ test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保
     settings,
     rpcs: {
       "setup-metadata": async () => handlers.get("setup-metadata")({}),
-      "skills.import": async () => { throw new Error("unused"); },
-      "skills.remove": async () => { throw new Error("unused"); },
     },
     toast: { show() {}, error() {} },
   };
@@ -261,6 +250,7 @@ test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保
     await act(async () => { switches().find((node) => node.props.label === "pub").props.onValueChange(false); });
     await save();
     const off = await registered.read.handle({});
+    assert.equal(Object.hasOwn(off.values, "providers"), false, "旧顶层 providers 被忽略");
     assert.deepEqual(off.values.servers, [{ id: "plain", enabled: false, providers: ["codex-cchp"] }],
       "旧收窄 providers 保留");
     assert.deepEqual(off.values.publicServers,

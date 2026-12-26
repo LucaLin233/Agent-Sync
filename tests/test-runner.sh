@@ -212,9 +212,9 @@ check('select：环境预检工具或测试命中 preflight',
 check('select：归档备份预检工具或测试命中 backup-archive',
       P.select(['tools/check-backup-archive.py'])==[['smoke'],['case','test-check-backup-archive.py']]
       and P.select(['tests/test-check-backup-archive.py'])==[['smoke'],['case','test-check-backup-archive.py']])
-check('select：安装器与插件索引测试分别命中实际入口',
+check('select：安装器与插件测试分别命中实际入口',
       P.select(['tools/link-install.py'])==[['smoke'],['case','test-link-install.py']]
-      and P.select(['tools/paseo-agent-setup/test/shared.test.mjs'])==[['smoke'],['case','test-paseo-agent-setup.sh']])
+      and P.select(['tools/paseo-agent-setup/test/plugin.test.mjs'])==[['smoke'],['case','test-paseo-agent-setup.sh']])
 check('select：混合修改取并集且各入口一次',P.select(['prompt/LUNO.md','tools/paseo-tools/server/monitor/sample.ts','platforms/paseo/config.example.json','README.md'])==[['smoke'],['case','test-link-install.py'],['case','test-paseo-tools.sh']])
 check('select：依赖安装器同时命中自检与两个插件消费者',P.select(['tests/plugin-deps.py'])==[['smoke'],['case','plugin-deps.py'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh']])
 check('select：runner/workflow 入口覆盖 plugin-deps 与两个插件',P.select(['tests/run-tests.sh'])==[['full'],['case','test-link-install.py'],['case','plugin-deps.py'],['group','auth'],['group','identity'],['group','minis-verify'],['group','cchp'],['case','test-paseo-observatory.py'],['case','test-paseo-env-preflight.py'],['case','test-check-backup-archive.py'],['case','catalog-server.mjs'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh'],['case','sync-all.sh'],['case','test-runner.sh']])

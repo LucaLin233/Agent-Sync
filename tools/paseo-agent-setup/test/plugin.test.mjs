@@ -1,7 +1,7 @@
 // 入口装配：用假的 server 上下文跑真实 index.server.ts，核设置注册、元数据与 hook。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -31,6 +31,9 @@ function fakeServer(saved) {
     read: async () => {
       const parsed = await definition.schema.parseAsync(saved ?? {});
       assert.equal(Object.hasOwn(parsed, "sharedPrompt"), false);
+      assert.equal(Object.hasOwn(parsed, "skillsEnabled"), false);
+      assert.equal(Object.hasOwn(parsed, "disabledSkills"), false);
+      assert.equal(Object.hasOwn(parsed, "providers"), false);
       const json = z.json().safeParse(parsed);
       assert.equal(json.success, true);
       return { status: "ready", revision: "rev", values: json.data };
@@ -57,74 +60,75 @@ function fakeServer(saved) {
   return { server, hooks, handlers, listeners };
 }
 
-test("没有受信配置时仍注册设置页，但不装配会话", async () => {
+test("没有受信配置时仍注册设置页，但不装配会话", async (t) => {
   const { server, hooks, handlers } = fakeServer();
-  // 旧行为是「显式指定的文件不存在就报错，默认位置不存在就静默」。
   const emptyHome = await mkdtemp(join(tmpdir(), "paseo-settings-empty-"));
+  t.after(() => rm(emptyHome, { recursive: true, force: true }));
   process.env.PASEO_HOME = emptyHome;
   delete process.env.PASEO_AGENT_SETUP_CONFIG;
   const cleanup = contribute(server);
-  const meta = await handlers.get("setup-metadata")({});
-  assert.equal(meta.shared.configured, false);
-  assert.deepEqual(meta.mcp.servers, []);
-  // 空配置下 hook 仍可存在；它不追加任何东西。
-  const request = { provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [] };
-  const output = hooks.length ? await hooks[0][1]({ request }) : undefined;
-  assert.equal(output, undefined);
-  cleanup();
-  delete process.env.PASEO_HOME;
-  const { rm: rmEmpty } = await import("node:fs/promises");
-  await rmEmpty(emptyHome, { recursive: true, force: true });
+  try {
+    const meta = await handlers.get("setup-metadata")({});
+    assert.deepEqual(meta.mcp.servers, []);
+    assert.equal(Object.hasOwn(meta, "shared"), false);
+    assert.equal(handlers.has("skills.import"), false);
+    assert.equal(handlers.has("skills.remove"), false);
+    const request = { provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [] };
+    const output = hooks.length ? await hooks[0][1]({ request }) : undefined;
+    assert.equal(output, undefined);
+  } finally {
+    cleanup();
+    delete process.env.PASEO_HOME;
+  }
 });
 
-test("受信配置存在时元数据来自文件，设置保存后影响下一次 open", async () => {
+test("受信配置存在时元数据来自文件，设置保存后影响下一次 open", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "paseo-settings-entry-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "agent-setup.json");
   await writeFile(path, JSON.stringify(CONFIG));
   process.env.PASEO_AGENT_SETUP_CONFIG = path;
   const { server, hooks, handlers, listeners } = fakeServer();
   const cleanup = contribute(server);
+  try {
+    const meta = await handlers.get("setup-metadata")({});
+    assert.deepEqual(meta.providers, ["codex-cchp", "claude-cchp"]);
+    assert.equal(meta.mcp.servers[0].id, "plain");
+    assert.equal(meta.mcp.servers[0].auth, null);
 
-  const meta = await handlers.get("setup-metadata")({});
-  assert.deepEqual(meta.providers, ["codex-cchp", "claude-cchp"]);
-  assert.equal(meta.mcp.servers[0].id, "plain");
-  assert.equal(meta.mcp.servers[0].auth, null);
+    const hook = hooks[0][1];
+    const before = await hook({ request: { provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [] } });
+    assert.deepEqual(before.mcpServers, {
+      mcp_env_plain: { type: "http", url: "https://plain.example.invalid/mcp" },
+    });
+    assert.deepEqual(before.appendSystemPrompt, []);
 
-  const hook = hooks[0][1];
-  const before = await hook({ request: { provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [] } });
-  assert.deepEqual(before.mcpServers, {
-    mcp_env_plain: { type: "http", url: "https://plain.example.invalid/mcp" },
-  });
-
-  for (const listener of listeners) {
-    await listener({ status: "ready", revision: "r2", values: { mcpEnabled: false } });
+    for (const listener of listeners) {
+      await listener({ status: "ready", revision: "r2", values: { mcpEnabled: false } });
+    }
+    assert.equal(await hook({ request: { provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [] } }), undefined);
+  } finally {
+    cleanup();
+    delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    delete process.env.PASEO_HOME;
   }
-  assert.equal(await hook({ request: { provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [] } }), undefined);
-
-  cleanup();
-  delete process.env.PASEO_AGENT_SETUP_CONFIG;
-  delete process.env.PASEO_HOME;
-  const { rm } = await import("node:fs/promises");
-  await rm(dir, { recursive: true, force: true });
 });
 
-test("旧设置通过 JSON 存储边界，启动与元数据均无退役正文", async (t) => {
-  const { mkdir, rm } = await import("node:fs/promises");
+test("旧设置通过 JSON 存储边界，技能与退役正文被忽略且不追加任何提示词", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "paseo-settings-legacy-"));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const skillsRoot = join(home, "managed");
-  await mkdir(join(skillsRoot, "luno-core"), { recursive: true });
-  await writeFile(join(skillsRoot, "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
   const path = join(home, "agent-setup.json");
   await writeFile(path, JSON.stringify({
     ...CONFIG,
-    shared: { enabled: true, checkout: home, skillsRoot,
+    shared: { enabled: true, checkout: home, skillsRoot: join(home, "managed"),
+      includeSkillIndex: true, includeBackground: true,
       startupArtifact: join(home, "missing.md"), startupSha256: "ignored" },
   }));
   process.env.PASEO_AGENT_SETUP_CONFIG = path;
   process.env.PASEO_HOME = home;
   const legacy = {
     providers: ["codex-cchp"], sharedEnabled: true, includeSkillIndex: true,
+    skillsEnabled: true, disabledSkills: ["luno-ops"],
     sharedPrompt: "retired custom content",
   };
   const { server, hooks, handlers } = fakeServer(legacy);
@@ -136,78 +140,26 @@ test("旧设置通过 JSON 存储边界，启动与元数据均无退役正文",
   });
   const meta = await handlers.get("setup-metadata")({});
   assert.equal(meta.settingsAvailable, true);
-  assert.equal(meta.settings.skillsEnabled, true);
-  assert.equal(Object.hasOwn(meta.settings, "sharedPrompt"), false);
-  assert.equal(Object.hasOwn(meta.shared, "startup"), false);
+  assert.equal(Object.hasOwn(meta.settings, "skillsEnabled"), false);
+  assert.equal(Object.hasOwn(meta.settings, "disabledSkills"), false);
+  assert.equal(Object.hasOwn(meta.settings, "providers"), false);
+  assert.equal(Object.hasOwn(meta, "effectiveProviders"), false);
+  assert.equal(Object.hasOwn(meta, "shared"), false);
   assert.doesNotMatch(JSON.stringify(meta), /retired custom content/);
   const hook = hooks[0][1];
-  const output = await hook({ request: { provider: "codex-cchp", appendSystemPrompt: ["prior"] } });
-  assert.equal(output.appendSystemPrompt.length, 2);
-  assert.equal(output.appendSystemPrompt[0], "prior");
-  assert.match(output.appendSystemPrompt[1], /受管技能索引/);
-  assert.doesNotMatch(output.appendSystemPrompt[1], /retired custom content/);
+  const output = await hook({ request: { provider: "codex-cchp", appendSystemPrompt: ["prior"], mcpServers: {} } });
+  assert.deepEqual(output.appendSystemPrompt, ["prior"]);
   assert.ok(output.mcpServers.mcp_env_plain);
-  assert.equal(await hook({ request: { provider: "claude-cchp" } }), undefined);
+  assert.equal(await hook({ request: { provider: "claude-cchp", mcpServers: {}, appendSystemPrompt: [] } }), undefined);
 });
 
-test("入口把导入根固定在 Paseo home，导入与删除共用同一技能列表", async (t) => {
-  const { mkdir, readFile } = await import("node:fs/promises");
-  const home = await mkdtemp(join(tmpdir(), "paseo-settings-home-"));
-  const dir = await mkdtemp(join(tmpdir(), "paseo-settings-entry-"));
-  await mkdir(join(home, "managed", "luno-core"), { recursive: true });
-  await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
-  const path = join(dir, "agent-setup.json");
-  await writeFile(path, JSON.stringify({
-    version: 1,
-    providers: ["codex-cchp"],
-    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed") },
-    mcp: { enabled: false },
-  }));
-  process.env.PASEO_AGENT_SETUP_CONFIG = path;
-  process.env.PASEO_HOME = home;
-  const { server, handlers } = fakeServer({ sharedEnabled: false, skillsEnabled: true });
-  const cleanup = contribute(server);
-  const meta = await handlers.get("setup-metadata")({});
-  const expected = join(home, "paseo-agent-setup", "skills");
-  assert.equal(meta.shared.importedRoot, expected);
-  assert.deepEqual(meta.shared.imported, []);
-
-  const url = "https://raw.githubusercontent.com/example/skills/main/SKILL.md";
-  t.mock.method(globalThis, "fetch", async (input, options) => {
-    assert.equal(String(input), url);
-    assert.equal(options.redirect, "error");
-    return new Response("---\nname: entry-skill\ndescription: d\n---\n正文");
-  });
-  const imported = await handlers.get("skills.import")({ url });
-  assert.equal(imported.name, "entry-skill");
-  assert.match(await readFile(join(expected, "entry-skill", "SKILL.md"), "utf8"), /^---\nname: entry-skill/);
-  const after = await handlers.get("setup-metadata")({});
-  assert.deepEqual(after.shared.imported.map((entry) => [entry.name, entry.enabled]), [["entry-skill", true]]);
-
-  await assert.rejects(() => handlers.get("skills.remove")({ name: "luno-core" }),
-    { code: "skill_conflicts_with_managed" });
-  assert.deepEqual(await handlers.get("skills.remove")({ name: "entry-skill" }), { name: "entry-skill" });
-  assert.deepEqual((await handlers.get("setup-metadata")({})).shared.imported, []);
-
-  cleanup();
-  delete process.env.PASEO_AGENT_SETUP_CONFIG;
-  delete process.env.PASEO_HOME;
-  const { rm } = await import("node:fs/promises");
-  await rm(dir, { recursive: true, force: true });
-  await rm(home, { recursive: true, force: true });
-});
-
-test("首次会话装配前等待已保存设置初始化，初读失败或非法时不回落默认配置", async () => {
-  const { mkdir, readFile, rm } = await import("node:fs/promises");
+test("首次会话装配前等待已保存设置初始化，初读失败或非法时不回落默认配置", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "paseo-init-home-"));
-  const dir = await mkdtemp(join(tmpdir(), "paseo-init-"));
-  await mkdir(join(home, "managed", "luno-core"), { recursive: true });
-  await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
-  const configPath = join(dir, "agent-setup.json");
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = join(home, "agent-setup.json");
   await writeFile(configPath, JSON.stringify({
     version: 1,
     providers: ["codex-cchp"],
-    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed") },
     mcp: { enabled: true, servers: {
       plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
     } },
@@ -235,7 +187,6 @@ test("首次会话装配前等待已保存设置初始化，初读失败或非�
   const request = () => ({ provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [], background: false, purpose: "interactive" });
 
   try {
-    // 初读挂起时，首次会话等待而不是按默认配置装配 MCP。
     const pending = hook({ request: request() });
     const race = await Promise.race([
       pending.then(() => "resolved"),
@@ -256,13 +207,11 @@ test("首次会话装配前等待已保存设置初始化，初读失败或非�
     const out = await pending;
     assert.equal(out, undefined, "保存为关闭后不再注入默认 MCP");
 
-    // 元数据也等待初始化并给出采用的保存值。
     const meta = await handlers.get("setup-metadata")({});
     assert.equal(meta.settings.servers[0].enabled, false);
     assert.equal(meta.settingsError, null);
     assert.equal(meta.settingsAvailable, true);
 
-    // 初读失败且无成功快照：hook 不调用 applySetup 默认配置。
     const listeners2 = new Set();
     const handlers2 = new Map();
     const hooks2 = [];
@@ -293,32 +242,23 @@ test("首次会话装配前等待已保存设置初始化，初读失败或非�
     assert.equal(metaFailed.settings.servers[0].enabled, true, "元数据仍按受信配置展示，未采用保存值");
     assert.equal(metaFailed.settingsError, "settings_read_failed");
     assert.equal(metaFailed.settingsAvailable, false);
-    // 未命中受管范围的请求保持原合同（不抛错、不装配）。
-    const unrelated = { ...request(), provider: "other-provider" };
-    assert.equal(await hooks2[0][1]({ request: unrelated }), undefined);
-    // 历史请求始终不处理。
+    assert.equal(await hooks2[0][1]({ request: { ...request(), provider: "other-provider" } }), undefined);
     assert.equal(await hooks2[0][1]({ request: { ...request(), purpose: "history" } }), undefined);
     cleanup2();
     cleanup();
   } finally {
     delete process.env.PASEO_AGENT_SETUP_CONFIG;
     delete process.env.PASEO_HOME;
-    await rm(dir, { recursive: true, force: true });
-    await rm(home, { recursive: true, force: true });
   }
 });
 
-test("订阅新快照后迟到的初读成功或失败都不覆写有效值与状态", async () => {
-  const { mkdir, rm } = await import("node:fs/promises");
+test("订阅新快照后迟到的初读成功或失败都不覆写有效值与状态", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "paseo-race-home-"));
-  const dir = await mkdtemp(join(tmpdir(), "paseo-race-"));
-  await mkdir(join(home, "managed", "luno-core"), { recursive: true });
-  await writeFile(join(home, "managed", "luno-core", "SKILL.md"), "---\nname: luno-core\n---\n正文");
-  const configPath = join(dir, "agent-setup.json");
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = join(home, "agent-setup.json");
   await writeFile(configPath, JSON.stringify({
     version: 1,
     providers: ["codex-cchp"],
-    shared: { enabled: false, checkout: join(home, "managed"), skillsRoot: join(home, "managed") },
     mcp: { enabled: true, servers: {
       plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
     } },
@@ -344,11 +284,9 @@ test("订阅新快照后迟到的初读成功或失败都不覆写有效值与�
   const request = () => ({ provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [], background: false, purpose: "interactive" });
 
   try {
-    // 订阅先推送新快照（MCP 关）。
     for (const listener of listeners) {
       await listener({ status: "ready", revision: "new", values: { servers: [{ id: "plain", enabled: false }] } });
     }
-    // 迟到初读携带旧快照（MCP 开）与失败各一次，都不能覆写。
     releaseRead({ status: "ready", revision: "old", values: { servers: [{ id: "plain", enabled: true }] } });
     const out = await hook({ request: request() });
     assert.equal(out, undefined, "新快照 MCP 关后不注入");
@@ -357,7 +295,6 @@ test("订阅新快照后迟到的初读成功或失败都不覆写有效值与�
     assert.equal(meta.settingsError, null);
     assert.equal(meta.settingsAvailable, true);
 
-    // 订阅再推送非法组合：保留上一有效快照（仍为 MCP 关），不改变值。
     for (const listener of listeners) {
       await listener({ status: "ready", revision: "bad", values: {
         publicServers: [{ id: "pub", enabled: true, providers: ["codex-cchp"], url: "http://pub.example.invalid/mcp" }],
@@ -373,7 +310,5 @@ test("订阅新快照后迟到的初读成功或失败都不覆写有效值与�
   } finally {
     delete process.env.PASEO_AGENT_SETUP_CONFIG;
     delete process.env.PASEO_HOME;
-    await rm(dir, { recursive: true, force: true });
-    await rm(home, { recursive: true, force: true });
   }
 });

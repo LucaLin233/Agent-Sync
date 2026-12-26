@@ -9,28 +9,15 @@ const pressEvent = { nativeEvent: { pageX: 10, pageY: 20, timestamp: 1 }, persis
 
 const meta = {
   providers: ["codex-cchp", "claude-cchp"],
-  effectiveProviders: ["codex-cchp", "claude-cchp"],
   settings: {
-    providers: ["codex-cchp", "claude-cchp"], skillsEnabled: true,
     mcpEnabled: true,
     servers: [
       { id: "keenable", enabled: false, providers: ["codex-cchp", "claude-cchp"] },
       { id: "onlyboxes", enabled: true, providers: ["codex-cchp", "claude-cchp"] },
     ],
-    publicServers: [], disabledSkills: [],
+    publicServers: [],
   },
   ignored: [],
-  shared: {
-    includeBackground: false,
-    checkout: "/managed", skillsRoot: "/managed/skills", configured: true,
-    importedRoot: "/paseo/imported", managedError: null, importedError: null,
-    managed: [
-      { name: "luno-core", description: "core", enabled: true },
-      { name: "luno-ops", description: "ops", enabled: true },
-    ],
-    imported: [{ name: "imported-skill", path: "/paseo/imported/imported-skill/SKILL.md",
-      description: "imported", enabled: true }],
-  },
   mcp: {
     enabled: true, bridgeConfigured: true,
     servers: [
@@ -73,8 +60,6 @@ function harnessState() {
     },
     rpcs: {
       "setup-metadata": async () => structuredClone(meta),
-      "skills.import": async () => { throw new Error("unused"); },
-      "skills.remove": async () => { throw new Error("unused"); },
     },
     toast: { show(message, options) { toasts.push({ message, options }); }, error(message) { toasts.push({ message }); } },
   };
@@ -123,32 +108,12 @@ test("真实保存入口收到 Pressable 事件时仍保存并给出成功反馈
     });
     assert.equal(h.saved.length, 1, "保存请求已发出");
     assert.equal(Object.hasOwn(h.saved[0].values, "sharedPrompt"), false);
+    assert.equal(Object.hasOwn(h.saved[0].values, "disabledSkills"), false);
+    assert.equal(Object.hasOwn(h.saved[0].values, "providers"), false);
     assert.equal(byLabel(renderer.root, "查看与编辑").length, 0);
-    assert.deepEqual(h.saved[0].values.disabledSkills, []);
     assert.equal(h.saved[0].revision, "rev-1");
     assert.equal(h.reloads(), 1, "保存后重读设置文档");
     assert.ok(h.toasts.some((toast) => /已保存/.test(toast.message)));
-  } finally {
-    await close();
-  }
-});
-
-test("受管与导入技能都能逐项切换并进入保存载荷", async () => {
-  const { renderer, h, close, act } = await mount();
-  try {
-    const switches = renderer.root.findAll((node) => node.type === "SettingsSwitch");
-    const ops = switches.find((node) => node.props.label === "luno-ops");
-    const imported = switches.find((node) => node.props.label === "imported-skill");
-    const core = switches.find((node) => node.props.label === "luno-core");
-    assert.ok(ops && imported && core);
-    assert.equal(core.props.disabled, true, "核心技能不能停用");
-    await act(async () => { ops.props.onValueChange(false); });
-    await act(async () => { imported.props.onValueChange(false); });
-    await act(async () => {
-      await byLabel(renderer.root, "保存")[0].props.onPress(pressEvent);
-      await new Promise((resolve) => setImmediate(resolve));
-    });
-    assert.deepEqual(h.saved.at(-1).values.disabledSkills.sort(), ["imported-skill", "luno-ops"]);
   } finally {
     await close();
   }
@@ -345,7 +310,7 @@ test("慢回包不覆盖刷新期间开始编辑的草稿", async () => {
   }
 });
 
-test("保存回读期间 MCP 开关、技能开关与索引开关都禁用，结束后恢复", async () => {
+test("保存回读期间 MCP 开关都禁用，结束后恢复", async () => {
   let releaseMeta;
   let calls = 0;
   const { renderer, h, close, act } = await mount((harness) => {
@@ -369,8 +334,8 @@ test("保存回读期间 MCP 开关、技能开关与索引开关都禁用，结
     assert.equal(typeof releaseMeta, "function", "保存后已发起回读");
     assert.equal(find("onlyboxes").props.disabled, true, "回读未完成时 MCP 开关禁用");
     assert.equal(find("keenable").props.disabled, true);
-    assert.equal(find("luno-ops").props.disabled, true, "技能开关同样禁用");
-    assert.equal(find("技能索引").props.disabled, true, "索引开关同样禁用");
+    assert.equal(renderer.root.findAll((node) => node.type === "SettingsSwitch"
+      && ["技能索引", "luno-ops"].includes(node.props.label)).length, 0, "页面不再有技能开关");
     await act(async () => {
       releaseMeta();
       await pending;
@@ -411,24 +376,16 @@ test("保存后重读并连续保存使用最新 revision", async () => {
   }
 });
 
-test("脏草稿时导入技能仍刷新技能清单且保留草稿", async () => {
-  let imported = false;
+test("脏草稿遇到外部元数据变化时保留草稿，保存仍用旧 revision", async () => {
   let requested = 0;
   const { renderer, h, close, act } = await mount((harness) => {
     harness.state.rpcs["setup-metadata"] = async () => {
       requested += 1;
       const next = structuredClone(meta);
-      if (imported) {
-        next.shared.imported.push({
-          name: "fresh-skill", path: "/paseo/imported/fresh-skill/SKILL.md",
-          description: "fresh", enabled: true,
-        });
-      }
+      next.settings.servers = next.settings.servers.map((entry) => (
+        entry.id === "onlyboxes" ? { ...entry, enabled: false } : entry
+      ));
       return next;
-    };
-    harness.state.rpcs["skills.import"] = async () => {
-      imported = true;
-      return { name: "fresh-skill", path: "/paseo/imported/fresh-skill", files: 1 };
     };
   });
   try {
@@ -437,35 +394,18 @@ test("脏草稿时导入技能仍刷新技能清单且保留草稿", async () =>
     await act(async () => {
       switches().find((node) => node.props.label === "onlyboxes").props.onValueChange(false);
     });
-    assert.equal(switches().some((node) => node.props.label === "fresh-skill"), false);
-
-    // 打开导入区，填链接并导入。
+    const before = requested;
     await act(async () => {
-      byLabel(renderer.root, "展开")[0].props.onPress(pressEvent);
+      h.state.settings.revision = "rev-2";
+      await new Promise((resolve) => setImmediate(resolve));
     });
-    const input = renderer.root.findAll((node) => node.type === "SettingsInput"
-      && node.props.label === "公开链接")[0];
-    await act(async () => { input.props.onChangeText("https://github.com/o/r/tree/main/skill"); });
-    await act(async () => {
-      await byLabel(renderer.root, "导入")[0].props.onPress(pressEvent);
-    });
-    await settle(act);
-
-    // 导入成功后清单刷新：新技能可立即切换，同时草稿保留。
-    const fresh = switches().find((node) => node.props.label === "fresh-skill");
-    assert.ok(fresh, "新导入的技能出现在列表");
-    assert.equal(switches().find((node) => node.props.label === "onlyboxes").props.value, false,
-      "未保存的 MCP 草稿保留");
-    assert.equal(requested, 2, "导入后重新读取元数据");
-
-    // 新技能开关立即可用，并进入保存载荷；保存仍带旧 revision（如实冲突）。
-    await act(async () => { fresh.props.onValueChange(false); });
+    assert.equal(requested, before, "脏草稿不回填外部快照");
+    assert.equal(switches().find((node) => node.props.label === "onlyboxes").props.value, false);
     await act(async () => {
       await byLabel(renderer.root, "保存")[0].props.onPress(pressEvent);
     });
     await settle(act);
     assert.equal(h.saved.at(-1).revision, "rev-1");
-    assert.deepEqual(h.saved.at(-1).values.disabledSkills, ["fresh-skill"]);
     assert.deepEqual(h.saved.at(-1).values.servers, [
       { id: "keenable", enabled: false },
       { id: "onlyboxes", enabled: false },

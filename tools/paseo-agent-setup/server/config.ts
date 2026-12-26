@@ -28,19 +28,6 @@ export interface ServerSpec {
   tokenPrefix: string;
 }
 
-export interface SharedConfig {
-  /** 旧受信配置的共享开关，仅用于解析没有 skillsEnabled 的旧设置。 */
-  legacySharedEnabled: boolean;
-  checkout: string;
-  skillsRoot: string;
-  includeSkillIndex: boolean;
-  includeBackground: boolean;
-  /** Paseo home 下本插件专用的导入技能根；由入口注入，不来自受信配置。 */
-  importedSkillsRoot: string;
-  /** 导入技能的停用名单；未列出的默认启用。 */
-  disabledSkills: string[];
-}
-
 export interface McpConfig {
   enabled: boolean;
   bridgeEntry: string;
@@ -50,7 +37,6 @@ export interface McpConfig {
 export interface SetupConfig {
   version: 1;
   providers: string[];
-  shared: SharedConfig;
   mcp: McpConfig;
 }
 
@@ -115,37 +101,6 @@ function providerIds(value: unknown, code: string): string[] {
 function strings(value: unknown, code: string): string[] {
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new ConfigError(code);
   return value as string[];
-}
-
-function parseShared(raw: unknown, providers: string[]): SharedConfig {
-  const doc = object(raw, "shared_invalid");
-  const legacySharedEnabled = bool(doc.enabled ?? true, "shared_enabled_invalid");
-  // MCP 可以单独配置。退役的启动件字段不再参与路径是否就绪的判断。
-  if (!legacySharedEnabled && doc.checkout === undefined) {
-    return {
-      legacySharedEnabled: false,
-      checkout: "",
-      skillsRoot: "",
-      includeSkillIndex: false,
-      includeBackground: false,
-      importedSkillsRoot: "",
-      disabledSkills: [],
-    };
-  }
-  const checkout = absolutePath(doc.checkout, "checkout_invalid");
-  const shared: SharedConfig = {
-    legacySharedEnabled,
-    checkout,
-    skillsRoot: absolutePath(doc.skillsRoot ?? checkout + "/skills", "skills_root_invalid"),
-    includeSkillIndex: bool(doc.includeSkillIndex ?? true, "include_skill_index_invalid"),
-    includeBackground: bool(doc.includeBackground ?? false, "include_background_invalid"),
-    importedSkillsRoot: "",
-    disabledSkills: [],
-  };
-  if (legacySharedEnabled && shared.includeSkillIndex && providers.length === 0) {
-    throw new ConfigError("providers_empty_for_shared");
-  }
-  return shared;
 }
 
 function parseServers(raw: unknown, providers: string[]): ServerSpec[] {
@@ -213,7 +168,7 @@ export function parseConfig(raw: unknown): SetupConfig {
   const doc = object(raw, "config_not_object");
   if (doc.version !== 1) throw new ConfigError("config_version");
   const providers = providerIds(doc.providers ?? [], "providers_invalid");
-  const shared = parseShared(doc.shared ?? { enabled: false }, providers);
+  // 旧的 shared 字段只保留兼容解析：技能由 provider 原生发现，插件不再读取共享检出或技能路径。
   const mcpDoc = object(doc.mcp ?? { enabled: false }, "mcp_invalid");
   const mcpEnabled = bool(mcpDoc.enabled ?? false, "mcp_enabled_invalid");
   const servers = parseServers(mcpDoc.servers ?? {}, providers);
@@ -226,7 +181,6 @@ export function parseConfig(raw: unknown): SetupConfig {
   return {
     version: 1,
     providers,
-    shared,
     mcp: { enabled: mcpEnabled, bridgeEntry, servers },
   };
 }

@@ -850,7 +850,7 @@ module.main(sys.argv[2:])
         runner = (ROOT / "tests/run-tests.sh").read_text()
         start = runner.index("CASES='\n")
         end = runner.index("\n'\n", start) + 3
-        # 合成用例表登记宿主安装器及技能索引的独立消费者。
+        # 合成用例表登记宿主安装器和装配插件的独立消费者。
         rows = ("check-rules.py|smoke|echo smoke:ran|1\ntest-link-install.py|host|echo host:ran|0\n"
                 "test-paseo-agent-setup.sh|plugin-agent-setup|echo setup:ran|0\n")
         (tests / "run-tests.sh").write_text(runner[:start] + "CASES='\n" + rows + "'\n" + runner[end:])
@@ -878,7 +878,7 @@ module.main(sys.argv[2:])
         self.assertEqual(ran(), {"smoke"})
         link = self.checkout / "tools/link-install.py"
         link.write_text(link.read_text() + "\n# worktree edit\n")
-        # Profile 渲染入口由安装器测试覆盖；技能索引插件按技能源文件选路。
+        # Profile 渲染入口由安装器测试覆盖；装配插件按其源码与测试选路。
         self.assertEqual(ran(), {"smoke", "host"})
         self.git("add", "tools/link-install.py")
         self.assertEqual(ran(), {"smoke", "host"})
