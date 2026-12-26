@@ -119,7 +119,7 @@ Docker Compose 部署按[官方说明](https://cch-plus.com/zh-CN/docs/installat
 
 功能开关、替换方式、内置规则来源和界面操作见[官方说明](https://cch-plus.com/zh-CN/docs/operations/privacy-filter)；本端命令在 `cchp safety`（`privacy-settings`、`privacy-rules`、`test-privacy-filter`、`save-privacy-settings`、`preview-privacy-import`），字段按当次 `cchp schema` 核。
 
-保存契约：GET 回读不能直接当 PUT 请求体——PUT 需 `settings` 与 `overriddenKeys`；`blockedKeys` 写入是布尔映射而回读是数组；`fieldOrigins`、`blocks`、`ruleErrors` 只读；保留 `enabledRuleIds` 等既有设置。写前读完整 `global:*` 设置，只在现有 `customRules` 上增删授权项；用 `--dry-run` 核提交范围，保存后回读完整设置并用生效配置重测，不拿草稿冒充结果；回滚只撤销本次新增规则，不清空 `customRules`。
+保存契约：GET 回读不能直接当 PUT 请求体——PUT 需 `settings` 与 `overriddenKeys`；`blockedKeys` 写入是布尔映射而回读是数组；`fieldOrigins`、`blocks`、`ruleErrors` 只读；保留 `enabledRuleIds` 等既有设置。写前读完整 `global:*` 设置，只在现有 `customRules` 上增删授权项；保存前先用合成样本对候选设置执行 `testPrivacyFilter`，确认规则可编译且命中范围和两种输出均符合预期；验证失败或无法验证就停止保存。用 `--dry-run` 核提交范围，保存后回读完整设置，确认未新增 `ruleErrors`，并用生效配置重测，不拿草稿冒充结果。仅新增规则时，回滚只撤销本次新增规则，不清空 `customRules`；涉及删除时，按〈恢复与链路〉核对前态和并发变化，恢复本次删除的规则，保留其他规则及其来源。
 
 作用域：`overriddenKeys` 只列本级要覆盖的键，空数组为全继承；自定义规则沿作用域向上取并集，继承规则的 `origin` 仍是创建它的作用域。
 
@@ -131,7 +131,7 @@ Docker Compose 部署按[官方说明](https://cch-plus.com/zh-CN/docs/installat
 - 弱赋值语境（如「是」）与强赋值（`=`、`:`、JSON、「的值为」）分开处理；短值（用户名、短口令、数字 ID）脱离赋值上下文不保证命中，不为追覆盖放宽通配，也不按现场口令的字符排列写规则。
 - `placeholder` 模式会连同句末英文句号一起替换，`obfuscate` 模式保留。
 
-内置规则随服务端版本发布，没有独立规则包；`cchp admin about` 的版本对应发布说明即最新，`privacy-rules` 可列条目。经验结论（2026-12-26，CLI v0.2.8 / 服务端 v1.0.19.324）：以上自定义规则写法与模式差异均按此版本实测。
+内置规则随服务端版本发布，没有独立规则包；用 `cchp admin about` 核对实例当前版本，查对应版本的官方发布说明，用 `cchp safety privacy-rules` 核对实际目录。判断是否最新时另核对应发布通道的最新发行。经验结论（2026-12-26，CLI v0.2.8 / 服务端 v1.0.19.324）：以上自定义规则写法与模式差异均按此版本实测。
 
 ## 用量与配额
 
