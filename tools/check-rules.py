@@ -17,14 +17,7 @@ CROSS_RESOURCE_RE = re.compile(r'luno-[a-z0-9-]+/references/[A-Za-z0-9_./-]+\Z')
 REGISTRY = 'tools/sync-targets.json'
 HOST_ENDS = ('codex','paseo')
 # 「必须加载」的入口义务：正文只写动词，被改成条件加载时无法自证，故保留原有必需加载行。
-NATIVE_ROLES = {'subagents/LENS.md': ('lens', 'gpt-6.2-sol', 'high'),
-               'subagents/FORGE.md': ('forge', 'deepseek-flash', 'high')}
-NATIVE_ROLE_KEYS = {'present', 'kind', 'paths', 'renderer', 'model', 'model_reasoning_effort'}
-
-REQUIRED_LOADS = (('prompt/LUNO.md', 'luno-core'),
-                  ('subagents/LENS.md', 'luno-core'),
-                  ('subagents/FORGE.md', 'luno-core'),
-                  ('subagents/minis-general-fallback.md', 'luno-core'),
+REQUIRED_LOADS = (('subagents/minis-general-fallback.md', 'luno-core'),
                   ('prompt/DISPATCH.md', 'luno-core'),
                   ('prompt/DISPATCH.md', 'luno-platform'),
                   ('subagents/IMPLEMENT.md', 'luno-core'),
@@ -36,7 +29,6 @@ REQUIRED_LOADS = (('prompt/LUNO.md', 'luno-core'),
                   ('subagents/INVESTIGATE.md', 'luno-platform'),
                   ('subagents/INVESTIGATE.md', 'luno-ops'),
                   ('subagents/WRITE.md', 'luno-core'),
-                  ('prompt/LUNO.md', 'luno-platform'),
                   ('skills/luno-core/SKILL.md', 'luno-platform'),
                   ('skills/luno-core/SKILL.md', 'references/review.md'),
                   ('skills/luno-core/references/execution.md', 'luno-core'))
@@ -373,6 +365,8 @@ class Guard:
         seen=set(); owners={}; sources=set()
         for o in objects:
             if not isinstance(o,dict): self.problem('身份登记结构');continue
+            if set(o)-{'id','type','source','resources','ends','note'}:
+                self.problem('身份登记结构');continue
             name=o.get('id');src=o.get('source');kind=o.get('type');ends=o.get('ends')
             if not isinstance(name,str) or not name or name in seen:
                 self.problem('身份重复或缺失');continue
@@ -388,74 +382,87 @@ class Guard:
                 m=re.search(r'^name:\s*[\'\"]?([a-z0-9-]+)[\'\"]?\s*$',fm[1],re.M) if len(fm)==3 and fm[0]=='' else None
                 if m is None or m[1]!=name or Path(src).parent.name!=name:
                     self.problem('身份与技能源不一致')
+                if src!='skills/'+name+'/SKILL.md':
+                    self.problem('身份源不符')
+            elif src!=name:
+                self.problem('身份源不符')
+            if not isinstance(o.get('resources'),list) or (kind!='skill' and o.get('resources')):
+                self.problem('资源登记结构')
+            end_keys=set(ends)
+            if not {'repo','minis'}|set(HOST_ENDS)<=end_keys or end_keys-({'repo','minis'}|set(HOST_ENDS)|{'claude'}):
+                self.problem('身份端结构');continue
             for end in ('repo','minis')+HOST_ENDS:
                 v=ends.get(end)
                 if not isinstance(v,dict) or not isinstance(v.get('present'),bool):
                     self.problem('身份端结构');continue
                 if not v['present']:
                     if end=='repo':self.problem('仓库身份缺位')
-                    if v.get('id') is not None: self.problem('缺位身份冲突')
+                    if set(v)!={'present'}:
+                        self.problem('缺位身份冲突')
                     continue
                 if end in HOST_ENDS:
-                    self.host_identity(end,kind,name,v,owners)
+                    self.host_identity(end,kind,name,src,v,owners)
+                    continue
+                if end=='repo':
+                    if set(v)!={'present'}:
+                        self.problem('身份端结构')
                     continue
                 if end=='minis':
                     if kind=='skill':
-                        if v.get('kind')!='file' or v.get('path')!='/var/minis/skills/'+name+'/SKILL.md':
+                        if set(v)!={'present','kind','path'} or v.get('kind')!='file' or v.get('path')!='/var/minis/skills/'+name+'/SKILL.md':
                             self.problem('Minis 身份路径冲突')
-                    elif v.get('kind')!='field' or not isinstance(v.get('field'),str) or not v['field']:
-                        self.problem('Minis 身份字段缺失')
-                    if kind=='prompt' and (v.get('field')!='soul.body' or v.get('alsoFile')!='/var/minis/memory/SOUL.md'):
-                        self.problem('prompt 生效字段或文件冲突')
-                    if kind=='subagent' and (not isinstance(v.get('field'),str) or not re.fullmatch(r'subagents\.(?:general|[A-Fa-f0-9-]{36})\.instructions',v['field'])):
-                        self.problem('子代理字段形态')
+                    elif kind=='prompt':
+                        if set(v)!={'present','kind','field','alsoFile'} or v.get('kind')!='field' or v.get('field')!='soul.body' or v.get('alsoFile')!='/var/minis/memory/SOUL.md':
+                            self.problem('prompt 生效字段或文件冲突')
+                    elif kind=='subagent':
+                        if (set(v)!={'present','kind','field'} or v.get('kind')!='field'
+                                or not isinstance(v.get('field'),str)
+                                or not re.fullmatch(r'subagents\.(?:general|[A-Fa-f0-9-]{36})\.instructions',v['field'])):
+                            self.problem('子代理字段形态')
                     endpoint=v.get('path') if kind=='skill' else v.get('field')
                     if isinstance(endpoint,str) and endpoint:
                         key=(end,endpoint)
                         if key in owners and owners[key]!=name: self.problem('Minis 身份多占')
                         owners[key]=name
-            if 'claude' in ends: self.claude_identity(kind,name,ends['claude'],owners)
-    def claude_identity(self, kind, name, value, owners):
-        """claude 是可选宿主端：缺键即缺位；出现时只接受 skill 软链与 prompt 的 claude-main 生成文件。"""
+            if 'claude' in ends: self.claude_identity(kind,name,src,ends['claude'],owners)
+    def claude_identity(self, kind, name, src, value, owners):
+        """claude 是可选宿主端：缺键即缺位；出现时只接受 skill 软链与 prompt/DISPATCH.md 的 claude-main 生成文件。"""
         if not isinstance(value,dict) or not isinstance(value.get('present'),bool):
             self.problem('身份端结构');return
         if not value['present']:
-            if value.get('id') is not None: self.problem('缺位身份冲突')
+            if set(value)!={'present'}: self.problem('宿主端身份种类冲突')
             return
         if kind=='skill':
-            want=('link',None,['~/.claude/skills/'+name])
-        elif kind=='prompt':
-            want=('generated','claude-main',['~/.claude/CLAUDE.md'])
+            want=('link',None,['~/.claude/skills/'+name],{'present','kind','paths'})
+        elif kind=='prompt' and name=='prompt/DISPATCH.md':
+            want=('generated','claude-main',['~/.claude/CLAUDE.md'],{'present','kind','paths','renderer'})
         else:
             self.problem('宿主端对象不支持');return
-        if (value.get('kind')!=want[0] or value.get('renderer')!=want[1]
-                or value.get('paths')!=want[2] or set(value)-{'present','kind','paths','renderer'}):
-            self.problem('宿主端身份种类冲突');return
-        key=('claude',want[2][0])
-        if key in owners and owners[key]!=name:self.problem('宿主端身份多占')
-        owners[key]=name
-    def host_identity(self, end, kind, name, value, owners):
-        """宿主端使用完整文件的软链或生成文件；不复用平台字段型身份。"""
-        renderer = None
+        self.host_target(kind,name,want[0],want[1],want[2],want[3],value,owners)
+    def host_identity(self, end, kind, name, src, value, owners):
+        """宿主端使用完整文件的软链或生成文件；按当前允许键、精确路径、来源和 renderer 严格校验。"""
+        if not isinstance(value,dict) or not isinstance(value.get('present'),bool):
+            self.problem('身份端结构');return
+        if not value['present']:
+            if set(value)!={'present'}: self.problem('宿主端身份种类冲突')
+            return
+        if end=='paseo':
+            self.problem('宿主端对象不支持');return
         if kind=='skill':
-            want='link'
-        elif kind=='prompt' and end=='codex':
-            want='generated';renderer='codex-main'
-        elif name in NATIVE_ROLES and end=='codex':
-            # 原生 Codex 角色：两角色、此 renderer、精确路径与模型参数，其余键名一律冲突。
-            role, model, effort = NATIVE_ROLES[name]
-            want='generated';renderer='codex-role'
-            if (set(value)!=NATIVE_ROLE_KEYS or value.get('paths')!=['~/.codex/roles/'+role+'.toml']
-                    or value.get('model')!=model or value.get('model_reasoning_effort')!=effort):
-                self.problem('宿主端原生角色登记冲突');return
-        elif name in ('subagents/LENS.md','subagents/FORGE.md') and end=='paseo':
-            want='link'
+            want='link';renderer=None
+            paths=['~/.agents/skills/'+name] if end=='codex' else ['~/.claude/skills/'+name]
+            keys={'present','kind','paths'}
+        elif kind=='prompt' and name=='prompt/DISPATCH.md':
+            want='generated';renderer='codex-main' if end=='codex' else 'claude-main'
+            paths=['~/.codex/AGENTS.md'] if end=='codex' else ['~/.claude/CLAUDE.md']
+            keys={'present','kind','paths','renderer'}
         else:
             self.problem('宿主端对象不支持');return
-        if value.get('kind')!=want or (renderer is not None and value.get('renderer')!=renderer):
-            self.problem('宿主端身份种类冲突')
-        # 角色启动段已固定启用，三个旧开关退休；仍出现说明登记沿用了不再生效的形态。
-        if kind=='prompt' and {'paseoRoleStartup','paseoProfileRoleStartup','paseoProfileRoleBody'}&set(value):
+        self.host_target(kind,name,want,renderer,paths,keys,value,owners)
+    def host_target(self, kind, name, want_kind, renderer, expected_paths, allowed_keys, value, owners):
+        if set(value)!=allowed_keys:
+            self.problem('宿主端身份种类冲突');return
+        if value.get('kind')!=want_kind or (renderer is not None and value.get('renderer')!=renderer):
             self.problem('宿主端身份种类冲突');return
         paths=value.get('paths')
         if (not isinstance(paths,list) or not paths or any(not isinstance(p,str)
@@ -466,6 +473,8 @@ class Guard:
             key=('host',path)
             if key in owners and owners[key]!=name:self.problem('宿主端身份多占')
             owners[key]=name
+        if paths!=expected_paths:
+            self.problem('宿主端身份种类冲突')
 
     def branches(self,bodies):
         for src,body in bodies.items():

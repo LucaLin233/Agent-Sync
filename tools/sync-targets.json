@@ -19,109 +19,6 @@
   },
   "objects": [
     {
-      "id": "prompt/LUNO.md",
-      "type": "prompt",
-      "source": "prompt/LUNO.md",
-      "resources": [],
-      "ends": {
-        "repo": {
-          "present": true
-        },
-        "minis": {
-          "present": false
-        },
-        "codex": {
-          "present": true,
-          "kind": "generated",
-          "paths": [
-            "~/.codex/AGENTS.md"
-          ],
-          "renderer": "codex-main"
-        },
-        "paseo": {
-          "present": false
-        },
-        "claude": {
-          "present": true,
-          "kind": "generated",
-          "paths": [
-            "~/.claude/CLAUDE.md"
-          ],
-          "renderer": "claude-main"
-        }
-      }
-    },
-    {
-      "id": "subagents/LENS.md",
-      "type": "subagent",
-      "source": "subagents/LENS.md",
-      "resources": [],
-      "ends": {
-        "repo": {
-          "present": true
-        },
-        "minis": {
-          "present": false
-        },
-        "codex": {
-          "present": true,
-          "kind": "generated",
-          "paths": [
-            "~/.codex/roles/lens.toml"
-          ],
-          "renderer": "codex-role",
-          "model": "gpt-6.2-sol",
-          "model_reasoning_effort": "high"
-        },
-        "paseo": {
-          "present": true,
-          "kind": "link",
-          "paths": [
-            "~/.luno/homes/lens-codex/AGENTS.md",
-            "~/.luno/homes/lens-gdr/AGENTS.md"
-          ]
-        },
-        "claude": {
-          "present": false
-        }
-      }
-    },
-    {
-      "id": "subagents/FORGE.md",
-      "type": "subagent",
-      "source": "subagents/FORGE.md",
-      "resources": [],
-      "ends": {
-        "repo": {
-          "present": true
-        },
-        "minis": {
-          "present": false
-        },
-        "codex": {
-          "present": true,
-          "kind": "generated",
-          "paths": [
-            "~/.codex/roles/forge.toml"
-          ],
-          "renderer": "codex-role",
-          "model": "deepseek-flash",
-          "model_reasoning_effort": "high"
-        },
-        "paseo": {
-          "present": true,
-          "kind": "link",
-          "paths": [
-            "~/.luno/homes/forge-codex/AGENTS.md",
-            "~/.luno/homes/forge-gdr/AGENTS.md"
-          ]
-        },
-        "claude": {
-          "present": false
-        }
-      }
-    },
-    {
       "id": "subagents/minis-general-fallback.md",
       "type": "subagent",
       "source": "subagents/minis-general-fallback.md",
@@ -145,7 +42,7 @@
           "present": false
         }
       },
-      "note": "Minis 内置通用执行兜底，非 FORGE 副本；名字与描述固定、不可删；按类型批量覆盖时须排除。"
+      "note": "Minis 内置 General，不是六角色派发目标；名字与描述固定、不可删；按类型批量覆盖时须排除。"
     },
     {
       "id": "luno-core",
@@ -181,14 +78,7 @@
           ]
         },
         "paseo": {
-          "present": true,
-          "kind": "link",
-          "paths": [
-            "~/.luno/homes/lens-codex/skills/luno-core",
-            "~/.luno/homes/forge-codex/skills/luno-core",
-            "~/.luno/homes/lens-gdr/skills/luno-core",
-            "~/.luno/homes/forge-gdr/skills/luno-core"
-          ]
+          "present": false
         },
         "claude": {
           "present": true,
@@ -227,14 +117,7 @@
           ]
         },
         "paseo": {
-          "present": true,
-          "kind": "link",
-          "paths": [
-            "~/.luno/homes/lens-codex/skills/luno-ops",
-            "~/.luno/homes/forge-codex/skills/luno-ops",
-            "~/.luno/homes/lens-gdr/skills/luno-ops",
-            "~/.luno/homes/forge-gdr/skills/luno-ops"
-          ]
+          "present": false
         },
         "claude": {
           "present": true,
@@ -272,14 +155,7 @@
           ]
         },
         "paseo": {
-          "present": true,
-          "kind": "link",
-          "paths": [
-            "~/.luno/homes/lens-codex/skills/luno-authoring",
-            "~/.luno/homes/forge-codex/skills/luno-authoring",
-            "~/.luno/homes/lens-gdr/skills/luno-authoring",
-            "~/.luno/homes/forge-gdr/skills/luno-authoring"
-          ]
+          "present": false
         },
         "claude": {
           "present": true,
@@ -325,14 +201,7 @@
           ]
         },
         "paseo": {
-          "present": true,
-          "kind": "link",
-          "paths": [
-            "~/.luno/homes/lens-codex/skills/luno-platform",
-            "~/.luno/homes/forge-codex/skills/luno-platform",
-            "~/.luno/homes/lens-gdr/skills/luno-platform",
-            "~/.luno/homes/forge-gdr/skills/luno-platform"
-          ]
+          "present": false
         },
         "claude": {
           "present": true,
@@ -382,14 +251,7 @@
           ]
         },
         "paseo": {
-          "present": true,
-          "kind": "link",
-          "paths": [
-            "~/.luno/homes/lens-codex/skills/luno-surge",
-            "~/.luno/homes/forge-codex/skills/luno-surge",
-            "~/.luno/homes/lens-gdr/skills/luno-surge",
-            "~/.luno/homes/forge-gdr/skills/luno-surge"
-          ]
+          "present": false
         },
         "claude": {
           "present": true,
@@ -416,13 +278,23 @@
           "alsoFile": "/var/minis/memory/SOUL.md"
         },
         "codex": {
-          "present": false
+          "present": true,
+          "kind": "generated",
+          "paths": [
+            "~/.codex/AGENTS.md"
+          ],
+          "renderer": "codex-main"
         },
         "paseo": {
           "present": false
         },
         "claude": {
-          "present": false
+          "present": true,
+          "kind": "generated",
+          "paths": [
+            "~/.claude/CLAUDE.md"
+          ],
+          "renderer": "claude-main"
         }
       }
     },

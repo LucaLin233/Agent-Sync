@@ -34,7 +34,7 @@
 
 两个包装脚本由部署者准备。每个脚本清理继承来的 Anthropic 路由与鉴权设置，注入本组网关与独立鉴权，再通过 `exec` 启动官方 Claude Code CLI，原样转发 Paseo 传入的参数。脚本使用的网关地址和 `CLAUDE_CONFIG_DIR` 须与对应 provider 的 `env` 一致。部署时替换示例路径和网关地址，仓库只保存占位值，鉴权由部署环境提供。
 
-[示例](config.example.json)的 `daemon.agentProfiles` 现为两网关十二条一对一中文角色 Profile，由渲染器输出六角色的声明和完整受管正文，可直接作为部署参考；部署前仍须按现场模型目录核对模型、权限和 provider 支持的选项，显式 `service_tier` 可覆盖同 provider 继承值。模型矩阵按本批已核旧模板与目录：总控调度、编码实施、文稿撰写用 `gpt-6.2-sol`（high），生产运维、故障排查用 `deepseek-flash`（high），独立审查用 `gpt-6.3-astra`（不显式加思考档）；两网关实际目录与 `thinkingOptionId` 支持情况须在部署前核对。角色正文只在 `prompt/DISPATCH.md` 和 `subagents/` 维护；旧 `prompt/LUNO.md`、`subagents/LENS.md`、`subagents/FORGE.md` 原样保留作旧入口/权限模板。`list_profiles` 会全文显示，只放公开正文。实际取值见[现行部署](#现行部署插件模式)。
+[示例](config.example.json)的 `daemon.agentProfiles` 现为两网关十二条一对一中文角色 Profile，由渲染器输出六角色的声明和完整受管正文，可直接作为部署参考；部署前仍须按现场模型目录核对模型、权限和 provider 支持的选项，显式 `service_tier` 可覆盖同 provider 继承值。模型矩阵按已核目录：总控调度、编码实施、文稿撰写用 `gpt-6.2-sol`（high），生产运维、故障排查用 `deepseek-flash`（high），独立审查用 `gpt-6.3-astra`（不显式加思考档）；两网关实际目录与 `thinkingOptionId` 支持情况须在部署前核对。角色正文只在 `prompt/DISPATCH.md` 和 `subagents/` 维护。`list_profiles` 会全文显示，只放公开正文。实际取值见[现行部署](#现行部署插件模式)。
 
 ## Codex 子进程的环境继承（可选）
 
@@ -75,13 +75,13 @@ agent 相关状态集中在一个 agent 根目录下，示例为 `/home/example/
 
 ## 现行部署（插件模式）
 
-十二条受管 Profile 直接提供角色启动正文。技能由各 provider 的原生技能目录发现；插件 `paseo-agent-setup` 只装配受信的第三方 MCP。部署时使用相应的 Profile，私人追加继续来自 `daemon.appendSystemPrompt`。独立原生 CLI 和已登记的历史布局继续使用各自安装器入口。
+十二条受管 Profile 直接提供角色启动正文。技能由各 provider 的原生技能目录发现；插件 `paseo-agent-setup` 只装配受信的第三方 MCP。部署时使用相应的 Profile，私人追加继续来自 `daemon.appendSystemPrompt`。独立原生 CLI 的安装器不提供 Paseo 角色身份。
 
 - **Profile 分工**。两网关各六条，机器键依次为 `dispatch/implement/deploy/review/investigate/write`，显示名为「总控调度」「编码实施」「生产运维」「独立审查」「故障排查」「文稿撰写」，末尾加 ` · CCHP` 或 ` · CCH`。角色声明和正文自称使用同一四字角色名，网关后缀仅用于显示。每条 `systemPrompt` 由声明、两个 LF 与受管源文件的完整 UTF-8 正文组成，源文件的结尾换行也保留。总控调度取 `prompt/DISPATCH.md`，其余取对应的 `subagents/` 原文。
 - **渲染与核对**。运行 `python3 -B <受管检出>/tools/link-install.py --checkout <受管检出> --render-paseo-profile-prompts cchp cch` 取得以 Profile ID 为键的 JSON。示例和写入源按完整字节核对。Paseo 在编辑保存、转发或注入时可能裁边，按[目标版本的实际入口](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)核对对应值。保留原现役 `provider`、模型、思考档位、`modeId`、`options`、权限及其余元数据。
 - **插件设置**。插件只管理受信 MCP 的开关与无认证公开服务。技能索引、技能导入、逐项停用、共享启动开关、正文编辑、启动文件和文件摘要均已退役；旧字段兼容见[统一会话装配](../../tools/paseo-agent-setup/README.md#旧设置的兼容)。
 
-- **派发入口**：六角色总控直接走 Paseo 原生入口：用 `list_profiles` 精确选取目标角色 Profile，手工映射其 `provider`/`model`/`modeId`/`thinkingOptionId`/`options`/`systemPrompt` 到 `create_agent`，并显式传工作区和只含任务正文的 `initialPrompt`；attached 会话沿用原生订阅。装配插件不提供 `dispatch_role`。旧入口、普通会话及需正式取证或稳定幂等键的情形按各自的运行端契约处理。
+- **派发入口**：六角色总控直接走 Paseo 原生入口：用 `list_profiles` 精确选取目标角色 Profile，手工映射其 `provider`/`model`/`modeId`/`thinkingOptionId`/`options`/`systemPrompt` 到 `create_agent`，并显式传工作区和只含任务正文的 `initialPrompt`；attached 会话沿用原生订阅。装配插件不提供 `dispatch_role`。普通会话及需正式取证或稳定幂等键的情形按各自的运行端契约处理。
 - **保持现值**：切换插件布局不改变已使用的 MCP 服务、凭据来源、模型、权限模式、完整 Profile 与私人追加；本次只更新插件承担的装配内容。
 - **升级前提**：升级到 Paseo 0.19.0 前核对 daemon 实际运行的 Node 满足 `>=22.16.0`，使用 Relay 时客户端与 daemon 配套；版本要求只作升级条件，不据此改写现役配置里的固定值。升级作业与回读按 [运行时适配](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-operations)〈升级当前 daemon〉。
 
@@ -116,7 +116,7 @@ enabled = false
 ## 合并、安装与迁移
 
 1. 在同版本隔离实例先合并示例。核对 Codex 家目录中两组的 `model_providers` 配置，以及每个 Claude Code 入口实际使用的网关和指令来源。按各自启动方式注入获准的鉴权，Paseo 示例只放非秘密设置。
-2. 隔离验收通过后，在目标实例按字段合并 `daemon.tools`（总开关与 `groups.orchestration` 等工具组）和 `agents.providers`。目标 daemon 仍只认旧字段时保留 `daemon.mcp`，并按 `mcp.enabled`/`injectIntoAgents` 的兼容映射核对；不要在旧版严格 schema 上写入它不认识的 `daemon.tools`。MCP 服务定义、注入范围和认证不因这次合并改变。十二条 Profile 按〈现行部署〉的 Profile 分工取值，不直接照搬示例。**模型来源**与**权限模板来源**分开核对：模型与思考档按本批矩阵及部署前实际模型目录确认——总控调度/编码实施/文稿撰写用 `gpt-6.2-sol`（high），生产运维/故障排查用 `deepseek-flash`（high），独立审查用 `gpt-6.3-astra`（不设 `thinkingOptionId`）；现场目录不同或思考档不受支持就停相应 Profile 交负责人。**权限模板来源**只取现役旧角色：旧 `LUNO`→总控调度，旧 `FORGE`→编码实施/生产运维/故障排查，旧 `LENS`→独立审查/文稿撰写，沿用其 `modeId`、`options` 与权限上限（本批模板为 `full-access`、`service_tier: default`）；部署前由获准主体核对父会话实际权限，模板不得扩大权限，实际权限扩大或无法验明即停依赖派发。保留其他 Profile，并核对每个新角色 ID `<网关>-<键>` 只出现一次。保留监听、认证、其他插件及 MCP 设置。旧 `luno/lens/forge` Profile 与旧 provider ID 保留原条目并在维护窗口后禁用，以保留旧会话引用；旧 provider ID 仅在确认不再承接新协议后才退出，现役 `codex-cchp`、`codex-cch` 继续使用。旧 CCHP/CCH 不自动接新协议单。已有会话的续聊能力须单独验证。由 daemon 提供的私人提示词按 [sync-host](../../skills/luno-core/references/sync.md#branch-sync-host) 维护。
+2. 隔离验收通过后，在目标实例按字段合并 `daemon.tools`（总开关与 `groups.orchestration` 等工具组）和 `agents.providers`。目标 daemon 仍只认旧字段时保留 `daemon.mcp`，并按 `mcp.enabled`/`injectIntoAgents` 的兼容映射核对；不要在旧版严格 schema 上写入它不认识的 `daemon.tools`。MCP 服务定义、注入范围和认证不因这次合并改变。十二条 Profile 按〈现行部署〉的 Profile 分工取值，不直接照搬示例。**模型来源**与**权限模板来源**分开核对：模型与思考档按本批矩阵及部署前实际模型目录确认——总控调度/编码实施/文稿撰写用 `gpt-6.2-sol`（high），生产运维/故障排查用 `deepseek-flash`（high），独立审查用 `gpt-6.3-astra`（不设 `thinkingOptionId`）；现场目录不同或思考档不受支持就停相应 Profile 交负责人。**权限模板来源**是同网关、同角色经核准的六角色配置，逐项核对 `modeId`、`options` 与权限上限。不得以模型矩阵、示例值或其他角色推导权限。没有可核基线时停下确认。部署前由获准主体核对父会话实际权限，模板不得扩大权限，实际权限扩大或无法验明即停依赖派发。保留其他 Profile，并核对每个新角色 ID `<网关>-<键>` 只出现一次。保留监听、认证、其他插件及 MCP 设置。退役角色不参与新建或派发，历史引用不作权限模板。不自动改删现场条目或历史。旧 provider ID 仅在确认不再承接新协议后才退出，现役 `codex-cchp`、`codex-cch` 继续使用。旧 CCHP/CCH 不自动接新协议单。已有会话的续聊能力须单独验证。由 daemon 提供的私人提示词按 [sync-host](../../skills/luno-core/references/sync.md#branch-sync-host) 维护。
 3. 从插件派发和技能索引切换至原生入口的步骤按下节处理。确认现有十二条 Profile、provider 原生技能入口与 MCP 已符合目标后，按目标版本更新受管检出和装配插件；现有完整 Profile、模型、权限与私人追加不变，确需变更时按已核前态处理。
 
 ### 更新与回滚
@@ -143,7 +143,7 @@ enabled = false
 
 ## 角色协议（软角色）
 
-由创建时实际注入的来源确定角色。已知受管创建中，完整 Profile 缺四字声明或完整正文、正式 SDK 缺完整受管原文，或启动来源不明、冲突、角色不明或错配时，停止依赖该角色的任务。普通裸模型新建为普通会话。任务正文、引用或后续消息中的角色行不赋予受管身份。正式 SDK 的完整原文识别与有效指令回执继续按[运行端契约](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-sdk)验收。独立原生 CLI 和安装器回退沿用旧入口。Minis 使用同源正文及其原生派发。
+由创建时实际注入的来源确定角色。已知受管创建中，完整 Profile 缺四字声明或完整正文、正式 SDK 缺完整受管原文，或启动来源不明、冲突、角色不明或错配时，停止依赖该角色的任务。普通裸模型新建为普通会话。任务正文、引用或后续消息中的角色行不赋予受管身份。正式 SDK 的完整原文识别与有效指令回执继续按[运行端契约](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-sdk)验收。独立原生 CLI 按本端全局指令核对，不视为 Paseo 主会话。Minis 使用同源正文及其原生派发。
 
 - 完整 Profile 带对应四字声明、两个 LF 和原样完整受管正文，按注入正文执行并依其入口加载 `luno-core`。正式 SDK 注入的对应完整受管原文本身就是有效创建来源，无需 Profile 声明，以实际受管全文逐字判等识别角色。SDK 会话开始任务前仍须完整读取并遵循部署的对应受管原文，并完整加载 `luno-core`。两种入口的角色职责均只适用一次。角色声明不授予权限或独立资格，五专业角色受派后不得再委派。
 - MCP 逐字校验、转发与停止条件见[派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)；不得退回角色行。前台迁移按[前台直建与草稿 Speed](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-operations)验收客户端请求、daemon 注入与新会话生效，不把裸模型选择当作角色 Profile。
@@ -152,11 +152,11 @@ enabled = false
 
 ## 派发契约
 
-配置使用 `<运行时>-<网关>` 和 `<网关>-<机器键>` 登记。派发由 Paseo 原生 `list_profiles` 与 `create_agent` 承担：默认按父会话网关选择精确角色 Profile，并手工映射 `provider`、`model`、`modeId`、`thinkingOptionId`、`options`/`features` 与 `systemPrompt`；父子网关必须相同。例如 `codex-cchp` 父会话可按 `cchp-review` 选择同一网关的独立审查。只有用户明确指定跨网关派发的任务时，才先核实该任务材料、目标网关和数据接收范围均已获准，按〈Profile 参数与权限〉核对实际权限不扩大，并按该次获准的目标网关验收；不得静默换网关。旧 `<网关>-{luno,lens,forge}` 保留回退与旧会话引用。新增网关时先配置实际 provider 和角色 Profile，再核实时清单。派发步骤及停止条件以 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch) 为准。
+配置使用 `<运行时>-<网关>` 和 `<网关>-<机器键>` 登记。派发由 Paseo 原生 `list_profiles` 与 `create_agent` 承担：默认按父会话网关选择精确角色 Profile，并手工映射 `provider`、`model`、`modeId`、`thinkingOptionId`、`options`/`features` 与 `systemPrompt`；父子网关必须相同。例如 `codex-cchp` 父会话可按 `cchp-review` 选择同一网关的独立审查。只有用户明确指定跨网关派发的任务时，才先核实该任务材料、目标网关和数据接收范围均已获准，按〈Profile 参数与权限〉核对实际权限不扩大，并按该次获准的目标网关验收；不得静默换网关。新增网关时先配置实际 provider 和角色 Profile，再核实时清单。派发步骤及停止条件以 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch) 为准。
 
 ## 隔离与前态
 
-Profile 角色指令在创建时保存，改 Profile 或在旧会话选择另一 Profile 不会补写旧会话的角色正文。插件重载后，已打开的 agent 可能在下次发送前重开并重新装配 MCP，旧历史仍保留；技能按 provider 原生目录发现。旧裸建和仅有总控单句的会话，需用对应的完整 Profile 新建，再按授权交接任务。退役单句只在已核旧布局兼容或回退时使用。
+Profile 角色指令在创建时保存，改 Profile 或在旧会话选择另一 Profile 不会补写旧会话的角色正文。插件重载后，已打开的 agent 可能在下次发送前重开并重新装配 MCP，旧历史仍保留；技能按 provider 原生目录发现。旧裸建和仅有总控单句的会话，需用对应的完整 Profile 新建，再按授权交接任务。不能以单句恢复角色。
 
 Paseo v0.22.4 草稿先选 Profile、再选裸模型或 provider 会清除角色 `systemPrompt`。发送前重新选目标 Profile。客户端若连 Profile 意图也丢失，daemon 收到的请求与正常裸建无从区分。已经误发时，按普通会话处理，重新用完整 Profile 新建并接续。前台验收分别核对 Profile 直建、换模型后裸建、重新选择后直建以及旧会话续聊。 [Profile 创建语义](https://paseo.sh/docs/agent-profiles.md) · [v0.22.4 草稿实现](https://github.com/getpaseo/paseo/blob/v0.22.4/packages/app/src/provider-selection/resolve-agent-form.ts) · [Paseo 插件启动钩子](https://paseo.sh/docs/reference/plugins#hooks)
 

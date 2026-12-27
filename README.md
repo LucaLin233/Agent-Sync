@@ -1,6 +1,6 @@
 # Agent-Sync
 
-Agent-Sync 管理总控调度（旧 LUNO）及六角色提示词、技能与子代理，并提供 Minis 验收工具、宿主端安装器和 Paseo 工具箱。Paseo、Minis 与已授权宿主 CLI 是运行端，记忆各端自持。部署状态以各端实际回读为准。
+Agent-Sync 管理六角色提示词、技能与子代理，并提供 Minis 验收工具、宿主端安装器和 Paseo 工具箱。Paseo、Minis 与已授权宿主 CLI 是运行端，记忆各端自持。部署状态以各端实际回读为准。
 
 ## 入口与许可
 
@@ -173,12 +173,12 @@ python3 -B tools/paseo-query.py \
 python3 -B tools/link-install.py --render-minis-role-prompts
 ```
 
-1. 切换前记录旧 SOUL 字段与文件、助理实际 ID 和启停状态、模型分组、技能版本及恢复来源。暂停新任务和派发。在 Minis 确认 App 的有效字段与正文长度要求，按四字名称准备五个新助理，回读 App 生成的实际 ID。将各 `body` 写入对应 `instructions`，将 `dispatch.body` 写入 `soul.body` 与 SOUL 文件正文，保留现场 SOUL frontmatter。技能取同一受审版本的 `skills/`。
-2. 暂未登记的新布局可用现有验收器加 `--six-role-ids <本地文件>` 核对。该文件是五个 `subagents/角色源文件.md` 路径到实际 App UUID 的 JSON 对象，源文件用上文所列五个实际仓库路径。配合同一受审提交和 `--projection` 验证六个生效字段和 SOUL 文件，可加 `--object <技能 ID>` 同核技能包。该入口按新布局选取六字段，旧布局单独按原登记验收。字段投影留在 Minis。完成字段核对后，在新总控会话用原生 `subagent_task` 核对各角色可见、技能实际加载、任务仅投递一次及原生回包。
-3. 现场通过后，将 `tools/sync-targets.json` 的 SOUL 生效字段及文件归属从 `prompt/LUNO.md` 移至 `prompt/DISPATCH.md`，按真实 App UUID 登记五个对应的 `subagents.<UUID>.instructions` 并标为 `present:true`。旧入口按实际退役状态登记，保留旧配置的可恢复副本。以更新登记后的提交用普通 `--object` 复核 SOUL、五助理和在用技能。新布局验收通过后开放，保留回退入口。
-4. 任一步失败时维持暂停。先停用新助理，恢复原 SOUL 字段与文件、原助理配置与启停状态及原技能版本。已更新登记时按恢复后的真实布局回读登记。以切换前版本验证旧 SOUL、旧助理和技能包，再用本端原生派发验证角色和回包后恢复新建。实际启动、等待和回包见 [Minis 运行端适配](skills/luno-platform/references/runtime-minis.md#派发通道)。
+1. 暂停新任务和派发。按 `tools/sync-targets.json` 逐项核对 SOUL 生效字段与文件、五个助理的实际 UUID、四字名称与启停状态、模型分组、权限、技能版本及可恢复前态。登记不证明已部署。实际绑定不符、仍依赖退役角色或未能确认时停下核实，不替换 ID、不批量重建助理。
+2. 在 Minis 核实 App 有效字段、长度及尾换行契约。在授权内只更新变化项：五个专业角色的 `body` 各自对应已登记的 `instructions`，`dispatch.body` 对应 `soul.body` 和 SOUL 文件正文，保留现场 frontmatter。技能取同一已合并版本。
+3. 写前用可证前态提交，写后用合并提交，分别用下节验收器的 `--object` 逐项指定上列六个源文件路径和变化技能 ID，配合当次 `--projection` 核对六个生效字段、SOUL 文件和技能。投影留在 Minis。`--six-role-ids` 只支持六项尚未登记到 Minis 时的只读核验，不适用于已有绑定，不得覆盖登记。用新总控会话和原生 `subagent_task` 核对每个专业角色可见、身份与权限、技能加载、任务仅投递一次及实际回包，全部通过再开放。
+4. 失败维持暂停。在授权内只恢复已改对象到已核的完整前态，逐项重验 SOUL、助理配置与启停状态、技能、派发及回包。无法证明角色仍符合现行要求时不恢复派发。启动、等待和回包见 [Minis 运行端适配](skills/luno-platform/references/runtime-minis.md#派发通道)。
 
-Minis 内置 General 提供通用执行兜底，正文见 [General 提示词](subagents/minis-general-fallback.md)。按本端名册中的 `builtin.general` 核对身份，只对 `subagents.general.instructions` 做源头投影。用下节验收器和对应提交运行 `--object subagents/minis-general-fallback.md --projection <投影文件>`，写前、写后分别回读该字段并比较正文。字段判等后，实际使用仍须核对原生回执中的 General 身份。
+Minis 内置 General 不是受管角色，不能替代专业角色，正文见 [General 提示词](subagents/minis-general-fallback.md)。按本端名册中的 `builtin.general` 核对身份，只对 `subagents.general.instructions` 做源头投影。用下节验收器和对应提交运行 `--object subagents/minis-general-fallback.md --projection <投影文件>`，写前、写后分别回读该字段并比较正文。字段判等不证明六角色派发可用。
 
 ## Minis 本端只读验收
 
@@ -309,7 +309,7 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 2. **隔离原版实例**：在独立 npm `<prefix>` 安装与目标 daemon 同版本的 `@getpaseo/cli` 和 `@getpaseo/server`，回读两者版本一致，按[隔离与前态](platforms/paseo/README.md#隔离与前态)启动隔离 daemon，不切换 systemd。配置示例曾在 Paseo 0.17.4 核验，目标版本仍须实测。
 3. **受管检出**：以运行用户 `git clone https://github.com/LucaLin233/Agent-Sync.git <checkout>`；之后只快进到已合并的 main（升级失败时的回退见第 10 步），不在其中编辑。
 4. **私人追加提示词来源**：按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 第 2 步准备本机私人输入，缺失则预检失败、零写。选用 daemon 字段时无需该文件，见下文〈Codex 私人追加来源〉；插件模式跳过本步。宿主日志见[宿主端经验日志](skills/luno-platform/references/runtime-host.md#branch-host-memory)。
-5. **安装与核对**（安装器布局）：以运行用户执行 `python3 -B <checkout>/tools/link-install.py --checkout <checkout> --home <home> --ends codex`。现行插件布局跳过本步，不要用它重建 `AGENTS.md` 或原生角色注册。使用 daemon 字段作为私人追加来源时再加 `--codex-global-source paseo-append-system-prompt`。先用默认模式看计划，再加 `--apply` 应用，最后用 `--check` 回读。示例的十二条 Codex Profile 共用配置中的主 Codex 家目录。既有角色家目录中的会话和登录态由原安装保留。安装器只处理受管入口，遇到占位、非受管软链或 `AGENTS.override.md` 时会停止。中断残留见报告的 `residue`，需核对归属后再处理。
+5. **安装与核对**（安装器布局）：以运行用户执行 `python3 -B <checkout>/tools/link-install.py --checkout <checkout> --home <home> --ends codex`。现行插件布局跳过本步，不要用它重建 `AGENTS.md` 或原生角色注册。使用 daemon 字段作为私人追加来源时再加 `--codex-global-source paseo-append-system-prompt`。先用默认模式看计划，再加 `--apply` 应用，最后用 `--check` 回读。示例的十二条 Codex Profile 共用配置中的主 Codex 家目录。原有会话和登录态不变。安装器只处理受管入口，遇到占位、非受管软链或 `AGENTS.override.md` 时会停止。中断残留见报告的 `residue`，需核对归属后再处理。
 6. **登录**：在主 Codex 家目录中配置两个网关。Claude Code 的家目录与鉴权按各 provider 的实际启动参数配置，家目录布局见 [Paseo 官方原版部署](platforms/paseo/README.md#家目录布局)。使用 `env_key` 的上游沿用获准的环境注入，使用登录态时以运行用户执行 `codex login`。
 7. **paseo 配置**：provider、Profile、`daemon.tools`（旧版 daemon 用兼容字段 `daemon.mcp`）和 `daemon.appendSystemPrompt` 的合并与回读步骤只在 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式) 维护，本节不重复；安装器布局同样保留现役 `provider`、模型、模式和 MCP，不整表覆盖。合并后按安装版支持的入口运行 `paseo reload`，Relay 只在需要手机经 Relay 连接时另运行 `paseo daemon pair --relay`。仓库根的 `paseo.json` 提供 worktree 初始化检查，以及 `smoke`、`select` 两个测试脚本。
 8. **隔离实例验收**：安装器布局在隔离实例上确认技能可以列出，并按 [现行部署的现场验收](platforms/paseo/README.md#现行部署插件模式) 核对 Profile、角色声明与运行时入口；此步不动现役 systemd。插件布局的验收同样按该节执行。
@@ -342,23 +342,23 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 - 回退（升级失败或中断）：`CO reset --keep <旧版>`，再运行 `LI --apply --previous <新版>` 与 `LI --check`，清理新版独有的受管入口并恢复旧版的生成文件。这条只用于已核两版都有宿主端登记（旧版 `tools/sync-targets.json` 里已有 `codex`、`paseo` 端条目）、安装器 blob 相同且共有公开软链目标一致的同布局恢复；不满足这些前提时按上文相应条停在报告并先核实际检出与前态，不把首装撤回用于既有安装。
    - 首次安装的撤回：旧基线里还没有宿主端登记、也没有 `tools/link-install.py` 时，`--previous <旧版>` 表达不出任何退役项，安装器不会删除新版装上的文件，此时直接回退会留下新装与旧基线混合的状态。安全默认是保留新版安装器与已装入口，不撤回；确需撤回时，只按本次 `--apply` 报告 `created` 里 `state=create` 的项逐项核对归属：源链接按登记推导出的精确 target 核，生成文件按仍指向它的公开软链核（生成文件须同 UID、0600 且仍被对应公开软链指向，软链须指向本次生成文件）后删除这些项（先全部核完再删，生成文件在指向它的公开软链仍在时删除；源链接与生成文件分开核），`~/.luno/generated/`、`~/.luno/homes/*`、`~/.luno/memory/GLOBAL.md`、settings 与登录态一律保留；项数或归属对不上就停下交你处理，不删目录、不整目录删除；报告缺失、`created` 为空（例如刚成功的重跑）或无法区分是否本次新增时，只停不删，不拿计划项或前态已有的受管项充当本次新增。
 
-### Codex 私人追加来源与角色启动段（可选）
+### Codex 私人追加来源与独立 CLI 启动
 
-默认的 `codex-main` 仍生成 `prompt/LUNO.md` 原文、一个 LF 和本机私人输入；其他端不变。只选 Codex 单端时，可显式加 `--codex-global-source paseo-append-system-prompt`：`AGENTS.md` 由受管生成入口渲染，私人追加提示词改由指定 Paseo daemon 的 `daemon.appendSystemPrompt` 提供。该选项只接受 `--ends codex`；默认同时选择 `codex`、`paseo` 时，不接受此私人追加来源选项。私人字段的授权、切换、写后字节回读、实际加载验收、全部接收端覆盖及恢复按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host)；该字段由用户在指定 daemon 维护，不要求从 Minis 同步，也不自动反向同步。安装器只处理受管生成文件，不读写该字段。
+默认的 `codex-main` 生成 `prompt/DISPATCH.md` 原文、一个 LF 和本机私人输入。只选 Codex 单端时，可显式加 `--codex-global-source paseo-append-system-prompt`：`AGENTS.md` 由受管生成入口渲染，私人追加提示词改由指定 Paseo daemon 的 `daemon.appendSystemPrompt` 提供。该选项只接受 `--ends codex`；默认同时选择 `codex`、`paseo` 时，不接受此私人追加来源选项。私人字段的授权、切换、写后字节回读、实际加载验收、全部接收端覆盖及恢复按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host)；该字段由用户在指定 daemon 维护，不要求从 Minis 同步，也不自动反向同步。安装器只处理受管生成文件，不读写该字段。
 
-启用该模式时，安装器在 `prompt/LUNO.md` 前加旧角色启动段，并改写唯一的「你是 LUNO，」行首为「仅当前会话角色为 LUNO 时适用本段。你」。Claude 端的 `claude-main` 生成同一段。先认创建声明，无声明时兼容首条精确旧角色行，缺省 LUNO。角色路径取同一受管检出的 `subagents/LENS.md` 与 `subagents/FORGE.md`。旧登记开关 `paseoRoleStartup`、`paseoProfileRoleStartup` 与 `paseoProfileRoleBody` 已退休。旧受管源文件、其他模式的渲染字节和独立原生 CLI 入口保持原样。私人追加仅由 `daemon.appendSystemPrompt` 提供。若独立原生 CLI 与 daemon 共用实际 `CODEX_HOME`，切换前核各入口的实际加载。角色加载、冲突和逐字验收按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 第 3 步。现行 Paseo 的完整 Profile 见下文。
+外置模式的 `codex-main` 与可选的 `claude-main` 只输出 `prompt/DISPATCH.md` 原始字节，不内嵌私人内容。独立 CLI 不接收 daemon 私人字段。总控职责只适用于已核实的独立主入口，不据此承担 Paseo 的记忆与状态义务。共用实际 `CODEX_HOME` 或 `CLAUDE_CONFIG_DIR` 时分验各自的指令来源、继承与遮蔽。Paseo 只按创建信道识别角色，原生子代理不继承总控身份，单句声明、首条任务或无角色来源均不授予角色。冲突或无法核实时停止依赖步骤。详见 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 第 3 步。
 
-#### A→B：先兼容安装器，再启用登记（历史安装器路径）
+#### 角色入口退役时的升级与回退
 
-这是 Profile 创建时角色声明的历史安装器迁移：A 为 [`ffa24ef`](https://github.com/LucaLin233/Agent-Sync/commit/ffa24ef8cd69974da6bfbf2da98eebccaf3eb445)，只发布兼容安装器与测试；B 为 [`0d24f94`](https://github.com/LucaLin233/Agent-Sync/commit/0d24f94078754d37c09cab51a9242752a7d37ea9)，在两处生成端启用 `paseoProfileRoleStartup` 登记，并给公开示例配置的六条 Profile 各写一句公开声明；两版 `tools/link-install.py` blob 相同。现行插件布局不重复这一步。只有仍按安装器管理、现场停在 A 之前或 A 与 B 之间的独立原生 CLI，或需回退到 A、B 之一时才适用；此时按 [B 版 README 第 223–230 行的完整步骤](https://github.com/LucaLin233/Agent-Sync/blob/0d24f94078754d37c09cab51a9242752a7d37ea9/README.md?plain=1#L223-L230)（离线用 `git show 0d24f94078754d37c09cab51a9242752a7d37ea9:README.md` 同段）执行：旧→A 只读准入、A→B 逐套预检与应用、字段回读与新会话验收、成组回退。其中私人字段只回读 `daemon.appendSystemPrompt` 的保存字节和加载状态，不发起该字段的跨端同步，也不假定有写入授权，边界以现行 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 为准。固定启用版本的生成字节与三组开关均为 `true` 的旧版相同；现场仍停在任一开关为 `false` 的版本时，须先按上述步骤到达三组开关全开的版本，再按 `installer_changed` 路径升级，不能直接跨到固定启用版本。
+受管检出切换前，按实际用途清点所有共用套，逐套用原版检查。核对指令生效路径、注册指向、生成文件和链接是否仍依赖待退役源；同时改变安装器与受管树的版本不能走同布局升级或跨安装器只读放行。按已审迁移方案在维护窗口逐项切换与回读，未核实迁移、恢复来源或授权前不快进。只凭文件名、权限或内容相同不能认定接管。以原登记、可核安装记录、链接目标和前态字节证明受管归属；用户自管注册、未证归属的同名文件及独有修改不得接管。移除仓库登记不自动覆盖或删除现场配置、角色文件、链接或目录。失败保持暂停，按各自版本恢复已获准且前态可证的变化项，重核全部共用套及实际加载；不得跨安装器强行应用、重启退役角色或从历史会话恢复私人内容。
 
 ## 独立原生 Codex（0.170.0）
 
-此模式不迁移 paseo、会话或登录态，沿用原有秘密、审批和角色分工。旧主提示词源仍是 `prompt/LUNO.md`，LENS/FORGE 原文仍在受管检出 `subagents/`；现行 Paseo 六角色源为 `prompt/DISPATCH.md` 与 `subagents/{IMPLEMENT,DEPLOY,REVIEW,INVESTIGATE,WRITE}.md`，旧文件不删除。保留原文不等于独立 Codex 已具备角色派发。MCP 非秘密配置可另按目标支持的现有接口预置；服务凭据独立授权，缺失不阻塞无依赖的提示词安装。本安装器不配置 MCP、不注入任何凭据，也不请求模型。
+此模式不迁移 paseo、会话或登录态，沿用原有秘密、审批和角色分工。主入口采用 `prompt/DISPATCH.md`。生成文件不证明独立 CLI 已具备角色派发能力。MCP 非秘密配置可另按目标支持的现有接口预置；服务凭据独立授权，缺失不阻塞无依赖的提示词安装。本安装器不配置 MCP、不注入任何凭据，也不请求模型。
 
-`--home` 是已存在的受管安装根，不改变进程 HOME。`--ends` 只选择登记端；省略时处理 `codex` 和 `paseo` 两端。`--codex-home` 仅允许与 `--ends codex` 合用，且须是安装根内的绝对目录：把登记 Codex 的全局入口映射到该目录的 `AGENTS.md`，把技能入口映射到该目录的 `skills/<名称>`；生成物和本机私人输入仍在安装根的 `.luno/` 布局中。登记对象、源文件与默认模板不变，不新增同步对象或私有实例登记。
+`--home` 是已存在的受管安装根，不改变进程 HOME。`--ends` 只选择登记端；省略时仍选择 `codex` 和 `paseo` 两端，只处理登记为存在的落点。`paseo` 安装槽不再创建退役角色家目录及其链接，不代替现役 provider 的技能发现。`--codex-home` 仅允许与 `--ends codex` 合用，且须是安装根内的绝对目录：把登记 Codex 的全局入口映射到该目录的 `AGENTS.md`，把技能入口映射到该目录的 `skills/<名称>`；生成物和本机私人输入仍在安装根的 `.luno/` 布局中。重定位不新增同步对象或私有实例登记。
 
-**Claude Code 端（可选）**：`--ends claude --claude-home <CLAUDE_CONFIG_DIR>` 把登记的 Claude Code 入口映射到该配置目录：`CLAUDE.md` 由 renderer `claude-main` 生成（角色启动段加 `prompt/LUNO.md`，固定识别创建时角色声明与 Profile 完整形态，没有声明时保留首条精确角色行，不内嵌私人追加提示词，后者仍由 daemon 的 `daemon.appendSystemPrompt` 提供；Claude 与 Codex 共用同一套角色 Profile 和同一启动段，不按运行时另复制一份 Profile；直接选 provider 时仍默认 LUNO），`skills/<技能名>` 软链到受管检出。该端默认不处理；`--ends` 须只含 `claude`，`--claude-home` 须是安装根内的绝对目录且不得落在安装根的 `.luno` 之内，不与 `--codex-home` 或 `--codex-global-source` 合用。登记缺 `claude` 键按缺位处理，不影响其余两端的严格校验。该端引入分两步：先合并安装器，沿 `--check-installer-upgrade` 准入并快进受管检出；再合并登记与规则正文，按同一安装器的 `--preflight`、`--apply --previous` 与 `--check` 升级，最后对 claude 端单独执行 `--apply` 与 `--check`。Claude 端的安装布局取值见 `skills/luno-platform/references/runtime-claude.md`〔分支 claude-install〕。
+**Claude Code 端（可选）**：`--ends claude --claude-home <CLAUDE_CONFIG_DIR>` 把登记的 Claude Code 入口映射到该配置目录：`CLAUDE.md` 由 renderer `claude-main` 生成（仅总控调度原文），`skills/<技能名>` 软链到受管检出。该端默认不处理；`--ends` 须只含 `claude`，`--claude-home` 须是安装根内的绝对目录且不得落在安装根的 `.luno` 之内，不与 `--codex-home` 或 `--codex-global-source` 合用。登记缺 `claude` 键按缺位处理，不影响其余两端的严格校验。Claude 端的安装布局取值见 `skills/luno-platform/references/runtime-claude.md`〔分支 claude-install〕。
 
 实际 HOME 下的 `.agents/skills` 不随 CODEX_HOME 改变。此模式明确采用 0.170.0 仍支持、但已弃用的 `$CODEX_HOME/skills` 兼容根，避免改 HOME 或建立根外链接；版本变化必须重核，不承诺未来继续支持。对应官方源码与指令优先级见 `skills/luno-platform/references/runtime-codex.md`。要采用其他根或改 HOME，另定方案，不由安装器自动迁移。
 
@@ -373,7 +373,7 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 本机私人输入更新需重新 apply/check；没有该输入的维护授权或完整前态时停依赖部分。新参数与旧安装器 blob 不同，所以既有宿主端安装跨到此安装器版本时，原有 `--preflight` / `--apply --previous` 会按 `installer_changed` 停止；不绕过该门禁，也不借原生首装迁移既有安装。首装撤回和同布局恢复沿用上节规则，必须保留本次 create 报告；更换安装根或 CODEX_HOME 不是已支持的原位升级。
 
-原生两角色（`subagents/LENS.md`、`subagents/FORGE.md`）的 Codex 落点是 `$CODEX_HOME/roles/{lens,forge}.toml`，由登记里的 `generated/codex-role` renderer 生成：`model`、`model_reasoning_effort`、`developer_instructions` 三键各一行，前者取该端登记的模型参数，后者是指令真源原文按 TOML basic string 转义的 UTF-8 字节（不 strip、不归一换行）。这两个文件**只在 `--ends codex --codex-home` 的显式布局启用**，默认两端布局不生成原生角色文件。注册（主 `config.toml` 的 `[agents.LENS]` / `[agents.FORGE]`，字段 `description`、`config_file`）和角色文件都是**只读前提**：plan/check 只核对，`--apply` 对相等文件仅 no-op，缺文件、缺注册、字段/类型/指向不符或正文漂移一律停止，不创建、不代修，没有首次接管记录也不把等字节的普通文件当成已接管。接管是零安装动作的检出升级：维护窗口内核 HEAD=旧版且干净，用旧版安装器自己的 `--check` 取投影，再用新版 `--check-native-role-adoption <新版> --adoption-blobs <旧blob>,<新blob>` 对同一实际根只读核对：绑定当前 HEAD=旧版、旧版为新版祖先、两版安装器 blob 与运行中的本工具字节哈希一致，并在独占临时目录执行旧版自己的 `--check`，把它的完整动作投影与新计划逐项比对（只准两个角色文件与已有目录的 match 增量，旧项缺失或改指即停）；不写文件、不 fetch、不切版本。角色 renderer 按 TOML basic string 转义生成三键，不另做生成物复核；注册只按已核现有布局逐行定位两个受管表，标准库 `tomllib` 只解码 `description`、`config_file` 的单行 basic string 值，不整份解码主 `config.toml`，因此需 **Python 3.11+**，随后只 ff-only 到新版并跑新版 `--check`。已经接管的同布局更新沿用 check→`--preflight`→ff→`--apply --previous`→check，只有现场旧文件全字节等于上一登记版本的渲染结果时才改写角色文件；失败按已记录版本回读角色文件、注册与共同入口，不反向跨 blob apply，也不删除文件。准入失败或中断时保留原检出与未写文件，不删除角色文件、不改注册；恢复只按已记录的旧/新两态各自原字节进行，第三态交负责人。
+独立 CLI 的受管派发默认走已核准的 Paseo。只有用户当次明确指定且独立 Codex CLI 已具备经核准的原生角色通道时，才按 [Codex 派发通道](skills/luno-platform/references/runtime-codex.md#派发通道) 核实对应六角色原文、实际角色、模型和权限后使用。安装器不生成或接管原生角色 TOML，不改主配置的注册；不得因角色缺失自动换模型、改权限或使用通用子代理替代。
 
 ## Paseo 角色 Profile
 

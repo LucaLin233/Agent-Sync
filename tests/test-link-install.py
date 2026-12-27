@@ -94,22 +94,12 @@ class InstallTest(unittest.TestCase):
             if obj["type"] != "skill":
                 continue
             name = obj["id"]
-            for destination in (f".agents/skills/{name}",
-                                f".luno/homes/lens-codex/skills/{name}",
-                                f".luno/homes/forge-codex/skills/{name}",
-                                f".luno/homes/lens-gdr/skills/{name}",
-                                f".luno/homes/forge-gdr/skills/{name}"):
-                self.assertEqual(os.readlink(self.home / destination), str(self.checkout / obj["source"]).rsplit("/", 1)[0])
-        codex = self.home / ".codex/AGENTS.md"
-        self.assertEqual(codex.read_bytes(), (self.checkout / "prompt/LUNO.md").read_bytes() + b"\n" + self.global_file.read_bytes())
-        for role in ("lens", "forge"):
-            for provider, entry in (("codex", "AGENTS.md"), ("gdr", "AGENTS.md")):
-                directory = self.home / f".luno/homes/{role}-{provider}"
-                self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
-                self.assertEqual(os.readlink(directory / entry), str(self.checkout / f"subagents/{role.upper()}.md"))
-                for name in ("auth.json", "config.toml", "settings.json", ".credentials.json"):
-                    self.assertFalse((directory / name).exists())
+            destination = f".agents/skills/{name}"
+            self.assertEqual(os.readlink(self.home / destination), str(self.checkout / obj["source"]).rsplit("/", 1)[0])
+        self.assertFalse((self.home / ".luno/homes").exists())
         self.assertFalse((self.home / ".codex/agents").exists())
+        codex = self.home / ".codex/AGENTS.md"
+        self.assertEqual(codex.read_bytes(), (self.checkout / "prompt/DISPATCH.md").read_bytes() + b"\n" + self.global_file.read_bytes())
         for artifact in (self.home / ".luno/generated").rglob("*.md"):
             self.assertEqual(stat.S_IMODE(artifact.stat().st_mode), 0o600)
 
@@ -119,7 +109,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.call("--check")[0], 1)
         self.assertEqual(self.call("--apply")[0], 0)
         self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(),
-                         (self.checkout / "prompt/LUNO.md").read_bytes() + b"\nnew private global\n\n")
+                         (self.checkout / "prompt/DISPATCH.md").read_bytes() + b"\nnew private global\n\n")
         self.assertEqual(self.call("--check")[0], 0)
 
     def test_missing_global_blocks_apply_before_any_writes(self):
@@ -161,18 +151,19 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.call("--apply")[0], 2)
         self.assertEqual(self.snapshot(), before)
 
-    def test_role_home_wrong_mode_or_owner_blocks_without_repair(self):
+    def test_retired_paseo_home_is_not_touched_or_created(self):
         role = self.home / ".luno/homes/lens-codex"
         role.mkdir(parents=True, mode=0o755)
+        (role / "AGENTS.md").write_bytes(b"legacy user file")
         before = self.snapshot()
-        self.assertEqual(self.call("--apply")[0], 2)
+        self.assertEqual(self.call("--apply")[0], 0)
         self.assertEqual(stat.S_IMODE(role.stat().st_mode), 0o755)
-        self.assertEqual(self.snapshot(), before)
-        role.chmod(0o700)
-        tree = INSTALL.HomeTree(self.home)
-        self.addCleanup(tree.close)
-        with patch.object(INSTALL.os, "geteuid", return_value=os.geteuid() + 1):
-            self.assertEqual(INSTALL.state({"kind": "directory", "path": role}, tree), "conflict")
+        self.assertEqual((role / "AGENTS.md").read_bytes(), b"legacy user file")
+        self.assertFalse((self.home / ".luno/homes/forge-codex").exists())
+        # 既有其他用户拥有的旧安装目录不在当前计划内，不因退役而删除或修改。
+        self.assertEqual({k:v for k,v in self.snapshot().items()
+                          if k.startswith(".luno/homes/")},
+                         {k:v for k,v in before.items() if k.startswith(".luno/homes/")})
 
     def test_codex_override_shadowing_is_reported_without_reading_or_overwriting(self):
         self.assertEqual(self.call("--apply")[0], 0)
@@ -193,7 +184,7 @@ class InstallTest(unittest.TestCase):
                     self.assertEqual(self.snapshot(), before)
                 override.unlink()
 
-    def test_global_and_legacy_parent_symlinks_are_rejected_before_reads(self):
+    def test_global_and_skill_parent_symlinks_are_rejected_before_reads(self):
         for relative in (".luno/memory", ".codex/skills", ".codex/skills/legacy"):
             with self.subTest(parent=relative):
                 path = self.home / relative
@@ -235,13 +226,14 @@ class InstallTest(unittest.TestCase):
         registry_file = self.checkout / "tools/sync-targets.json"
         new_registry = json.loads(registry_file.read_text())
         old_registry = json.loads(registry_file.read_text())
-        old_registry["objects"] = [o for o in old_registry["objects"] if o["id"] != "subagents/FORGE.md"]
+        old_registry["objects"] = [o for o in old_registry["objects"]
+                                   if not (o["type"] == "skill" and o["id"] == "luno-surge")]
         registry_file.write_text(json.dumps(old_registry))
         old = self.commit()
         self.assertEqual(self.call("--apply")[0], 0)
         baseline = self.snapshot()
         registry_file.write_text(json.dumps(new_registry))
-        prompt = self.checkout / "prompt/LUNO.md"
+        prompt = self.checkout / "prompt/DISPATCH.md"
         prompt.write_bytes(prompt.read_bytes() + b"\nNEW_VERSION\n")
         new = self.commit()
         self.git("checkout", "-q", old)
@@ -271,22 +263,22 @@ module.main(sys.argv[2:])
         proc = subprocess.run([sys.executable, "-B", str(script), str(TOOL), "--checkout", str(self.checkout),
                                "--apply", "--previous", old], env=self.env, capture_output=True, timeout=30)
         self.assertEqual(proc.returncode, 99, proc.stderr)
-        self.assertTrue((self.home / ".luno/homes/forge-codex/AGENTS.md").is_symlink())
+        self.assertTrue((self.home / ".agents/skills/luno-surge").is_symlink())
         artifact = self.home / ".luno/generated/codex/AGENTS.md"
         staging = artifact.with_name(".AGENTS.md.link-install.tmp")
         self.assertNotIn(b"NEW_VERSION", artifact.read_bytes())
         self.assertEqual(staging.read_bytes(), b"INTERRUPTED_PARTIAL_CONTENT")
-        login = self.home / ".luno/homes/forge-codex/auth.json"
+        login = self.home / ".codex/auth.json"
         login.write_bytes(b"SYNTH_LOGIN")
         login.chmod(0o600)
         self.git("checkout", "-q", old)
         rc, report = self.call("--apply", "--previous", new)
         self.assertEqual((rc, report["status"]), (0, "completed"), report["errors"])
-        self.assertFalse((self.home / ".luno/homes/forge-gdr/AGENTS.md").is_symlink())
+        self.assertFalse((self.home / ".luno/homes").exists())
+        self.assertFalse((self.home / ".agents/skills/luno-surge").is_symlink())
         # 归属不可证的暂存残留不清理，只报告：重跑与回退都不删它。
         self.assertIn(str(staging), report["residue"])
         self.assertEqual(staging.read_bytes(), b"INTERRUPTED_PARTIAL_CONTENT")
-        self.assertFalse((self.home / ".luno/homes/forge-codex/AGENTS.md").is_symlink())
         self.assertEqual(login.read_bytes(), b"SYNTH_LOGIN")
         self.assertEqual(self.call("--check")[0], 0)
         self.assertEqual(self.call("--apply", "--previous", new)[0], 0)
@@ -305,7 +297,7 @@ module.main(sys.argv[2:])
         old = self.git("rev-parse", "HEAD")
         registry_file = self.checkout / "tools/sync-targets.json"
         registry = json.loads(registry_file.read_text())
-        registry["objects"][0]["ends"]["codex"]["paths"].append("~/.codex/user.md")
+        next(o for o in registry["objects"] if o["id"] == "prompt/DISPATCH.md")["ends"]["codex"]["paths"].append("~/.codex/user.md")
         registry_file.write_text(json.dumps(registry))
         new = self.commit()
         self.git("checkout", "-q", old)
@@ -426,12 +418,14 @@ module.main(sys.argv[2:])
         report = json.loads(preflight.stdout)
         self.assertEqual((preflight.returncode, report["status"]), (2, "blocked"))
         self.assertIn("installer_changed", [e["code"] for e in report["errors"]])
-        for ends in ((), ("--ends", "paseo")):
-            with self.subTest(ends=ends):
-                rc, report = self.call("--check-installer-upgrade", new, *ends)
-                self.assertEqual((rc, report["status"], report["errors"]), (0, "match", []))
-                self.assertEqual((report["previousHead"], report["targetHead"]), (old, new))
-                self.assertEqual(self.snapshot(), baseline)
+        rc, report = self.call("--check-installer-upgrade", new)
+        self.assertEqual((rc, report["status"], report["errors"]), (0, "match", []))
+        self.assertEqual((report["previousHead"], report["targetHead"]), (old, new))
+        self.assertEqual(self.snapshot(), baseline)
+        rc, report = self.call("--check-installer-upgrade", new, "--ends", "paseo")
+        self.assertEqual((rc, report["status"]), (2, "blocked"), report)
+        self.assertEqual(report["errors"][0]["code"], "retired_paseo_end_empty_selection")
+        self.assertEqual(self.snapshot(), baseline)
         self.git("checkout", "-q", new)
         self.assertEqual(self.call("--check")[0], 0)
 
@@ -442,12 +436,10 @@ module.main(sys.argv[2:])
         registry = json.loads(registry_file.read_bytes())
         skill = next(obj for obj in registry["objects"]
                      if obj["type"] == "skill" and obj["ends"]["codex"]["present"])
-        skill["ends"]["codex"]["paths"].append("~/.codex/upgrade-extra.md")
+        skill["ends"]["codex"] = {"present": False}
         registry_file.write_text(json.dumps(registry, ensure_ascii=False, indent=2) + "\n")
         target = self.commit()
         self.git("checkout", "-q", old)
-        (self.home / ".codex/upgrade-extra.md").symlink_to(
-            str((self.checkout / skill["source"]).parent))
         before = self.snapshot()
         rc, report = self.call("--check-installer-upgrade", target)
         codes = [e["code"] for e in report["errors"]]
@@ -459,7 +451,7 @@ module.main(sys.argv[2:])
     def test_installer_upgrade_rejects_existing_override(self):
         old, new = self.upgrade_site()
         # 旧夹具是当前工具加注释，两版都带严格 override 检查；此处只核目标模式仍拒绝。
-        override = self.home / ".luno/homes/lens-gdr/AGENTS.override.md"
+        override = self.home / ".codex/AGENTS.override.md"
         override.write_bytes(b"USER OVERRIDE")
         before = self.snapshot()
         rc, report = self.call("--check-installer-upgrade", new)
@@ -467,8 +459,8 @@ module.main(sys.argv[2:])
         self.assertIn("agents_override_shadowing", [e["code"] for e in report["errors"]])
         self.assertEqual(self.snapshot(), before)
 
-    def test_registry_layout_change_stops_before_writes(self):
-        # 安装器相同，但登记把同一公开入口推导到别的目标，同样不算已证明的同布局。
+    def test_registry_source_change_stops_before_writes(self):
+        # 安装器相同，但登记把对象来源改成别的技能；写前守卫直接拒绝，不给退役预览。
         self.assertEqual(self.call("--apply")[0], 0)
         baseline = self.snapshot()
         old = self.git("rev-parse", "HEAD")
@@ -482,21 +474,28 @@ module.main(sys.argv[2:])
         self.git("checkout", "-q", old)
         rc, report = self.call("--preflight", new)
         self.assertEqual((rc, report["status"]), (2, "blocked"))
-        self.assertIn("layout_changed", [e["code"] for e in report["errors"]])
-        self.assertEqual(self.snapshot(), baseline)
+        self.assertIn("registry_source_mismatch", [e["code"] for e in report["errors"]])
+        self.assertEqual((report["retirements"], self.snapshot()), ([], baseline))
         self.git("checkout", "-q", new)
         rc, report = self.call("--apply", "--previous", old)
         self.assertEqual((rc, report["status"]), (2, "blocked"), report)
-        self.assertIn("layout_changed", [e["code"] for e in report["errors"]])
-        self.assertEqual(self.snapshot(), baseline)
+        self.assertIn("registry_source_mismatch", [e["code"] for e in report["errors"]])
+        self.assertEqual((report["retirements"], self.snapshot()), ([], baseline))
+
+    def test_compatibility_errors_still_rejects_changed_shared_link_target(self):
+        other_actions = [{"kind": "link", "path": self.home / "entry", "target": self.root / "old"}]
+        current_actions = [{"kind": "link", "path": self.home / "entry", "target": self.root / "new"}]
+        errors = INSTALL.compatibility_errors(
+            self.checkout, "HEAD", Path.read_bytes, other_actions, current_actions)
+        self.assertEqual(errors, [{"code": "layout_changed", "path": str(self.home / "entry")}])
 
     def test_preexisting_staging_items_are_reported_and_kept(self):
         # 历史遗留的链接与生成文件暂存项只报不删，也不跟随其内容。
         self.assertEqual(self.call("--apply")[0], 0)
         generated = self.home / ".luno/generated/codex/AGENTS.md"
-        link_dir = self.home / ".luno/homes/lens-codex"
+        link_dir = self.home / ".agents/skills"
         old_staging = generated.with_name(".AGENTS.md.link-install.tmp")
-        link_staging = link_dir / ".AGENTS.md.link-install.tmp.0123456789abcdef"
+        link_staging = link_dir / ".luno-core.link-install.tmp.0123456789abcdef"
         old_staging.write_bytes(b"OLD_GENERATED_RESIDUE")
         link_staging.symlink_to(self.home / ".codex/auth.json")
         before = self.snapshot()
@@ -546,14 +545,14 @@ module.main(sys.argv[2:])
         registry_file = self.checkout / "tools/sync-targets.json"
         registry = json.loads(registry_file.read_text())
         for obj in registry["objects"]:
-            if obj["id"] == "subagents/LENS.md":
-                obj["ends"]["paseo"] = {"present": False}
+            if obj["id"] == "luno-core":
+                obj["ends"]["codex"] = {"present": False}
         registry_file.write_text(json.dumps(registry))
         target = self.commit()
         registry = json.loads(registry_file.read_text())
         for obj in registry["objects"]:
-            if obj["id"] == "subagents/LENS.md":
-                obj["ends"].pop("codex", None)
+            if obj["id"] == "prompt/DISPATCH.md":
+                obj["ends"].pop("paseo", None)
         registry_file.write_text(json.dumps(registry))
         self.commit()
         rc, report = self.call("--preflight", target)
@@ -594,11 +593,8 @@ module.main(sys.argv[2:])
         registry_file = self.checkout / "tools/sync-targets.json"
         registry = json.loads(registry_file.read_text())
         for obj in registry["objects"]:
-            if obj["id"] == "subagents/LENS.md":
-                for end in ("codex", "paseo"):
-                    if end in obj["ends"]:
-                        obj["ends"].pop(end)
-                        break
+            if obj["id"] == "prompt/DISPATCH.md":
+                obj["ends"].pop("paseo")
         registry_file.write_text(json.dumps(registry))
         new = self.commit()
         self.git("checkout", "-q", old)
@@ -618,8 +614,8 @@ module.main(sys.argv[2:])
         registry_file = self.checkout / "tools/sync-targets.json"
         registry = json.loads(registry_file.read_text())
         for obj in registry["objects"]:
-            if obj["id"] == "subagents/LENS.md":
-                obj["ends"]["codex"] = {"present": "false", "kind": "link", "paths": []}
+            if obj["id"] == "prompt/DISPATCH.md":
+                obj["ends"]["paseo"] = {"present": "false", "kind": "link", "paths": []}
         registry_file.write_text(json.dumps(registry))
         rc, report = self.call("--apply")
         self.assertEqual((rc, report["status"]), (2, "blocked"), report)
@@ -648,6 +644,169 @@ module.main(sys.argv[2:])
         rc, report = self.call("--apply")
         self.assertEqual(rc, 0, report["errors"])
         self.assertEqual([(a["path"], a["state"]) for a in report["created"]], [(generated, "update")])
+
+    def test_single_retired_paseo_end_is_rejected_before_home_tree(self):
+        missing = self.root / "missing-home"
+        for mode in ((), ("--check",), ("--apply",)):
+            with self.subTest(mode=mode, home="missing"):
+                proc = subprocess.run(
+                    [sys.executable, "-B", str(TOOL), "--checkout", str(self.checkout),
+                     "--home", str(missing), "--ends", "paseo", *mode],
+                    env=self.env, capture_output=True, check=False, timeout=30)
+                self.assertEqual(proc.stderr, b"")
+                report = json.loads(proc.stdout)
+                self.assertEqual((proc.returncode, report["status"]), (2, "blocked"), report)
+                self.assertEqual(report["errors"][0]["code"], "retired_paseo_end_empty_selection")
+                self.assertFalse(missing.exists())
+        self.assertEqual(self.call("--apply")[0], 0)
+        before = self.snapshot()
+        for mode in ((), ("--check",), ("--apply",)):
+            with self.subTest(mode=mode, home="existing"):
+                rc, report = self.call("--ends", "paseo", *mode)
+                self.assertEqual((rc, report["status"]), (2, "blocked"), report)
+                self.assertEqual(report["errors"][0]["code"], "retired_paseo_end_empty_selection")
+                self.assertEqual((report.get("retirements", []), self.snapshot()), ([], before))
+
+    def test_registry_source_mismatch_blocks_before_reading_source_without_retirement_preview(self):
+        self.assertEqual(self.call("--apply")[0], 0)
+        baseline = self.snapshot()
+        good = self.git("rev-parse", "HEAD")
+        registry_file = self.checkout / "tools/sync-targets.json"
+        registry = json.loads(registry_file.read_text())
+        next(o for o in registry["objects"] if o["id"] == "luno-core")["source"] = "skills/luno-ops/SKILL.md"
+        registry_file.write_text(json.dumps(registry))
+        bad = self.commit()
+        # 预检：错源必须由写前守卫拒绝，不给退役预览，切换前现场零写。
+        self.git("checkout", "-q", good)
+        rc, report = self.call("--preflight", bad)
+        self.assertEqual((rc, report["status"]), (2, "blocked"), report)
+        self.assertIn("registry_source_mismatch", [e["code"] for e in report["errors"]])
+        self.assertEqual((report["retirements"], self.snapshot()), ([], baseline))
+        # 当前检出直接计划/检查/应用同样零写且无退役预览。
+        self.git("checkout", "-q", bad)
+        for mode in ((), ("--check",), ("--apply",)):
+            with self.subTest(mode=mode):
+                rc, report = self.call(*mode)
+                self.assertEqual((rc, report["status"]), (2, "blocked"), report)
+                self.assertIn("registry_source_mismatch", [e["code"] for e in report["errors"]])
+                self.assertEqual((report["retirements"], self.snapshot()), ([], baseline))
+        # 守卫先于读源：源不存在也报错源而不是 profile_source_missing。
+        registry = json.loads(registry_file.read_text())
+        next(o for o in registry["objects"] if o["id"] == "luno-core")["source"] = "skills/missing/SKILL.md"
+        registry_file.write_text(json.dumps(registry))
+        self.git("add", "tools/sync-targets.json")
+        self.git("-c", "user.name=test", "-c", "user.email=test@local", "commit", "-qm", "missing source")
+        rc, report = self.call("--apply")
+        codes = [e["code"] for e in report["errors"]]
+        self.assertEqual(rc, 2)
+        self.assertIn("registry_source_mismatch", codes)
+        self.assertNotIn("profile_source_missing", codes)
+        self.assertEqual((report["retirements"], self.snapshot()), ([], baseline))
+
+    def test_registry_identity_end_and_reactivation_guards_block_without_retirement_preview(self):
+        self.assertEqual(self.call("--apply")[0], 0)
+        baseline = self.snapshot()
+        good = self.git("rev-parse", "HEAD")
+        registry_file = self.checkout / "tools/sync-targets.json"
+        mutations = (
+            ("duplicate-id", lambda objects: objects.append(dict(objects[0])), "registry_duplicate_id"),
+            ("unknown-end", lambda objects: objects[0]["ends"].__setitem__("legacy", {"present": False}),
+             "registry_ends_invalid"),
+            ("unknown-object-key", lambda objects: objects[0].__setitem__("legacy", True),
+             "registry_object_invalid"),
+            ("ends-list-codex", lambda objects: objects[0].__setitem__("ends", ["codex"]),
+             "registry_ends_invalid"),
+            ("end-value-list-codex", lambda objects: objects[0]["ends"].__setitem__("codex", ["codex"]),
+             "registry_end_invalid_present"),
+            ("non-dict-object", lambda objects: objects.append(["legacy"]),
+             "registry_object_invalid"),
+            ("reactivated-paseo", lambda objects: objects[0]["ends"].__setitem__(
+                "paseo", {"present": True, "kind": "link", "paths": ["~/.luno/homes/legacy/AGENTS.md"]}),
+             "registry_paseo_slot_retired"),
+        )
+        for label, mutate, expected in mutations:
+            with self.subTest(case=label):
+                self.git("checkout", "-q", good)
+                registry = json.loads(registry_file.read_text())
+                mutate(registry["objects"])
+                registry_file.write_text(json.dumps(registry))
+                bad = self.commit()
+                self.git("checkout", "-q", good)
+                rc, report = self.call("--preflight", bad)
+                self.assertEqual((rc, report["status"]), (2, "blocked"), report)
+                self.assertIn(expected, [e["code"] for e in report["errors"]])
+                self.assertEqual((report["retirements"], self.snapshot()), ([], baseline))
+                self.git("checkout", "-q", bad)
+                for mode in ((), ("--check",), ("--apply",)):
+                    rc, report = self.call(*mode)
+                    self.assertEqual((rc, report["status"]), (2, "blocked"), report)
+                    self.assertIn(expected, [e["code"] for e in report["errors"]])
+                    self.assertEqual((report["retirements"], self.snapshot()), ([], baseline))
+        self.git("checkout", "-q", good)
+
+    def test_previous_malformed_host_registration_blocks_without_retirement_preview(self):
+        # 同安装器 blob：有效当前登记 + 旧基线畸形登记；先验结构再适用无宿主例外。
+        self.assertEqual(self.call("--apply")[0], 0)
+        baseline = self.snapshot()
+        registry_file = self.checkout / "tools/sync-targets.json"
+        good = self.git("rev-parse", "HEAD")
+
+        def set_all_ends_list(objects):
+            for obj in objects:
+                obj["ends"] = ["codex"]
+
+        def append_ends_list(objects):
+            for obj in objects:
+                obj["ends"].pop("codex", None)
+                obj["ends"].pop("paseo", None)
+            objects.append({"id": "legacy", "type": "skill", "source": "skills/legacy/SKILL.md",
+                            "resources": [], "ends": ["codex"]})
+
+        def remove_host_ends_and_append_nondict(objects):
+            for obj in objects:
+                obj["ends"].pop("codex", None)
+                obj["ends"].pop("paseo", None)
+            objects.append(["legacy"])
+
+        def set_codex_end_list(objects):
+            objects[0]["ends"]["codex"] = ["codex"]
+
+        def set_codex_end_kind_list(objects):
+            objects[0]["ends"]["codex"] = {"present": True, "kind": [],
+                                           "paths": ["~/.agents/skills/luno-core"]}
+
+        def top_level_ends_list(objects):
+            for obj in objects:
+                obj["ends"] = {"codex": ["codex"]}
+
+        mutations = (
+            ("old-ends-list-codex", set_all_ends_list, "registry_ends_invalid"),
+            ("old-end-value-list-codex", set_codex_end_list, "registry_end_invalid_present"),
+            ("old-end-kind-list-codex", set_codex_end_kind_list, "invalid_end_kind"),
+            ("old-top-level-ends-list-codex", top_level_ends_list, "registry_ends_invalid"),
+            ("old-object-ends-list-codex", append_ends_list, "registry_ends_invalid"),
+            ("old-nondict-object", remove_host_ends_and_append_nondict,
+             "registry_object_invalid"),
+        )
+        for label, mutate, expected in mutations:
+            with self.subTest(case=label):
+                self.git("checkout", "-q", good)
+                registry = json.loads(registry_file.read_text())
+                mutate(registry["objects"])
+                registry_file.write_text(json.dumps(registry))
+                bad = self.commit()
+                # 当前检出保持有效登记；坏基线只经 --previous 读取，不能污染当前计划。
+                self.git("checkout", "-q", good)
+                before = self.snapshot()
+                rc, report = self.call("--apply", "--previous", bad)
+                self.assertEqual((rc, report["status"]), (2, "blocked"), report)
+                self.assertIn(expected, [e["code"] for e in report["errors"]])
+                self.assertNotIn("previous_without_host_installation",
+                                 [e["code"] for e in report["errors"]])
+                self.assertEqual((report["retirements"], self.snapshot()), ([], before))
+                self.assertTrue(report["actions"])
+        self.git("checkout", "-q", good)
+        self.assertEqual(self.snapshot(), baseline)
 
     def test_previous_revision_without_host_registration_retires_nothing(self):
         installed = self.call("--apply")[0]
@@ -691,25 +850,6 @@ module.main(sys.argv[2:])
         codex_home = install_root / "codex-home"
         options = ("--home", str(install_root), "--ends", "codex",
                    "--codex-home", str(codex_home))
-        # 原生两角色是只读前提：已接管现场的角色文件与注册先于首次发布存在。
-        registry = json.loads((self.checkout / "tools/sync-targets.json").read_text())
-        entries = []
-        for obj in registry["objects"]:
-            if obj["id"] in ("subagents/LENS.md", "subagents/FORGE.md"):
-                target = obj["ends"]["codex"]
-                _, content = INSTALL.render(obj, target, self.checkout, install_root,
-                                            INSTALL.HomeTree(install_root), Path.read_bytes)
-                path = codex_home / target["paths"][0].removeprefix("~/.codex/")
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(content)
-                path.chmod(0o600)
-                entries.append("[agents.%s]\ndescription = %s\nconfig_file = \"roles/%s.toml\"\n"
-                               % (Path(obj["id"]).stem,
-                                  json.dumps(INSTALL.ROLE_DESCRIPTIONS[Path(obj["id"]).stem.lower()],
-                                             ensure_ascii=False),
-                                  Path(obj["id"]).stem.lower()))
-        (codex_home / "config.toml").write_text("model = \"unrelated\"\n" + "".join(entries))
-        (codex_home / "config.toml").chmod(0o600)
         before = self.snapshot()
         rc, report = self.call(*options)
         self.assertEqual((rc, report["status"]), (0, "planned"))
@@ -720,7 +860,7 @@ module.main(sys.argv[2:])
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(report["ends"], ["codex"])
         self.assertEqual((codex_home / "AGENTS.md").read_bytes(),
-                         (self.checkout / "prompt/LUNO.md").read_bytes() + b"\n" + memory.read_bytes())
+                         (self.checkout / "prompt/DISPATCH.md").read_bytes() + b"\n" + memory.read_bytes())
         registry = json.loads((self.checkout / "tools/sync-targets.json").read_text())
         for obj in registry["objects"]:
             if obj["type"] == "skill" and obj["ends"]["codex"]["present"]:
@@ -835,14 +975,9 @@ module.main(sys.argv[2:])
 
         self.assertEqual(self.call("--apply")[0], 0)
         registration = json.loads((self.checkout / "tools/sync-targets.json").read_text())
-        registered = {obj["id"]: obj["ends"]["paseo"]["paths"] for obj in registration["objects"]
-                      if obj["type"] == "subagent" and obj["ends"]["paseo"].get("present")}
-        for role, key in (("LENS", "lens-codex"), ("FORGE", "forge-codex"),
-                          ("LENS", "lens-gdr"), ("FORGE", "forge-gdr")):
-            role_home = self.home / ".luno/homes" / key
-            self.assertEqual((role_home / "AGENTS.md").read_bytes(),
-                             (self.checkout / "subagents" / (role + ".md")).read_bytes())
-            self.assertIn("~/.luno/homes/" + key + "/AGENTS.md", registered["subagents/" + role + ".md"])
+        for obj in registration["objects"]:
+            self.assertEqual(obj["ends"]["paseo"], {"present": False})
+        self.assertFalse((self.home / ".luno/homes").exists())
 
     def test_paseo_select_runs_real_command_on_worktree_diff(self):
         tests = self.checkout / "tests"
@@ -901,29 +1036,24 @@ module.main(sys.argv[2:])
 
     PASEO_SOURCE = ("--ends", "codex", "--codex-global-source", "paseo-append-system-prompt")
 
-    def test_role_startup_renders_only_in_explicit_paseo_source_mode(self):
-        # 角色启动段固定启用，不读登记开关；内嵌默认模式仍只拼 prompt、一个 LF 和 GLOBAL，不插入角色启动段。
+    def test_explicit_paseo_source_and_default_include_expected_global_boundary(self):
+        # 默认 Codex = 总控原文 + 单 LF + 本机私人输入；显式外置不读私人输入。
         self.assertEqual(self.call("--apply")[0], 0)
+        dispatch = (self.checkout / "prompt/DISPATCH.md").read_bytes()
         self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(),
-                         (self.checkout / "prompt/LUNO.md").read_bytes() + b"\n"
-                         + self.global_file.read_bytes())
+                         dispatch + b"\n" + self.global_file.read_bytes())
         self.assertEqual(self.call(*self.PASEO_SOURCE, "--check")[0], 1)
         self.assertEqual(self.call(*self.PASEO_SOURCE, "--apply")[0], 0)
         generated = (self.home / ".codex/AGENTS.md").read_bytes()
-        self.assertEqual(generated, self.expected_profile_role_body())
-        # 启动段正文会引用「你是 LUNO，」作为说明；契约是行首锚点已被改写。
-        self.assertFalse([line for line in generated.decode("utf-8").splitlines()
-                          if line.startswith("你是 LUNO，")])
-        self.assertEqual(generated.count("仅当前会话角色为 LUNO 时适用本段。".encode("utf-8")), 1)
-        # 生成文件仍只经公开入口核归属，内容不含私人 GLOBAL。
+        self.assertEqual(generated, dispatch)
         self.assertNotIn(b"private global fixture", generated)
         self.assertEqual(self.call(*self.PASEO_SOURCE, "--check")[0], 0)
 
-    def test_role_startup_blocks_on_missing_or_duplicated_anchor(self):
-        prompt = self.checkout / "prompt/LUNO.md"
+    def test_dispatch_anchor_blocks_on_missing_or_duplicated_anchor(self):
+        prompt = self.checkout / "prompt/DISPATCH.md"
         original = prompt.read_bytes()
-        cases = (("replaced", lambda raw: raw.replace("你是 LUNO，".encode("utf-8"), "你是助手，".encode("utf-8"))),
-                 ("duplicated", lambda raw: raw + "\n你是 LUNO，第二处\n".encode("utf-8")))
+        cases = (("replaced", lambda raw: raw.replace("你是总控调度，".encode("utf-8"), "你是助手，".encode("utf-8"))),
+                 ("duplicated", lambda raw: raw + "\n你是总控调度，第二处\n".encode("utf-8")))
         for label, mutate in cases:
             with self.subTest(case=label):
                 prompt.write_bytes(mutate(original))
@@ -956,16 +1086,9 @@ module.main(sys.argv[2:])
 
     PROFILE_KEYS = ("dispatch", "implement", "deploy", "review", "investigate", "write")
 
-    def expected_profile_role_body(self):
-        """需求原文独立构造：启动段取安装器常量（不手抄），加上锚点改写。"""
-        source = (self.checkout / "prompt/LUNO.md").read_bytes()
-        marker = "你是 LUNO，".encode("utf-8")
-        index = source.index(marker)
-        head = INSTALL.PROFILE_ROLE_BODY_HEAD.format(
-            lens=self.checkout / "subagents/LENS.md",
-            forge=self.checkout / "subagents/FORGE.md").encode("utf-8")
-        return (head + source[:index] + "仅当前会话角色为 LUNO 时适用本段。你".encode("utf-8")
-                + source[index + len(marker):])
+    def expected_dispatch_body(self):
+        """当前六角色入口直接以总控调度未裁边原文作为启动正文。"""
+        return (self.checkout / "prompt/DISPATCH.md").read_bytes()
 
     def test_retired_plugin_startup_renderer_is_unavailable(self):
         proc = subprocess.run(
@@ -976,32 +1099,33 @@ module.main(sys.argv[2:])
         self.assertEqual(proc.stdout, b"")
         self.assertIn(b"unrecognized arguments: --render-paseo-startup-artifact", proc.stderr)
 
-    def test_profile_role_body_sentence_contract(self):
-        """句级契约：免重读只覆盖 Profile 完整形态，SDK/原生注入仍须读原文并加载 luno-core。"""
-        head = INSTALL.PROFILE_ROLE_BODY_HEAD.format(lens="L", forge="F")
-        self.assertIn("启动信道已注入 Profile 完整形态（该声明、空行与角色正文）的", head)
-        self.assertIn("不再另读对应的受管原文", head)
-        self.assertIn("正式 SDK 或原生角色注入的完整受管原文只用于识别角色", head)
-        self.assertIn("仍须在开始任务前完整读取并遵循部署的对应受管原文并加载 `luno-core`", head)
-        self.assertIn("只有单句声明或角色行时，同样须在开始任务前完整读取", head)
-        self.assertNotIn("即使已注入原文", head)
-        # 免重读不得覆盖 SDK/原生原文：那句豁免必须与 Profile 完整形态同句限定。
-        for sentence in head.split("。"):
-            if "不再另读" in sentence:
-                self.assertIn("Profile 完整形态", sentence)
+    def test_profile_role_bodies_use_shared_six_role_contract(self):
+        """六角色正文的 Profile / 正式 SDK 原文 / 停止条件契约，且无旧三角色启动痕迹。"""
+        for role, name, rel in INSTALL.PASEO_ROLE_SPECS:
+            with self.subTest(role=role):
+                body = (self.checkout / rel).read_text(encoding="utf-8")
+                self.assertFalse(body.startswith("受管会话角色："))
+                clauses = dict(line.removeprefix("- **").split("**。", 1)
+                               for line in body.splitlines()
+                               if line.startswith(("- **完整 Profile**", "- **正式 SDK 原文**", "- **停止条件**")))
+                self.assertEqual(set(clauses), {"完整 Profile", "正式 SDK 原文", "停止条件"})
+                self.assertRegex(clauses["完整 Profile"], r"四字角色声明.*两个 LF.*完整受管正文.*按注入正文执行")
+                self.assertRegex(clauses["正式 SDK 原文"], r"有效创建来源.*无需 Profile 声明.*全文逐字判等")
+                self.assertRegex(clauses["正式 SDK 原文"], r"任务前.*完整读取并遵循部署.*加载 `luno-core`")
+                self.assertRegex(clauses["停止条件"],
+                                 r"Profile 缺.*声明.*正文、正式 SDK 缺.*原文.*不明.*冲突.*错配.*停止.*只适用一次")
+                self.assertNotIn("你是 LUNO，", body)
+                self.assertNotIn("旧 LUNO", body)
+                self.assertNotIn("LENS/FORGE", body)
 
     def test_profile_role_body_renders_in_both_renderers(self):
-        # 两个 renderer 固定生成同一段完整形态识别文本，注入完整形态时不再要求另读原文。
+        # 两种渲染器都只输出总控调度原文，不再拼接角色启动段或裁边。
         self.enable_claude()
-        expected = self.expected_profile_role_body()
+        expected = self.expected_dispatch_body()
         self.assertEqual(self.call(*self.PASEO_SOURCE, "--apply")[0], 0)
         self.assertEqual((self.home / ".codex/AGENTS.md").read_bytes(), expected)
         self.assertEqual(self.call(*self.claude_options(), "--apply")[0], 0)
         self.assertEqual((self.home / "claude-home/CLAUDE.md").read_bytes(), expected)
-        self.assertEqual(expected.count("仅当前会话角色为 LUNO 时适用本段。".encode("utf-8")), 1)
-        self.assertEqual(expected.count("不再另读".encode("utf-8")), 1)
-        self.assertNotIn("即使已注入原文".encode("utf-8"), expected)
-        self.assertIn("仍须在开始任务前完整读取并遵循部署的对应受管原文并加载 `luno-core`".encode("utf-8"), expected)
         self.assertNotIn(b"private global fixture", expected)
         self.assertEqual(self.call(*self.PASEO_SOURCE, "--check")[0], 0)
         self.assertEqual(self.call(*self.claude_options(), "--check")[0], 0)
@@ -1028,24 +1152,6 @@ module.main(sys.argv[2:])
                 declaration = f"受管会话角色：{name}。\n\n".encode("utf-8")
                 self.assertEqual(values[f"{gateway}-{key}"].encode("utf-8"),
                                  declaration + (self.checkout / rel).read_bytes())
-        # 启动提示词的两条入口分别声明前提，SDK 原文不带 Profile 声明。
-        for key, _, rel in specs:
-            with self.subTest(role=key):
-                body = (self.checkout / rel).read_text(encoding="utf-8")
-                self.assertFalse(body.startswith("受管会话角色："))
-                clauses = dict(line.removeprefix("- **").split("**。", 1)
-                               for line in body.splitlines()
-                               if line.startswith(("- **完整 Profile**", "- **正式 SDK 原文**", "- **停止条件**")))
-                self.assertEqual(set(clauses), {"完整 Profile", "正式 SDK 原文", "停止条件"})
-                self.assertRegex(clauses["完整 Profile"], r"四字角色声明.*两个 LF.*完整受管正文.*按注入正文执行")
-                self.assertRegex(clauses["正式 SDK 原文"], r"有效创建来源.*无需 Profile 声明.*全文逐字判等")
-                self.assertRegex(clauses["正式 SDK 原文"], r"任务前.*完整读取并遵循部署.*加载 `luno-core`")
-                self.assertRegex(clauses["停止条件"],
-                                 r"Profile 缺.*声明.*正文、正式 SDK 缺.*原文.*不明.*冲突.*错配.*停止.*只适用一次")
-        # 旧 LUNO/LENS/FORGE 渲染入口保留，不删除旧文件或旧原生布局。
-        legacy = INSTALL.legacy_profile_prompt_values(self.checkout, ["cchp"])
-        self.assertEqual(sorted(legacy), ["cchp-forge", "cchp-lens", "cchp-luno"])
-        self.assertTrue(legacy["cchp-luno"].startswith("受管会话角色：LUNO。\n\n你是 LUNO，"))
 
     def test_minis_and_paseo_render_the_same_role_bodies(self):
         before = self.snapshot()
@@ -1140,7 +1246,7 @@ module.main(sys.argv[2:])
         registry_file = self.checkout / "tools/sync-targets.json"
         registry = json.loads(registry_file.read_text())
         for obj in registry["objects"]:
-            if obj["id"] == "prompt/LUNO.md":
+            if obj["id"] == "prompt/DISPATCH.md":
                 obj["ends"]["claude"] = {"present": present, "kind": "generated",
                                          "paths": ["~/.claude/CLAUDE.md"], "renderer": "claude-main"}
             elif obj["type"] == "skill" and obj["ends"]["codex"]["present"]:
@@ -1169,7 +1275,7 @@ module.main(sys.argv[2:])
         rc, report = self.call(*options, "--apply")
         self.assertEqual((rc, report["status"]), (0, "completed"))
         self.assertEqual(self.call(*options, "--check")[0], 0)
-        self.assertEqual((claude_home / "CLAUDE.md").read_bytes(), self.expected_profile_role_body())
+        self.assertEqual((claude_home / "CLAUDE.md").read_bytes(), self.expected_dispatch_body())
         self.assertEqual(os.readlink(claude_home / "CLAUDE.md"),
                          str(self.home / ".luno/generated/claude/CLAUDE.md"))
         self.assertNotIn(b"private global fixture", (claude_home / "CLAUDE.md").read_bytes())
@@ -1194,7 +1300,7 @@ module.main(sys.argv[2:])
         self.assertEqual(linked, expected)
         self.assertTrue(expected)
         # claude 端固定生成完整形态启动段，与 codex 显式来源模式同字节。
-        self.assertEqual((claude_home / "CLAUDE.md").read_bytes(), self.expected_profile_role_body())
+        self.assertEqual((claude_home / "CLAUDE.md").read_bytes(), self.expected_dispatch_body())
         self.assertEqual(sorted(p.name for p in claude_home.iterdir()), ["CLAUDE.md", "skills"])
 
     def test_claude_end_without_registry_key_is_absent_not_an_error(self):
@@ -1261,342 +1367,13 @@ module.main(sys.argv[2:])
         self.assertEqual(self.snapshot(), before)
 
 
-class NativeRoleTest(unittest.TestCase):
-    """原生 Codex 两角色：TOML 字节、注册只读核对与只读准入；不读真实配置。"""
+    def test_fixture_copies_only_installer_inputs(self):
+        # 共用夹具不复制整个 tools/，避免两个插件的 node_modules 进入临时候选。
+        self.assertEqual(sorted(p.name for p in (self.checkout / "tools").iterdir()),
+                         ["link-install.py", "sync-targets.json"])
+        self.assertFalse((self.checkout / "tools/paseo-agent-setup/node_modules").exists())
+        self.assertFalse((self.checkout / "tools/paseo-tools/node_modules").exists())
 
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="native-role-test-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name).resolve()
-        self.home = self.root / "home/example"
-        self.codex = self.home / ".codex"
-        (self.codex / "roles").mkdir(parents=True)
-        memory = self.home / ".luno/memory"
-        memory.mkdir(parents=True)
-        self.global_file = memory / "GLOBAL.md"
-        self.global_file.write_bytes(b"private fixture\n")
-        self.global_file.chmod(0o600)
-        self.tree = INSTALL.HomeTree(self.home)
-        self.addCleanup(self.tree.close)
-
-    def target(self, role):
-        for obj in json.loads((ROOT / "tools/sync-targets.json").read_bytes())["objects"]:
-            if obj["id"] == "subagents/" + role.upper() + ".md":
-                return obj, obj["ends"]["codex"]
-        raise AssertionError(role)
-
-    def render(self, role, raw=None, model="fixture-model", effort="fixture-effort"):
-        obj, target = self.target(role)
-        raw = (ROOT / obj["source"]).read_bytes() if raw is None else raw
-        path, content = INSTALL.render({"id": obj["id"], "source": obj["source"], "type": "subagent"},
-                                       dict(target, model=model, model_reasoning_effort=effort),
-                                       self.root, self.home, self.tree, lambda _: raw)
-        self.assertIsNone(path)
-        return content
-
-    @staticmethod
-    def unescape(value):
-        table = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\"}
-        out, index = [], 0
-        while index < len(value):
-            if value[index] == "\\":
-                out.append(table[value[index + 1]])
-                index += 2
-            else:
-                out.append(value[index])
-                index += 1
-        return "".join(out)
-
-    def test_each_role_is_three_single_line_basic_strings_plus_lf(self):
-        for role in ("lens", "forge"):
-            content = self.render(role)
-            lines = content.split(b"\n")
-            self.assertEqual(lines[-1], b"")
-            self.assertEqual(len(lines), 4)
-            self.assertNotIn(b"\r", content)
-            text = content.decode("utf-8")
-            self.assertEqual([line.split(" = ")[0] for line in text.splitlines()],
-                             ["model", "model_reasoning_effort", "developer_instructions"])
-            expected = (ROOT / ("subagents/" + role.upper() + ".md")).read_bytes()
-            self.assertEqual(self.unescape(text.splitlines()[2].split(' = "', 1)[1][:-1]).encode("utf-8"),
-                             expected)
-
-    def test_instruction_bytes_survive_crlf_trailing_lf_and_non_ascii(self):
-        raw = "一\r\n二 \"引号\" \\反斜杠\t尾\r\n\n".encode("utf-8")
-        text = self.render("lens", raw=raw).decode("utf-8")
-        self.assertEqual(self.unescape(text.splitlines()[2].split(' = "', 1)[1][:-1]).encode("utf-8"), raw)
-        self.assertTrue(text.endswith('"\n'))
-
-    def registration_errors(self, role="LENS"):
-        action = {"object": "subagents/" + role + ".md",
-                  "path": self.codex / ("roles/" + role.lower() + ".toml")}
-        return INSTALL.native_role_registration(self.tree, self.codex, [action]), action
-
-    def test_registration_accepts_exact_fields_and_rejects_drift(self):
-        descriptions = INSTALL.ROLE_DESCRIPTIONS
-        for role in ("LENS", "FORGE"):
-            path = self.codex / ("roles/" + role.lower() + ".toml")
-            path.write_bytes(self.render(role.lower()))
-            path.chmod(0o600)
-        config = self.codex / "config.toml"
-        config.write_text('model = "unrelated"\n[agents.LENS]\ndescription = %s\nconfig_file = "roles/lens.toml"\n'
-                          '[agents.FORGE]\ndescription = %s\nconfig_file = "roles/forge.toml"\n'
-                          % (json.dumps(descriptions["lens"], ensure_ascii=False),
-                             json.dumps(descriptions["forge"], ensure_ascii=False)))
-        config.chmod(0o600)
-        self.assertEqual(self.registration_errors()[0], [])
-        cases = ((("roles/lens.toml", "roles/other.toml"), "native_role_registration_config_file"),
-                 ((descriptions["lens"], descriptions["lens"] + "x"), "native_role_registration_description"),
-                 (("\nconfig_file", "\nextra = \"y\"\nconfig_file"), "native_role_registration_unknown_key"),
-                 (('config_file = "roles/lens.toml"', "config_file = 1"), "native_role_registration_type"))
-        for (old, new), code in cases:
-            changed = config.read_text().replace(old, new, 1)
-            config.write_text(changed)
-            self.assertIn(code, [e["code"] for e in self.registration_errors()[0]], code)
-            config.write_text(changed.replace(new, old, 1))
-
-    def test_missing_registration_and_missing_file_block(self):
-        config = self.codex / "config.toml"
-        config.write_text("[agents.LENS]\ndescription = \"x\"\nconfig_file = \"roles/lens.toml\"\n")
-        config.chmod(0o600)
-        path = self.codex / "roles/lens.toml"
-        path.write_bytes(self.render("lens"))
-        path.chmod(0o600)
-        self.assertEqual([e["code"] for e in self.registration_errors()[0]],
-                         ["native_role_registration_description"])
-        config.unlink()
-        self.assertEqual([e["code"] for e in self.registration_errors()[0]],
-                         ["native_role_registration_missing"])
-        content = self.render("lens")
-        action = {"object": "subagents/LENS.md", "kind": "native-role",
-                  "path": self.codex / "roles/lens.toml", "content": content, "public": []}
-        action["path"].unlink()
-        self.assertEqual(INSTALL.state(action, self.tree), "create")
-        action["path"].write_bytes(b"drifted\n")
-        action["path"].chmod(0o600)
-        self.assertEqual(INSTALL.state(action, self.tree), "conflict")
-        action["prior"] = b"drifted\n"
-        self.assertEqual(INSTALL.state(action, self.tree), "update")
-
-    def git(self, checkout, *args):
-        return subprocess.run(["git", "-C", str(checkout), *args], env=self.env,
-                              capture_output=True, check=True).stdout
-
-    def commit(self, checkout, message):
-        self.git(checkout, "add", ".")
-        self.git(checkout, "-c", "user.name=t", "-c", "user.email=t@local", "commit", "-qm", message)
-
-    @staticmethod
-    def fixture_inputs():
-        """安装器校验真正读取的输入：登记源文件与两个工具文件，不含整目录副本。"""
-        registry = json.loads((ROOT / "tools/sync-targets.json").read_bytes())
-        return sorted({obj["source"] for obj in registry["objects"]}
-                      | {"tools/link-install.py", "tools/sync-targets.json"})
-
-    def make_site(self, distinct_blobs, source=ROOT):
-        """合成夹具：O 提交（旧登记）→ 已接管现场 → next 分支 N 提交（新登记）。
-
-        distinct_blobs=True 时 N 的工具字节与 O 不同，用来演练跨 blob 绑定；不是历史快照。
-        只复制登记源与工具文件；source 可指向带合成 node_modules 的轻量树，证明不会被复制。
-        """
-        checkout = self.root / "checkout"
-        checkout.mkdir()
-        for relative in self.fixture_inputs():
-            destination = checkout / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source / relative, destination)
-        registry = json.loads((ROOT / "tools/sync-targets.json").read_bytes())
-        for obj in registry["objects"]:
-            if obj["id"] in ("subagents/LENS.md", "subagents/FORGE.md"):
-                obj["ends"]["codex"] = {"present": False}
-        registry_path = checkout / "tools/sync-targets.json"
-        registry_path.write_bytes(json.dumps(registry, ensure_ascii=False, indent=2).encode() + b"\n")
-        self.env = {"HOME": str(self.home), "PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8",
-                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(self.root / "gitconfig")}
-        (self.root / "gitconfig").write_bytes(b"")
-        self.git(checkout, "init", "-q", "-b", "main")
-        self.commit(checkout, "O")
-        layout = ("--ends", "codex", "--codex-home", str(self.codex))
-        base = [sys.executable, "-B", str(checkout / "tools/link-install.py"),
-                "--checkout", str(checkout), "--home", str(self.home), *layout]
-        applied = subprocess.run([*base, "--apply"], env=self.env, capture_output=True)
-        self.assertEqual(applied.returncode, 0, applied.stdout)
-        entries = []
-        for role in ("LENS", "FORGE"):
-            path = self.codex / ("roles/" + role.lower() + ".toml")
-            _, target = self.target(role.lower())
-            path.write_bytes(self.render(role.lower(), model=target["model"],
-                                         effort=target["model_reasoning_effort"]))
-            path.chmod(0o600)
-            entries.append("[agents.%s]\ndescription = %s\nconfig_file = \"roles/%s.toml\"\n"
-                           % (role, json.dumps(INSTALL.ROLE_DESCRIPTIONS[role.lower()], ensure_ascii=False),
-                              role.lower()))
-        config = self.codex / "config.toml"
-        config.write_text("model = \"unrelated\"\n" + "".join(entries))
-        config.chmod(0o600)
-        registry_path.write_bytes((ROOT / "tools/sync-targets.json").read_bytes())
-        if distinct_blobs:
-            tool = checkout / "tools/link-install.py"
-            tool.write_bytes(tool.read_bytes() + b"\n# native-role candidate\n")
-        self.git(checkout, "checkout", "-q", "-b", "next")
-        self.commit(checkout, "N")
-        new_head = self.git(checkout, "rev-parse", "HEAD").decode().strip()
-        self.git(checkout, "checkout", "-q", "main")
-        old_head = self.git(checkout, "rev-parse", "HEAD").decode().strip()
-        blobs = [self.git(checkout, "rev-parse", c + ":tools/link-install.py").decode().strip()
-                 for c in (old_head, new_head)]
-        if distinct_blobs:
-            copy = self.root / "next-copy"
-            shutil.copytree(checkout, copy)
-            self.git(copy, "checkout", "-q", "next")
-        else:
-            copy = checkout
-        return checkout, copy, layout, old_head, new_head, blobs
-
-    def admission(self, copy, checkout, layout, target, blobs):
-        return subprocess.run(
-            [sys.executable, "-B", str(copy / "tools/link-install.py"), "--checkout", str(checkout),
-             "--home", str(self.home), *layout, "--check-native-role-adoption", target,
-             "--adoption-blobs", ",".join(blobs)], env=self.env, capture_output=True)
-
-    def test_admission_binds_real_old_blob_and_compares_full_projection(self):
-        checkout, copy, layout, old, new, blobs = self.make_site(distinct_blobs=True)
-        self.assertNotEqual(blobs[0], blobs[1])
-        before = {str(p): p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
-        run = self.admission(copy, checkout, layout, new, blobs)
-        report = json.loads(run.stdout)
-        self.assertEqual((run.returncode, report["status"], report["errors"]), (0, "match", []))
-        self.assertEqual(report["previousInstallerBlob"], blobs[0])
-        self.assertEqual(report["targetInstallerBlob"], blobs[1])
-        self.assertEqual(report["previousHead"], old)
-        added = [a for a in report["actions"] if a.get("state") != "match"]
-        self.assertEqual(added, [])
-        self.assertEqual(len([a for a in report["actions"] if a["kind"] == "native-role"]), 2)
-        self.assertEqual({str(p): p.read_bytes() for p in self.home.rglob("*") if p.is_file()}, before)
-        run = self.admission(copy, checkout, layout, new, [blobs[1], blobs[1]])
-        report = json.loads(run.stdout)
-        self.assertEqual(run.returncode, 2)
-        self.assertIn("adoption_previous_blob_mismatch", [e["code"] for e in report["errors"]])
-        # 旧工具真实投影里的动作缺失（真实旧 check rc0，但新登记删掉了一个旧技能动作）：
-        self.git(checkout, "checkout", "-q", "next")
-        registry = json.loads((checkout / "tools/sync-targets.json").read_bytes())
-        for obj in registry["objects"]:
-            if obj["id"] == "luno-core":
-                obj["ends"]["codex"] = {"present": False}
-        (checkout / "tools/sync-targets.json").write_bytes(
-            json.dumps(registry, ensure_ascii=False, indent=2).encode() + b"\n")
-        self.commit(checkout, "N2")
-        target = self.git(checkout, "rev-parse", "HEAD").decode().strip()
-        self.git(checkout, "checkout", "-q", "main")
-        run = self.admission(copy, checkout, layout, target, [blobs[0], blobs[1]])
-        report = json.loads(run.stdout)
-        self.assertEqual(run.returncode, 2)
-        self.assertIn("adoption_lost_action", [e["code"] for e in report["errors"]])
-
-    def test_admission_dirty_checkout_is_blocked_with_json(self):
-        checkout, copy, layout, old, new, blobs = self.make_site(distinct_blobs=True)
-        (checkout / "skills/luno-ops/SKILL.md").write_bytes(b"dirty\n")
-        run = self.admission(copy, checkout, layout, new, blobs)
-        report = json.loads(run.stdout)
-        self.assertEqual((run.returncode, report["status"]), (2, "blocked"))
-        self.assertIn("checkout_dirty", [e["code"] for e in report["errors"]])
-
-    def test_same_blob_update_runs_preflight_apply_check_and_rejects_third_state(self):
-        checkout, copy, layout, old, new, blobs = self.make_site(distinct_blobs=False)
-        tool = str(checkout / "tools/link-install.py")
-
-        def run(*args):
-            return subprocess.run([sys.executable, "-B", tool, "--checkout", str(checkout),
-                                   "--home", str(self.home), *layout, *args],
-                                  env=self.env, capture_output=True)
-
-        source = checkout / "subagents/LENS.md"
-        source.write_bytes(source.read_bytes() + b"\n\xe8\xa1\xa5\xe4\xb8\x81\n")
-        self.git(checkout, "checkout", "-q", "next")
-        self.git(checkout, "checkout", "-q", "-b", "future")
-        self.commit(checkout, "F")
-        future = self.git(checkout, "rev-parse", "HEAD").decode().strip()
-        self.git(checkout, "checkout", "-q", "main")
-        report = json.loads(run("--preflight", future).stdout)
-        self.assertEqual(report["status"], "ready", report["errors"])
-        self.assertEqual([e["code"] for e in report["errors"]], [])
-        self.git(checkout, "checkout", "-q", "future")
-        run_apply = run("--apply", "--previous", new)
-        report = json.loads(run_apply.stdout)
-        self.assertEqual((run_apply.returncode, report["status"]), (0, "completed"), report["errors"])
-        self.assertNotIn("prior", run_apply.stdout.decode())
-        content = (self.codex / "roles/lens.toml").read_bytes()
-        _, target = self.target("lens")
-        expected, rendered = INSTALL.render(
-            {"id": "subagents/LENS.md", "source": "subagents/LENS.md", "type": "subagent"},
-            dict(target, model=target["model"], model_reasoning_effort=target["model_reasoning_effort"]),
-            checkout, self.home, INSTALL.HomeTree(self.home), Path.read_bytes)
-        self.assertEqual(content, rendered)
-        self.assertEqual(run("--apply", "--previous", new).returncode, 0)
-        self.assertEqual(json.loads(run("--apply", "--previous", new).stdout)["created"], [])
-        forge = self.codex / "roles/forge.toml"
-        forge.write_bytes(b"third state\n")
-        forge.chmod(0o600)
-        before = forge.read_bytes()
-        blocked = run("--apply", "--previous", new)
-        report = json.loads(blocked.stdout)
-        self.assertEqual((blocked.returncode, report["status"]), (2, "blocked"))
-        self.assertEqual(forge.read_bytes(), before)
-
-    def test_fixture_skips_dependency_dirs_on_real_risk_paths(self):
-        """旧夹具复制整个 tools/，风险路径是两个插件的 node_modules；合成依赖不得进入候选。"""
-        source = self.root / "source-with-deps"
-        for relative in self.fixture_inputs():
-            destination = source / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / relative, destination)
-        risky = []
-        for plugin in ("paseo-agent-setup", "paseo-tools"):
-            marker = source / "tools" / plugin / "node_modules/synthetic-dependency/index.js"
-            marker.parent.mkdir(parents=True)
-            marker.write_bytes(b"module.exports = 'SYNTHETIC-DEPENDENCY-MARKER';\n")
-            risky.append(("tools", plugin, "node_modules"))
-        # 负控：旧夹具整目录复制 tools/，同一断言会命中；证明该路径确是被复制的风险面。
-        legacy = self.root / "legacy-copy"
-        shutil.copytree(source / "tools", legacy / "tools")
-        for parts in risky:
-            self.assertTrue((legacy.joinpath(*parts)).exists())
-        checkout, copy, layout, old, new, blobs = self.make_site(distinct_blobs=False, source=source)
-        for parts in risky:
-            self.assertFalse(checkout.joinpath(*parts).exists())
-        run = self.admission(copy, checkout, layout, new, blobs)
-        report = json.loads(run.stdout)
-        self.assertEqual((run.returncode, report["status"], report["errors"]), (0, "match", []))
-        # 真实风险面：候选检出已装依赖时，登记输入集也不得包含它们；否则同一夹具会带进临时检出。
-        installed = [parts for parts in (("tools", "paseo-agent-setup", "node_modules"),
-                                         ("tools", "paseo-tools", "node_modules"))
-                     if ROOT.joinpath(*parts).is_dir()]
-        for parts in installed:
-            prefix = "/".join(parts) + "/"
-            self.assertFalse([r for r in self.fixture_inputs() if r.startswith(prefix)],
-                             "登记输入集包含 %s" % prefix)
-        if installed:
-            real = self.root / "real-source"
-            for relative in self.fixture_inputs():
-                destination = real / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / relative, destination)
-            for parts in installed:
-                self.assertFalse(real.joinpath(*parts).exists())
-
-    def test_registration_ignores_tables_inside_multiline_strings(self):
-        config = self.codex / "config.toml"
-        config.write_text('note = """\n[agents.LENS]\ndescription = "fake"\nconfig_file = "roles/lens.toml"\n'
-                          '[agents.FORGE]\ndescription = "fake"\nconfig_file = "roles/forge.toml"\n"""\n'
-                          '[ignored]\nkey = "SYNTHETIC-SECRET-MARKER"\n')
-        config.chmod(0o600)
-        for role in ("LENS", "FORGE"):
-            path = self.codex / ("roles/" + role.lower() + ".toml")
-            path.write_bytes(self.render(role.lower()))
-            path.chmod(0o600)
-        errors, _ = self.registration_errors()
-        self.assertEqual([e["code"] for e in errors], ["native_role_registration_missing"])
-        self.assertNotIn("SYNTHETIC-SECRET-MARKER", json.dumps(errors))
 
 if __name__ == "__main__":
     unittest.main()
