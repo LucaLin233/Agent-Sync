@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
 import {
   type PluginAgentPanelProps,
   type PluginComposerPillItemProps,
@@ -7,28 +7,136 @@ import {
   useRpc,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
-import { ComposerPill, ScrollView } from "@getpaseo/plugin/client/ui";
+import { ComposerPill, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { sessionInfoRpc, type PromptMatch, type SessionInfo } from "../shared/session-info";
 
 type Theme = PluginComposerPillPopoverProps["theme"];
 type Tone = "success" | "warning" | "danger" | "muted" | "accent";
 
-function fontSizes(theme: Theme) {
-  const custom = theme.fontSize;
+type Palette = {
+  dark: boolean;
+  bg: string;
+  panel: string;
+  raised: string;
+  line: string;
+  ink: string;
+  muted: string;
+  accent: string;
+  success: string;
+  warning: string;
+  danger: string;
+  blue: string;
+  purple: string;
+  orange: string;
+  cyan: string;
+  progressBlue: string;
+  progressCyan: string;
+  subtleText: string;
+  subtleBg: string;
+  subtleBorder: string;
+};
+
+type Sizes = {
+  title: number;
+  body: number;
+  status: number;
+  label: number;
+  meta: number;
+  note: number;
+  count: number;
+  percent: number;
+  alertTitle: number;
+};
+
+function parseRgb(color: string): [number, number, number] | null {
+  const value = color.trim();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value);
+  if (hex) {
+    let raw = hex[1];
+    if (raw.length === 3) raw = raw.split("").map((part) => part + part).join("");
+    return [parseInt(raw.slice(0, 2), 16), parseInt(raw.slice(2, 4), 16), parseInt(raw.slice(4, 6), 16)];
+  }
+  const rgb = /^rgba?\(([^)]+)\)$/i.exec(value);
+  if (rgb) {
+    const parts = rgb[1].split(",").map((part) => Number.parseFloat(part.trim()));
+    if (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite)) return [parts[0], parts[1], parts[2]];
+  }
+  return null;
+}
+
+function paletteBorder(theme: Theme, dark: boolean): string {
+  const rgb = parseRgb(theme.colors.border);
+  if (!rgb) return theme.colors.border;
+  const luminance = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+  if ((dark && luminance < 0.28) || (!dark && luminance > 0.75)) {
+    return withAlpha(theme.colors.foreground, dark ? 0.34 : 0.24);
+  }
+  return theme.colors.border;
+}
+
+function withAlpha(color: string, alpha: number): string {
+  const rgb = parseRgb(color);
+  if (!rgb) return color;
+  return "rgba(" + String(rgb[0]) + ", " + String(rgb[1]) + ", " + String(rgb[2]) + ", " + String(alpha) + ")";
+}
+
+function isDarkTheme(theme: Theme): boolean {
+  const rgb = parseRgb(theme.colors.surface0);
+  if (!rgb) return true;
+  const linear = rgb.map((channel) => {
+    const value = channel / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] < 0.35;
+}
+
+function makePalette(theme: Theme): Palette {
+  const dark = isDarkTheme(theme);
   return {
-    sm: custom?.sm ?? 12,
-    base: custom?.base ?? 14,
-    lg: custom?.lg ?? 16,
-    title: (custom?.lg ?? 16) + 2,
+    dark,
+    bg: theme.colors.surface0,
+    panel: theme.colors.surface1,
+    raised: theme.colors.surface2,
+    line: theme.colors.border,
+    ink: theme.colors.foreground,
+    muted: theme.colors.foregroundMuted,
+    accent: theme.colors.accent,
+    success: theme.colors.statusSuccess,
+    warning: theme.colors.statusWarning,
+    danger: theme.colors.statusDanger,
+    blue: dark ? "#78baff" : "#2563eb",
+    purple: dark ? "#c0a3ff" : "#7c3aed",
+    orange: dark ? "#ffb876" : "#c2410c",
+    cyan: dark ? "#50dcd9" : "#0e7490",
+    progressBlue: dark ? "#3587ff" : "#2563eb",
+    progressCyan: dark ? "#50dcd9" : "#0891b2",
+    subtleText: theme.colors.foregroundMuted,
+    subtleBg: withAlpha(theme.colors.foreground, dark ? 0.04 : 0.045),
+    subtleBorder: paletteBorder(theme, dark),
   };
 }
 
-function toneColor(theme: Theme, tone: Tone): string {
-  if (tone === "success") return theme.colors.statusSuccess;
-  if (tone === "warning") return theme.colors.statusWarning;
-  if (tone === "danger") return theme.colors.statusDanger;
-  if (tone === "accent") return theme.colors.accent;
-  return theme.colors.foregroundMuted;
+function makeSizes(width: number, compact: boolean): Sizes {
+  const phone = compact || width <= 700;
+  return {
+    title: 22,
+    body: phone ? 18 : 19,
+    status: 17,
+    label: 15,
+    meta: 14,
+    note: 15,
+    count: 17,
+    percent: phone ? 34 : 40,
+    alertTitle: 22,
+  };
+}
+
+function toneColor(palette: Palette, tone: Tone): string {
+  if (tone === "success") return palette.success;
+  if (tone === "warning") return palette.warning;
+  if (tone === "danger") return palette.danger;
+  if (tone === "accent") return palette.accent;
+  return palette.subtleText;
 }
 
 const MATCH_LABEL: Record<PromptMatch, string> = {
@@ -46,6 +154,10 @@ function matchTone(match: PromptMatch): Tone {
   if (match === "mismatch") return "danger";
   if (match === "unverified") return "warning";
   return "muted";
+}
+
+function isMatched(match: PromptMatch): boolean {
+  return match === "exact" || match === "trimmed";
 }
 
 function formatNumber(value: number): string {
@@ -77,198 +189,140 @@ function agentStatusText(status: string | null): string {
     failed: "失败",
     stopped: "已停止",
     pending: "等待中",
+    waiting: "等待中",
   };
   return labels[status] ?? status;
 }
 
-function Badge({ label, tone, theme }: { label: string; tone: Tone; theme: Theme }) {
-  const size = fontSizes(theme);
-  const color = toneColor(theme, tone);
-  return (
-    <View style={{
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 5,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor: color,
-      backgroundColor: theme.colors.surface2,
-      flexShrink: 1,
-      maxWidth: "100%",
-    }}>
-      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color }} />
-      <Text style={{ color, fontSize: size.sm, fontWeight: "600", flexShrink: 1 }}>{label}</Text>
-    </View>
-  );
-}
-
-function Card({
-  title,
-  testID,
-  status,
-  theme,
-  flex = false,
-  children,
-}: {
-  title: string;
-  testID?: string;
-  status?: { label: string; tone: Tone };
-  theme: Theme;
-  flex?: boolean;
-  children: ReactNode;
-}) {
-  const size = fontSizes(theme);
-  return (
-    <View testID={testID} style={{
-      backgroundColor: theme.colors.surface1,
-      borderColor: theme.colors.border,
-      borderWidth: 1,
-      borderRadius: 12,
-      padding: 12,
-      gap: 8,
-      maxWidth: "100%",
-      minWidth: 0,
-      ...(flex ? { flexGrow: 1, flexShrink: 1, flexBasis: 300 } : {}),
-    }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", columnGap: 8, rowGap: 6 }}>
-        <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
-          <Text style={{ color: theme.colors.foreground, fontSize: size.lg, fontWeight: "700" }}>
-            {title}
-          </Text>
-        </View>
-        {status ? <Badge label={status.label} tone={status.tone} theme={theme} /> : null}
-      </View>
-      {children}
-    </View>
-  );
-}
-
-function InfoRow({
+function StatusBox({
   label,
-  value,
-  theme,
   tone,
-  wrap = false,
-  lines = 2,
+  active,
+  palette,
+  size,
+  minWidth = 92,
+  shrink = false,
+  testID,
 }: {
   label: string;
-  value: string;
-  theme: Theme;
-  tone?: string;
-  wrap?: boolean;
-  lines?: number;
+  tone: Tone;
+  active: boolean;
+  palette: Palette;
+  size: number;
+  minWidth?: number;
+  shrink?: boolean;
+  testID?: string;
 }) {
-  const size = fontSizes(theme);
+  const color = toneColor(palette, tone);
+  const background = tone === "muted" ? palette.subtleBg : withAlpha(color, palette.dark ? 0.11 : 0.09);
+  const border = tone === "muted" ? palette.subtleBorder : withAlpha(color, 0.45);
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", columnGap: 8, rowGap: 2 }}>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: size.sm, width: 88 }}>{label}</Text>
-      <Text
-        numberOfLines={wrap ? undefined : lines}
-        ellipsizeMode="middle"
-        style={{
-          flexGrow: 1,
-          flexShrink: 1,
-          flexBasis: 160,
-          minWidth: 0,
-          color: tone ?? theme.colors.foreground,
-          fontSize: size.base,
-          lineHeight: size.base + 4,
-        }}
-      >
-        {value}
-      </Text>
+    <View
+      testID={testID}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 5,
+        minWidth,
+        maxWidth: "100%",
+        paddingHorizontal: 8,
+        paddingVertical: 4,
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: border,
+        backgroundColor: background,
+        flexShrink: shrink ? 1 : 0,
+      }}
+    >
+      <Icon name={active ? "Check" : "Minus"} size={14} color={color} />
+      <Text style={{ color, fontSize: size, fontWeight: "600", fontFamily: "monospace", flexShrink: 1 }}>{label}</Text>
     </View>
   );
 }
 
 function Note({
   text,
-  theme,
-  tone,
+  tone = "muted",
+  palette,
+  sizes,
 }: {
   text: string;
-  theme: Theme;
-  tone?: string;
+  tone?: Tone;
+  palette: Palette;
+  sizes: Sizes;
 }) {
-  const size = fontSizes(theme);
   return (
     <Text style={{
-      color: tone ?? theme.colors.foregroundMuted,
-      fontSize: size.sm,
-      lineHeight: size.sm + 5,
+      color: tone === "muted" ? palette.muted : toneColor(palette, tone),
+      fontSize: sizes.note,
+      lineHeight: sizes.note + 5,
       flexShrink: 1,
+      minWidth: 0,
     }}>
       {text}
     </Text>
   );
 }
 
-function Toggle({
-  label,
-  accessibilityLabel,
-  onPress,
-  theme,
+function PanelCard({
+  title,
+  subtitle,
+  count,
+  icon,
+  iconColor,
+  testID,
+  style,
+  palette,
+  sizes,
+  children,
 }: {
-  label: string;
-  accessibilityLabel?: string;
-  onPress: () => void;
-  theme: Theme;
+  title: string;
+  subtitle?: string;
+  count?: number;
+  icon?: string;
+  iconColor?: string;
+  testID?: string;
+  style?: ViewStyle;
+  palette: Palette;
+  sizes: Sizes;
+  children: ReactNode;
 }) {
-  const size = fontSizes(theme);
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      onPress={onPress}
+    <View
+      testID={testID}
       style={{
-        alignSelf: "flex-start",
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderRadius: 8,
+        backgroundColor: palette.panel,
+        borderColor: palette.line,
         borderWidth: 1,
-        borderColor: theme.colors.border,
-        backgroundColor: theme.colors.surface2,
+        borderRadius: 12,
+        padding: 18,
+        gap: 8,
+        minWidth: 0,
+        maxWidth: "100%",
+        flexShrink: 1,
+        alignSelf: "stretch",
+        ...style,
       }}
     >
-      <Text style={{ color: theme.colors.accent, fontSize: size.sm, fontWeight: "600" }}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function Chip({
-  label,
-  tone,
-  theme,
-}: {
-  label: string;
-  tone?: string;
-  theme: Theme;
-}) {
-  const size = fontSizes(theme);
-  const color = tone ?? theme.colors.foreground;
-  return (
-    <View style={{
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 5,
-      paddingHorizontal: 7,
-      paddingVertical: 3,
-      borderRadius: 7,
-      backgroundColor: theme.colors.surface2,
-      maxWidth: "100%",
-      minWidth: 0,
-    }}>
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, flexShrink: 0 }} />
-      <Text style={{ color: tone ?? theme.colors.foreground, fontSize: size.sm, flexShrink: 1, minWidth: 0 }}>{label}</Text>
-    </View>
-  );
-}
-
-function ChipList({ children, theme }: { children: ReactNode[]; theme: Theme }) {
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4, minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 9, minWidth: 0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 9, flex: 1, minWidth: 0 }}>
+          {icon ? <Icon name={icon} size={20} color={iconColor ?? palette.blue} /> : null}
+          <Text style={{ color: palette.ink, fontSize: sizes.title, fontWeight: "600", flexShrink: 1, minWidth: 0 }}>
+            {title}
+          </Text>
+        </View>
+        {count !== undefined || subtitle ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginLeft: "auto", flexShrink: 0 }}>
+            {count !== undefined ? (
+              <Text style={{ color: palette.blue, fontSize: sizes.count, fontWeight: "600", fontFamily: "monospace" }}>
+                {String(count)}
+              </Text>
+            ) : null}
+            {subtitle ? <Text style={{ color: palette.muted, fontSize: sizes.meta }}>{subtitle}</Text> : null}
+          </View>
+        ) : null}
+      </View>
       {children}
     </View>
   );
@@ -282,7 +336,7 @@ function buildAlerts(info: SessionInfo): Alert[] {
     if (!alerts.some((item) => item.title === title)) alerts.push({ severity, title });
   };
   if (!info.agent.ok) add("error", "会话基础：无法读取当前会话");
-  // 角色状态由「会话概览」徽标承担，告警区不重复；其余告警只留短标题。
+  // 角色状态由概览徽标承担，告警区不重复；其余告警只留短标题。
   if (!info.daemon.ok) add("error", "基础配置：读取失败");
   if (!info.mcp.declared.ok) add("warning", "MCP 服务：配置暂未确认");
   if (info.mcp.declared.ok && info.mcp.declared.error) add("warning", "MCP 服务：设置更新未生效，沿用上一有效设置");
@@ -300,109 +354,443 @@ function buildAlerts(info: SessionInfo): Alert[] {
   return alerts;
 }
 
-function Alerts({ alerts, theme }: { alerts: Alert[]; theme: Theme }) {
+function Alerts({ alerts, palette, sizes }: { alerts: Alert[]; palette: Palette; sizes: Sizes }) {
   if (alerts.length === 0) return null;
-  const size = fontSizes(theme);
   return (
-    <Card title="需要留意" testID="card-alerts" theme={theme}>
+    <View
+      testID="card-alerts"
+      style={{
+        backgroundColor: palette.panel,
+        borderColor: palette.line,
+        borderWidth: 1,
+        borderRadius: 12,
+        padding: 16,
+        gap: 10,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Icon name="AlertTriangle" size={18} color={palette.warning} />
+        <Text style={{ color: palette.ink, fontSize: sizes.alertTitle, fontWeight: "600" }}>需要留意</Text>
+      </View>
       {alerts.map((alert, index) => {
-        const color = toneColor(theme, alert.severity === "error" ? "danger" : "warning");
+        const color = toneColor(palette, alert.severity === "error" ? "danger" : "warning");
         return (
-          <View key={alert.title + index} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-            <View style={{ width: 8, height: 8, borderRadius: 4, marginTop: 5, backgroundColor: color }} />
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text accessibilityRole="alert" style={{ color: theme.colors.foreground, fontSize: size.base, fontWeight: "600" }}>
-                {alert.title}
-              </Text>
-            </View>
+          <View key={alert.title + String(index)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, minWidth: 0 }}>
+            <View style={{ width: 8, height: 8, borderRadius: 4, marginTop: 7, backgroundColor: color, flexShrink: 0 }} />
+            <Text
+              accessibilityRole="alert"
+              style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "600", flex: 1, minWidth: 0 }}
+            >
+              {alert.title}
+            </Text>
           </View>
         );
       })}
-    </Card>
+    </View>
   );
 }
 
-function promptAttentionNote(prompt: SessionInfo["prompt"], theme: Theme): ReactNode {
-  if (!prompt.ok) {
-    return <Note text="角色提示词暂未验证。" theme={theme} tone={toneColor(theme, "warning")} />;
-  }
+function promptAttentionNote(prompt: SessionInfo["prompt"], palette: Palette, sizes: Sizes): ReactNode {
+  if (!prompt.ok) return <Note text="角色提示词暂未验证。" tone="warning" palette={palette} sizes={sizes} />;
   if (prompt.roleMatch === "mismatch") {
-    return <Note text="角色提示词与当前部署不一致。" theme={theme} tone={toneColor(theme, "danger")} />;
+    return <Note text="角色提示词与当前部署不一致。" tone="danger" palette={palette} sizes={sizes} />;
   }
   if (prompt.roleMatch === "unverified") {
-    return <Note text="暂未确认角色提示词与当前部署一致。" theme={theme} tone={toneColor(theme, "warning")} />;
+    return <Note text="暂未确认角色提示词与当前部署一致。" tone="warning" palette={palette} sizes={sizes} />;
   }
   return null;
 }
 
-function profileAttentionNote(prompt: SessionInfo["prompt"], theme: Theme): ReactNode {
+function profileAttentionNote(prompt: SessionInfo["prompt"], palette: Palette, sizes: Sizes): ReactNode {
   if (!prompt.ok || !prompt.roleName) return null;
-  if (prompt.profilesError) {
-    return <Note text="角色配置暂未验证。" theme={theme} tone={toneColor(theme, "warning")} />;
-  }
-  if (!prompt.profile) {
-    return <Note text="未找到对应的角色配置。" theme={theme} tone={toneColor(theme, "warning")} />;
-  }
+  if (prompt.profilesError) return <Note text="角色配置暂未验证。" tone="warning" palette={palette} sizes={sizes} />;
+  if (!prompt.profile) return <Note text="未找到对应的角色配置。" tone="warning" palette={palette} sizes={sizes} />;
   if (prompt.profile.match === "mismatch") {
-    return <Note text="角色配置与当前部署不一致。" theme={theme} tone={toneColor(theme, "danger")} />;
+    return <Note text="角色配置与当前部署不一致。" tone="danger" palette={palette} sizes={sizes} />;
   }
   if (prompt.profile.match === "unverified") {
-    return <Note text="角色配置暂未验证。" theme={theme} tone={toneColor(theme, "warning")} />;
+    return <Note text="角色配置暂未验证。" tone="warning" palette={palette} sizes={sizes} />;
   }
   return null;
 }
 
-function contextUsageText(usage: SessionInfo["agent"]["contextUsage"]): string | null {
-  if (!usage) return null;
-  if (usage.maxTokens && usage.maxTokens > 0) {
-    const pct = Math.max(0, Math.min(100, Math.round((usage.usedTokens / usage.maxTokens) * 100)));
-    return "已用 " + formatNumber(usage.usedTokens) + " / " + formatNumber(usage.maxTokens) + " Token（" + String(pct) + "%）";
-  }
-  return "已用 " + formatNumber(usage.usedTokens) + " Token";
+function mixColor(from: string, to: string, ratio: number): string {
+  const a = parseRgb(from);
+  const b = parseRgb(to);
+  if (!a || !b) return ratio < 0.5 ? from : to;
+  const clamp = Math.max(0, Math.min(1, ratio));
+  const channels = [0, 1, 2].map((index) => Math.round(a[index] + (b[index] - a[index]) * clamp));
+  return "rgb(" + String(channels[0]) + ", " + String(channels[1]) + ", " + String(channels[2]) + ")";
 }
 
-function OverviewCard({ info, theme }: { info: SessionInfo; theme: Theme }) {
+type ProgressFillStyle = ViewStyle & { backgroundImage?: string };
+const NATIVE_PROGRESS_SLICES = 4;
+
+function ProgressBar({
+  percent,
+  palette,
+  platform,
+}: {
+  percent: number;
+  palette: Palette;
+  platform?: "ios" | "android" | "web";
+}) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const useWebGradient = platform === "web";
+  const fillStyle: ProgressFillStyle = {
+    width: (String(clamped) + "%") as `${number}%`,
+    height: "100%",
+    borderRadius: 999,
+    overflow: "hidden",
+    backgroundColor: palette.progressBlue,
+  };
+  if (useWebGradient) {
+    // 标准 CSS 线性渐变，单节点连续铺满，避免分段拉伸产生边界和暗缝。
+    fillStyle.backgroundImage = "linear-gradient(90deg, " + palette.progressBlue + ", " + palette.progressCyan + ")";
+  }
+  return (
+    <View
+      testID="context-progress"
+      style={{
+        flexGrow: 1,
+        flexShrink: 1,
+        minWidth: 80,
+        height: 10,
+        borderRadius: 999,
+        backgroundColor: withAlpha(palette.muted, palette.dark ? 0.28 : 0.24),
+        overflow: "hidden",
+      }}
+    >
+      <View testID="context-progress-fill" style={fillStyle}>
+        {useWebGradient ? null : Array.from({ length: NATIVE_PROGRESS_SLICES }, (_, index) => {
+          const ratio = (index + 1) / NATIVE_PROGRESS_SLICES;
+          return (
+            <View
+              key={String(index + 1)}
+              testID={"context-progress-step-" + String(index + 1)}
+              style={{
+                position: "absolute",
+                top: 0,
+                bottom: 0,
+                left: (String(index / NATIVE_PROGRESS_SLICES * 100) + "%") as `${number}%`,
+                width: (String(100 / NATIVE_PROGRESS_SLICES) + "%") as `${number}%`,
+                backgroundColor: mixColor(palette.progressBlue, palette.progressCyan, ratio),
+              }}
+            />
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+type InfoField = {
+  key: string;
+  label: string;
+  icon: string;
+  weight: number;
+  value: ReactNode;
+};
+
+function InfoFieldView({
+  field,
+  inline,
+  palette,
+  sizes,
+}: {
+  field: InfoField;
+  inline: boolean;
+  palette: Palette;
+  sizes: Sizes;
+}) {
+  if (inline) {
+    return (
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", minWidth: 0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flexShrink: 0 }}>
+          <Icon name={field.icon} size={16} color={palette.blue} />
+          <Text style={{ color: palette.muted, fontSize: sizes.label }}>{field.label}</Text>
+        </View>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 8, flexShrink: 1, minWidth: 0 }}>
+          {field.value}
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View style={{ flex: field.weight, gap: 6, minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+        <Icon name={field.icon} size={17} color={palette.blue} />
+        <Text style={{ color: palette.muted, fontSize: sizes.label }}>{field.label}</Text>
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minWidth: 0 }}>
+        {field.value}
+      </View>
+    </View>
+  );
+}
+
+function OverviewCard({
+  info,
+  palette,
+  sizes,
+  width,
+  compact,
+  platform,
+}: {
+  info: SessionInfo;
+  palette: Palette;
+  sizes: Sizes;
+  width: number;
+  compact: boolean;
+  platform?: "ios" | "android" | "web";
+}) {
   const { agent, prompt } = info;
-  const status = prompt.ok
-    ? { label: MATCH_LABEL[prompt.roleMatch] ?? "无法确认", tone: matchTone(prompt.roleMatch) }
-    : { label: "无法确认", tone: "warning" as Tone };
   const roleValue = prompt.roleName
     ? prompt.roleName
     : prompt.ok && prompt.roleMatch === "missing"
       ? "未识别到受管角色"
       : prompt.ok ? "暂未确认角色" : "暂未验证";
-  const usageText = agent.ok ? contextUsageText(agent.contextUsage) : null;
+  const matchLabel = prompt.ok ? (MATCH_LABEL[prompt.roleMatch] ?? "无法确认") : "无法确认";
+  const match = prompt.ok ? matchTone(prompt.roleMatch) : "warning";
+  const matched = prompt.ok && isMatched(prompt.roleMatch);
+  const statusValue = agent.ok ? agentStatusText(agent.status) : "暂未验证";
+  const cwdValue = agent.ok ? (agent.cwd ?? "未提供") : "暂未验证";
+  const createdValue = agent.ok ? compactTime(agent.createdAt) : "暂未验证";
+
+  const fields: InfoField[] = [
+    {
+      key: "role",
+      label: "角色",
+      icon: "User",
+      weight: 1.14,
+      value: (
+        <>
+          <Text style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "500", flexShrink: 1, minWidth: 0 }}>{roleValue}</Text>
+          <StatusBox
+            testID="role-match"
+            label={matchLabel}
+            tone={match}
+            active={matched}
+            palette={palette}
+            size={sizes.status}
+            minWidth={0}
+            shrink
+          />
+        </>
+      ),
+    },
+    {
+      key: "state",
+      label: "状态",
+      icon: "Activity",
+      weight: 0.75,
+      value: <Text style={{ color: palette.ink, fontSize: sizes.status, fontWeight: "500" }}>{statusValue}</Text>,
+    },
+    {
+      key: "directory",
+      label: "工作目录",
+      icon: "Folder",
+      weight: 1.16,
+      value: (
+        <Text style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "500", flexShrink: 1, minWidth: 0 }}>
+          {cwdValue}
+        </Text>
+      ),
+    },
+    {
+      key: "created",
+      label: "创建时间",
+      icon: "Clock",
+      weight: 1,
+      value: (
+        <Text style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "500", flexShrink: 1, minWidth: 0 }}>
+          {createdValue}
+        </Text>
+      ),
+    },
+  ];
+
+  const mode = !compact && width >= 900 ? "wide" : width >= 560 ? "medium" : "narrow";
+  const usage = agent.ok ? agent.contextUsage : null;
+  const validUsage = usage && Number.isFinite(usage.usedTokens) && usage.usedTokens >= 0 ? usage : null;
+  const hasMax = validUsage !== null && typeof validUsage.maxTokens === "number"
+    && Number.isFinite(validUsage.maxTokens) && validUsage.maxTokens > 0;
+  const percent = hasMax && validUsage ? Math.max(0, Math.min(100, Math.round((validUsage.usedTokens / validUsage.maxTokens!) * 100))) : null;
+  const tokensText = validUsage
+    ? hasMax
+      ? formatNumber(validUsage.usedTokens) + " / " + formatNumber(validUsage.maxTokens!) + " Token"
+      : formatNumber(validUsage.usedTokens) + " Token"
+    : null;
+  const usageHorizontal = !compact && width >= 760;
+
+  const contextBlock = validUsage ? (
+    <View
+      testID="context-usage"
+      style={{
+        borderTopWidth: 1,
+        borderTopColor: palette.line,
+        marginTop: 14,
+        paddingTop: 14,
+        gap: 10,
+      }}
+    >
+      {usageHorizontal ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 20, minWidth: 0 }}>
+          <Text style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "600" }}>上下文</Text>
+          <Text testID="context-tokens" style={{ color: palette.muted, fontSize: 16, flexShrink: 1, minWidth: 0 }}>
+            {tokensText}
+          </Text>
+          {hasMax && percent !== null ? <ProgressBar percent={percent} palette={palette} platform={platform} /> : null}
+          {hasMax && percent !== null ? (
+            <Text testID="context-percent" style={{ color: palette.cyan, fontSize: sizes.percent, lineHeight: sizes.percent + 4, fontWeight: "600", letterSpacing: 0.6 }}>
+              {String(percent) + "%"}
+            </Text>
+          ) : null}
+        </View>
+      ) : hasMax && percent !== null ? (
+        <View style={{ gap: 10 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <Text style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "600" }}>上下文</Text>
+            <Text testID="context-percent" style={{ color: palette.cyan, fontSize: sizes.percent, lineHeight: sizes.percent + 4, fontWeight: "600", letterSpacing: 0.6 }}>
+              {String(percent) + "%"}
+            </Text>
+          </View>
+          <ProgressBar percent={percent} palette={palette} platform={platform} />
+          <Text testID="context-tokens" style={{ color: palette.muted, fontSize: 16 }}>{tokensText}</Text>
+        </View>
+      ) : (
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <Text style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "600" }}>上下文</Text>
+          <Text testID="context-tokens" style={{ color: palette.muted, fontSize: 16 }}>{tokensText}</Text>
+        </View>
+      )}
+    </View>
+  ) : null;
+
   return (
-    <Card title="会话概览" testID="card-overview" status={status} theme={theme}>
-      <InfoRow label="当前角色" value={roleValue} theme={theme} wrap />
-      <InfoRow label="会话状态" value={agent.ok ? agentStatusText(agent.status) : "暂未验证"} theme={theme} />
-      <InfoRow label="工作目录" value={agent.ok ? (agent.cwd ?? "未提供") : "暂未验证"} theme={theme} wrap />
-      <InfoRow label="创建时间" value={agent.ok ? compactTime(agent.createdAt) : "暂未验证"} theme={theme} />
-      {usageText ? <InfoRow label="上下文占用" value={usageText} theme={theme} /> : null}
-      {promptAttentionNote(prompt, theme)}
-      {profileAttentionNote(prompt, theme)}
-    </Card>
+    <View
+      testID="card-overview"
+      style={{
+        backgroundColor: palette.raised,
+        borderColor: palette.line,
+        borderWidth: 1,
+        borderRadius: 12,
+        padding: compact || width < 560 ? 18 : 22,
+        gap: 14,
+        minWidth: 0,
+        maxWidth: "100%",
+      }}
+    >
+      {mode === "wide" ? (
+        <View testID="overview-fields" style={{ flexDirection: "row", alignItems: "flex-start", gap: 18 }}>
+          {fields.map((field, index) => (
+            <View key={field.key} style={{ flex: field.weight, flexDirection: "row", minWidth: 0 }}>
+              {index > 0 ? <View style={{ width: 1, alignSelf: "stretch", backgroundColor: palette.line, marginRight: 18 }} /> : null}
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <InfoFieldView field={field} inline={false} palette={palette} sizes={sizes} />
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : mode === "medium" ? (
+        <View testID="overview-fields" style={{ flexDirection: "column", gap: 16 }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 16 }}>
+            {fields.slice(0, 2).map((field) => (
+              <View key={field.key} style={{ flex: field.weight, minWidth: 0 }}>
+                <InfoFieldView field={field} inline={false} palette={palette} sizes={sizes} />
+              </View>
+            ))}
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 16 }}>
+            {fields.slice(2).map((field) => (
+              <View key={field.key} style={{ flex: field.weight, minWidth: 0 }}>
+                <InfoFieldView field={field} inline={false} palette={palette} sizes={sizes} />
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : (
+        <View testID="overview-fields" style={{ flexDirection: "column", gap: 12 }}>
+          {fields.map((field) => (
+            <InfoFieldView key={field.key} field={field} inline palette={palette} sizes={sizes} />
+          ))}
+        </View>
+      )}
+      {contextBlock}
+      {promptAttentionNote(prompt, palette, sizes)}
+      {profileAttentionNote(prompt, palette, sizes)}
+    </View>
   );
 }
 
-function SkillsCard({ skills, theme, flex }: { skills: SessionInfo["skills"]; theme: Theme; flex?: boolean }) {
+function SkillsCard({
+  skills,
+  palette,
+  sizes,
+  width,
+  compact,
+  wide,
+}: {
+  skills: SessionInfo["skills"];
+  palette: Palette;
+  sizes: Sizes;
+  width: number;
+  compact: boolean;
+  wide: boolean;
+}) {
   const live = skills.live;
+  const names = live.ok ? live.skills : [];
+  const twoColumns = !compact && width >= 700;
+  const rows = twoColumns ? Math.ceil(names.length / 2) : names.length;
+  const columns = twoColumns ? [names.slice(0, rows), names.slice(rows)] : [names];
   return (
-    <Card
-      title={live.ok ? "技能 · " + String(live.total) + " 个" : "技能"}
+    <PanelCard
+      title="技能"
+      count={live.ok ? live.total : undefined}
+      icon="Layers"
+      iconColor={palette.blue}
       testID="card-skills"
-      theme={theme}
-      flex={flex}
+      palette={palette}
+      sizes={sizes}
+      style={wide ? { flexGrow: 3, flexShrink: 1, flexBasis: 0, minWidth: 0 } : { width: "100%", minWidth: 0 }}
     >
-      {live.ok && live.skills.length > 0 ? (
-        <ChipList theme={theme}>
-          {live.skills.map((skill) => (
-            <Chip key={skill.name} label={skill.name} theme={theme} />
+      {live.ok && names.length > 0 ? (
+        <View testID="skills-grid" style={{ flexDirection: "row", alignItems: "flex-start", gap: twoColumns ? 24 : 0, marginTop: 4, minWidth: 0 }}>
+          {columns.map((column, columnIndex) => (
+            <View key={columnIndex} testID={"skills-column-" + String(columnIndex)} style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              {column.map((skill, rowIndex) => {
+                const index = columnIndex === 0 ? rowIndex : rows + rowIndex;
+                return (
+                  <View
+                    key={skill.name + "-" + String(index)}
+                    testID={"skill-row-" + String(index + 1)}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 42, minWidth: 0, paddingVertical: 2 }}
+                  >
+                    <View style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 6,
+                      backgroundColor: withAlpha(palette.blue, palette.dark ? 0.12 : 0.10),
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}>
+                      <Text style={{ color: palette.blue, fontSize: 13, fontWeight: "600", fontFamily: "monospace" }}>
+                        {pad2(index + 1)}
+                      </Text>
+                    </View>
+                    <Text style={{ flex: 1, minWidth: 0, color: palette.ink, fontSize: sizes.body, fontWeight: "500", flexShrink: 1 }}>
+                      {skill.name}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
           ))}
-        </ChipList>
+        </View>
       ) : null}
-      {live.ok && live.skills.length === 0 ? <Note text="暂无技能。" theme={theme} /> : null}
-    </Card>
+      {live.ok && names.length === 0 ? <Note text="暂无技能。" palette={palette} sizes={sizes} /> : null}
+    </PanelCard>
   );
 }
 
@@ -411,51 +799,108 @@ function applicableMcpServers(mcp: SessionInfo["mcp"], provider: string | null) 
   return mcp.declared.servers.filter((server) => server.providers.includes(provider));
 }
 
+function serviceDisplay(server: { id: string; name: string }, palette: Palette) {
+  const base = (server.id || server.name.replace(/^mcp_env_/i, "")).trim();
+  const key = base.toLowerCase();
+  if (key === "onlyboxes") return { label: "OnlyBoxes", icon: "Box", color: palette.blue };
+  if (key === "keenable") return { label: "Keenable", icon: "Key", color: palette.orange };
+  if (key === "exa") return { label: "Exa", icon: "Search", color: palette.purple };
+  return {
+    label: base.replace(/^mcp_env_/i, "") || server.name,
+    icon: "Plug",
+    color: palette.purple,
+  };
+}
+
 function McpCard({
   mcp,
   provider,
-  theme,
-  flex,
+  palette,
+  sizes,
 }: {
   mcp: SessionInfo["mcp"];
   provider: string | null;
-  theme: Theme;
-  flex?: boolean;
+  palette: Palette;
+  sizes: Sizes;
 }) {
   const { declared, captured } = mcp;
   const applicable = applicableMcpServers(mcp, provider);
-  const title = "MCP 服务 · 配置";
-  const notes: string[] = [];
+  let note: string | null = null;
+  let noteTone: Tone = "muted";
   if (declared.ok) {
-    if (declared.servers.length === 0) notes.push("未配置 MCP 服务。");
-    else if (provider === null) notes.push("提供方未确认，暂不列出服务名。");
-    else if (applicable.length === 0) notes.push("当前会话没有适用的 MCP 服务。");
-    if (captured.status !== "captured") notes.push("本次会话注入尚未确认。");
-    else if (captured.truncated) notes.push("本次会话注入清单已截断。");
+    if (declared.servers.length === 0) {
+      note = "未配置 MCP 服务。";
+    } else if (provider === null) {
+      note = "提供方未确认，暂不列出服务名。";
+      noteTone = "warning";
+    } else if (applicable.length === 0) {
+      note = "当前会话没有适用的 MCP 服务。";
+    } else if (captured.status !== "captured") {
+      note = "本次会话注入尚未确认。";
+    } else if (captured.truncated) {
+      note = "本次会话注入清单已截断。";
+    }
   }
-  const note = notes.length > 0 ? notes.join(" ") : null;
   return (
-    <Card title={title} testID="card-mcp" theme={theme} flex={flex}>
+    <PanelCard
+      title="MCP"
+      subtitle="配置"
+      icon="Plug"
+      iconColor={palette.purple}
+      testID="card-mcp"
+      palette={palette}
+      sizes={sizes}
+      style={{ width: "100%", minWidth: 0 }}
+    >
       {declared.ok && provider !== null && applicable.length > 0 ? (
-        <ChipList theme={theme}>
-          {applicable.map((server) => (
-            <Chip
-              key={server.id}
-              label={server.id + " · " + (server.enabled ? "已启用" : "已停用")}
-              tone={server.enabled ? theme.colors.statusSuccess : theme.colors.foregroundMuted}
-              theme={theme}
-            />
-          ))}
-        </ChipList>
+        <View style={{ marginTop: 2 }}>
+          {applicable.map((server, index) => {
+            const meta = serviceDisplay(server, palette);
+            return (
+              <View
+                key={server.id}
+                testID={"mcp-row-" + String(index)}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  paddingVertical: 10,
+                  borderTopWidth: index === 0 ? 0 : 1,
+                  borderTopColor: palette.line,
+                  minWidth: 0,
+                }}
+              >
+                <View
+                  testID={"mcp-icon-" + String(index)}
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 8,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: withAlpha(meta.color, palette.dark ? 0.12 : 0.10),
+                    flexShrink: 0,
+                  }}
+                >
+                  <Icon name={meta.icon} size={19} color={meta.color} />
+                </View>
+                <Text style={{ flex: 1, minWidth: 0, color: palette.ink, fontSize: sizes.body, fontWeight: "600", flexShrink: 1 }}>
+                  {meta.label}
+                </Text>
+                <StatusBox
+                  label={server.enabled ? "已启用" : "已停用"}
+                  tone={server.enabled ? "success" : "muted"}
+                  active={server.enabled}
+                  palette={palette}
+                  size={sizes.status}
+                />
+              </View>
+            );
+          })}
+        </View>
       ) : null}
-      {note ? (
-        <Note
-          text={note}
-          theme={theme}
-          tone={provider === null && declared.ok ? toneColor(theme, "warning") : undefined}
-        />
-      ) : null}
-    </Card>
+      {note ? <Note text={note} tone={noteTone} palette={palette} sizes={sizes} /> : null}
+    </PanelCard>
   );
 }
 
@@ -475,7 +920,15 @@ function sortedToolGroups(groups: Record<string, boolean>): [string, boolean][] 
   return Object.entries(groups).sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
 }
 
-function ToolsCard({ info, theme, flex }: { info: SessionInfo; theme: Theme; flex?: boolean }) {
+function ToolsCard({
+  info,
+  palette,
+  sizes,
+}: {
+  info: SessionInfo;
+  palette: Palette;
+  sizes: Sizes;
+}) {
   const { daemon } = info;
   const policy = daemon.providerToolPolicy;
   const opening = daemon.openingCapabilities;
@@ -484,79 +937,136 @@ function ToolsCard({ info, theme, flex }: { info: SessionInfo; theme: Theme; fle
   const globalDisabled = daemon.tools.enabled === false;
   const policyOff = policy.declared && policy.enabled === false;
   const openingOff = opening.status === "captured" && opening.tools === false;
-  const restricted = policyDisabled.length > 0 || openingDisabled.length > 0 || openingOff;
+  const off = globalDisabled || policyOff || openingOff;
   const knownOn = daemon.tools.enabled === true
     || (policy.declared && policy.enabled === true)
     || (opening.status === "captured" && opening.tools === true);
   const confirmed = daemon.tools.enabled !== null || policy.declared || opening.status === "captured";
-  let status: { label: string; tone: Tone } | undefined;
-  if (!daemon.ok) status = { label: "无法确认", tone: "warning" };
-  else if (globalDisabled || policyOff) status = { label: "已关闭", tone: "muted" };
-  else if (openingOff) status = { label: "当前打开不支持", tone: "warning" };
-  else if (restricted) status = { label: "部分受限", tone: "warning" };
-  else if (!confirmed) status = { label: "未确认", tone: "warning" };
-
   const groups = daemon.ok ? sortedToolGroups(daemon.tools.groups) : [];
-  const notes: string[] = [];
+
+  let note: string | null = null;
+  let noteTone: Tone = "muted";
   if (daemon.ok) {
     if (groups.length === 0) {
-      notes.push("未声明工具分类。");
+      note = "未声明工具分类。";
     } else if (globalDisabled && policyOff) {
-      notes.push("受总开关和提供方策略限制，以下分类未启用。");
+      note = "受总开关和提供方策略限制，以下分类未启用。";
     } else if (globalDisabled) {
-      notes.push("受配置总开关限制，以下分类未启用。");
+      note = "受配置总开关限制，以下分类未启用。";
     } else if (policyOff) {
-      notes.push("受提供方策略限制，以下分类未启用。");
+      note = "受提供方策略限制，以下分类未启用。";
     } else if (openingOff) {
-      notes.push("当前打开不支持工具，以下分类未生效。");
+      note = "当前打开不支持工具，以下分类未生效。";
     } else if (policyDisabled.length > 0 || openingDisabled.length > 0) {
       const names = [...new Set([...policyDisabled, ...openingDisabled])];
       const shown = names.slice(0, 5).join("、");
-      notes.push("已停用工具：" + shown + (names.length > 5 ? " 等 " + String(names.length) + " 个" : "") + "。");
+      note = "已停用工具：" + shown + (names.length > 5 ? " 等 " + String(names.length) + " 个" : "") + "。";
+    } else if (opening.status !== "captured" || !confirmed) {
+      note = "当前会话的工具能力尚未确认。";
+      noteTone = "warning";
     }
-    if (opening.status !== "captured") notes.push("当前会话的工具能力尚未确认。");
   }
-  const note = notes.length > 0 ? notes.join(" ") : null;
+
   return (
-    <Card title="原生工具 · 配置" testID="card-tools" status={status} theme={theme} flex={flex}>
+    <PanelCard
+      title="原生工具"
+      subtitle="配置"
+      icon="Terminal"
+      iconColor={palette.orange}
+      testID="card-tools"
+      palette={palette}
+      sizes={sizes}
+      style={{ width: "100%", minWidth: 0 }}
+    >
       {daemon.ok && groups.length > 0 ? (
-        <ChipList theme={theme}>
-          {groups.map(([key, raw]) => {
-            const off = globalDisabled || policyOff || openingOff;
+        <View style={{ marginTop: 2 }}>
+          {groups.map(([key, raw], index) => {
             const unknown = raw && !off && !knownOn;
-            const effective = raw && !off && knownOn;
-            const label = (TOOL_GROUP_LABEL[key] ?? "其他分组") + " · "
-              + (unknown ? "未确认" : effective ? "已启用" : "已停用");
+            const enabled = raw && !off && knownOn;
+            const label = unknown ? "未确认" : enabled ? "已启用" : "已停用";
+            const tone: Tone = enabled ? "success" : "muted";
+            const display = TOOL_GROUP_LABEL[key] ?? "其他工具";
             return (
-              <Chip
+              <View
                 key={key}
-                label={label}
-                tone={effective ? theme.colors.statusSuccess : theme.colors.foregroundMuted}
-                theme={theme}
-              />
+                testID={"tool-row-" + String(index)}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 12,
+                  paddingVertical: 10,
+                  borderTopWidth: index === 0 ? 0 : 1,
+                  borderTopColor: palette.line,
+                  minWidth: 0,
+                }}
+              >
+                <Text style={{ flex: 1, minWidth: 0, color: palette.ink, fontSize: sizes.body, fontWeight: "500", flexShrink: 1 }}>
+                  {display}
+                </Text>
+                <StatusBox
+                  label={label}
+                  tone={tone}
+                  active={enabled}
+                  palette={palette}
+                  size={sizes.status}
+                />
+              </View>
             );
           })}
-        </ChipList>
+        </View>
       ) : null}
-      {note ? <Note text={note} theme={theme} /> : null}
-    </Card>
+      {note ? <Note text={note} tone={noteTone} palette={palette} sizes={sizes} /> : null}
+    </PanelCard>
   );
 }
 
-function SessionInfoBody({ info, theme }: { info: SessionInfo; theme: Theme }) {
+function SessionInfoBody({
+  info,
+  theme,
+  width,
+  compact,
+  platform,
+}: {
+  info: SessionInfo;
+  theme: Theme;
+  width: number;
+  compact: boolean;
+  platform?: "ios" | "android" | "web";
+}) {
+  const palette = useMemo(() => makePalette(theme), [theme]);
+  const sizes = useMemo(() => makeSizes(width, compact), [width, compact]);
   const alerts = useMemo(() => buildAlerts(info), [info]);
   const provider = info.agent.ok ? info.agent.provider : null;
+  const wide = !compact && width >= 900;
   return (
     <>
-      <Alerts alerts={alerts} theme={theme} />
-      <OverviewCard info={info} theme={theme} />
+      <Alerts alerts={alerts} palette={palette} sizes={sizes} />
+      <OverviewCard info={info} palette={palette} sizes={sizes} width={width} compact={compact} platform={platform} />
       <View
         testID="card-grid"
-        style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 10 }}
+        style={{
+          flexDirection: wide ? "row" : "column",
+          alignItems: "flex-start",
+          gap: 20,
+          minWidth: 0,
+        }}
       >
-        <SkillsCard skills={info.skills} theme={theme} flex />
-        <McpCard mcp={info.mcp} provider={provider} theme={theme} flex />
-        <ToolsCard info={info} theme={theme} flex />
+        <SkillsCard skills={info.skills} palette={palette} sizes={sizes} width={width} compact={compact} wide={wide} />
+        <View
+          testID="config-column"
+          style={{
+            flexDirection: "column",
+            gap: 20,
+            minWidth: 0,
+            width: wide ? undefined : "100%",
+            flexGrow: wide ? 2 : 0,
+            flexShrink: 1,
+            flexBasis: wide ? 0 : undefined,
+          }}
+        >
+          <McpCard mcp={info.mcp} provider={provider} palette={palette} sizes={sizes} />
+          <ToolsCard info={info} palette={palette} sizes={sizes} />
+        </View>
       </View>
     </>
   );
@@ -566,21 +1076,27 @@ function SessionInfoView({
   theme,
   layout,
   agentId,
+  workspaceId,
   revision,
   onClose,
 }: {
   theme: Theme;
-  layout: { compact: boolean };
+  layout: { compact: boolean; platform?: "ios" | "android" | "web" };
   agentId: string;
   workspaceId: string;
   revision?: number;
   onClose?: () => void;
 }) {
   const rpc = useRpc(sessionInfoRpc);
+  const { width: windowWidth } = useWindowDimensions();
+  const [contentWidth, setContentWidth] = useState<number | null>(null);
   const [info, setInfo] = useState<SessionInfo | null>(null);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
-  const size = fontSizes(theme);
+  const palette = useMemo(() => makePalette(theme), [theme]);
+  const effectiveWidth = contentWidth ?? windowWidth;
+  const compact = layout.compact;
+  const sizes = useMemo(() => makeSizes(effectiveWidth, compact), [effectiveWidth, compact]);
 
   const requestSeq = useRef(0);
   const load = useCallback(async () => {
@@ -605,82 +1121,112 @@ function SessionInfoView({
     void load();
   }, [load, revision]);
 
-  const padding = layout.compact ? 12 : 16;
-  const body = useMemo(() => {
-    if (error) {
-      return (
-        <Card
-          title="当前会话信息"
-          testID="card-error"
-          status={{ label: "无法确认", tone: "warning" }}
-          theme={theme}
+  // 非 compact 使用固定水平内边距，保证窗口加宽时内容宽度单调增加，不会因跨阈值收缩而布局降级；
+  // 同时不读取内容实测宽度，避免改变 padding 反向触发 onLayout 循环。内部网格、字号仍按实际内容宽度 effectiveWidth 自适应。
+  const padding = compact ? 12 : 16;
+
+  let body: ReactNode;
+  if (error) {
+    body = (
+      <PanelCard
+        title="当前会话信息"
+        testID="card-error"
+        palette={palette}
+        sizes={sizes}
+        style={{ width: "100%" }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <Text style={{ color: palette.muted, fontSize: sizes.note }}>读取未完成</Text>
+          <StatusBox label="无法确认" tone="warning" active={false} palette={palette} size={sizes.status} />
+        </View>
+        <Note text="暂时无法读取当前会话信息，可稍后重试。" palette={palette} sizes={sizes} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="重试读取会话信息"
+          onPress={() => void load()}
+          style={{
+            alignSelf: "flex-start",
+            paddingHorizontal: 12,
+            paddingVertical: 7,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: palette.line,
+            backgroundColor: palette.raised,
+          }}
         >
-          <Note text="暂时无法读取当前会话信息，可稍后重试。" theme={theme} />
-          <Toggle
-            label={loading ? "读取中…" : "重试"}
-            accessibilityLabel="重试读取会话信息"
-            onPress={() => void load()}
-            theme={theme}
-          />
-        </Card>
-      );
-    }
-    if (!info) {
-      return <Note text={loading ? "正在读取当前会话信息…" : "等待读取。"} theme={theme} />;
-    }
-    return <SessionInfoBody info={info} theme={theme} />;
-  }, [error, info, load, loading, theme]);
+          <Text style={{ color: palette.ink, fontSize: 15, fontWeight: "600" }}>{loading ? "读取中…" : "重试"}</Text>
+        </Pressable>
+      </PanelCard>
+    );
+  } else if (!info) {
+    body = (
+      <Text style={{ color: palette.muted, fontSize: sizes.body, lineHeight: sizes.body + 5 }}>
+        {loading ? "正在读取当前会话信息…" : "等待读取。"}
+      </Text>
+    );
+  } else {
+    body = <SessionInfoBody info={info} theme={theme} width={effectiveWidth} compact={compact} platform={layout.platform} />;
+  }
 
   return (
     <ScrollView
-      style={{ backgroundColor: theme.colors.surface0 }}
-      contentContainerStyle={{ padding, gap: 10 }}
+      style={{ backgroundColor: palette.bg }}
+      contentContainerStyle={{ padding, paddingBottom: padding + 8 }}
     >
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", columnGap: 8, rowGap: 6 }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: theme.colors.foreground, fontSize: size.title, fontWeight: "700", flexShrink: 1 }}>
+      <View
+        testID="session-info-content"
+        onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
+        style={{ width: "100%", maxWidth: 1254, alignSelf: "center", gap: 20, minWidth: 0 }}
+      >
+        <View
+          testID="session-header"
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 40, minWidth: 0 }}
+        >
+          <Text style={{ color: palette.ink, fontSize: sizes.title, fontWeight: "600", flexShrink: 1, minWidth: 0 }}>
             当前会话信息
           </Text>
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="刷新会话信息"
-            disabled={loading}
-            onPress={() => void load()}
-            style={{
-              paddingHorizontal: 10,
-              paddingVertical: 6,
-              borderRadius: 8,
-              backgroundColor: theme.colors.surface2,
-              borderWidth: 1,
-              borderColor: theme.colors.border,
-            }}
-          >
-            <Text style={{ color: theme.colors.foreground, fontSize: size.sm }}>
-              {loading ? "读取中…" : "刷新"}
-            </Text>
-          </Pressable>
-          {onClose ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="关闭会话信息"
-              onPress={onClose}
+              accessibilityLabel="刷新会话信息"
+              disabled={loading}
+              onPress={() => void load()}
               style={{
-                paddingHorizontal: 10,
-                paddingVertical: 6,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingHorizontal: 12,
+                paddingVertical: 7,
                 borderRadius: 8,
-                backgroundColor: theme.colors.surface2,
+                backgroundColor: palette.raised,
                 borderWidth: 1,
-                borderColor: theme.colors.border,
+                borderColor: palette.line,
               }}
             >
-              <Text style={{ color: theme.colors.foreground, fontSize: size.sm }}>关闭</Text>
+              <Icon name="RefreshCw" size={16} color={palette.accent} />
+              <Text style={{ color: palette.ink, fontSize: 15 }}>{loading ? "读取中…" : "刷新"}</Text>
             </Pressable>
-          ) : null}
+            {onClose ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="关闭会话信息"
+                onPress={onClose}
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 8,
+                  backgroundColor: palette.raised,
+                  borderWidth: 1,
+                  borderColor: palette.line,
+                }}
+              >
+                <Text style={{ color: palette.ink, fontSize: 15 }}>关闭</Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
+        {body}
       </View>
-      {body}
     </ScrollView>
   );
 }
