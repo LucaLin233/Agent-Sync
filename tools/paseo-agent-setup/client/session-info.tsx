@@ -266,8 +266,10 @@ function Note({
 
 function PanelCard({
   title,
-  subtitle,
+  meta,
+  badge,
   count,
+  action,
   icon,
   iconColor,
   testID,
@@ -276,9 +278,11 @@ function PanelCard({
   sizes,
   children,
 }: {
-  title: string;
-  subtitle?: string;
+  title?: string;
+  meta?: string;
+  badge?: string;
   count?: number;
+  action?: ReactNode;
   icon?: string;
   iconColor?: string;
   testID?: string;
@@ -304,26 +308,101 @@ function PanelCard({
         ...style,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 9, minWidth: 0 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 9, flex: 1, minWidth: 0 }}>
-          {icon ? <Icon name={icon} size={18} color={iconColor ?? palette.blue} /> : null}
-          <Text style={{ color: palette.ink, fontSize: sizes.cardTitle, fontWeight: "600", flexShrink: 1, minWidth: 0 }}>
-            {title}
-          </Text>
-        </View>
-        {count !== undefined || subtitle ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginLeft: "auto", flexShrink: 0 }}>
-            {count !== undefined ? (
-              <Text style={{ color: palette.blue, fontSize: sizes.count, fontWeight: "600", fontFamily: "monospace" }}>
-                {String(count)}
+      {title || action !== undefined || count !== undefined || meta || badge ? (
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 9, minWidth: 0 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 }}>
+            {icon ? <Icon name={icon} size={18} color={iconColor ?? palette.blue} /> : null}
+            {title ? (
+              <Text style={{ color: palette.ink, fontSize: sizes.cardTitle, fontWeight: "600", flexShrink: 1, minWidth: 0 }}>
+                {title}
               </Text>
             ) : null}
-            {subtitle ? <Text style={{ color: palette.muted, fontSize: sizes.meta }}>{subtitle}</Text> : null}
           </View>
-        ) : null}
-      </View>
+          {action !== undefined || count !== undefined || meta || badge ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginLeft: "auto", flexShrink: 0 }}>
+              {action}
+              {meta ? <Text style={{ color: palette.muted, fontSize: sizes.meta }}>{meta}</Text> : null}
+              {count !== undefined ? (
+                <View
+                  testID={testID ? `${testID}-count` : undefined}
+                  style={{
+                    minWidth: 26,
+                    paddingHorizontal: 8,
+                    paddingVertical: 1,
+                    borderRadius: 999,
+                    backgroundColor: withAlpha(palette.blue, palette.dark ? 0.18 : 0.12),
+                    borderWidth: 1,
+                    borderColor: withAlpha(palette.blue, palette.dark ? 0.36 : 0.24),
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text style={{ color: palette.blue, fontSize: sizes.count, lineHeight: sizes.count + 4, fontWeight: "600", fontFamily: "monospace" }}>
+                    {String(count)}
+                  </Text>
+                </View>
+              ) : null}
+              {badge ? (
+                <View
+                  testID={testID ? `${testID}-badge` : undefined}
+                  style={{
+                    paddingHorizontal: 9,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                    backgroundColor: withAlpha(palette.blue, palette.dark ? 0.14 : 0.09),
+                    borderWidth: 1,
+                    borderColor: withAlpha(palette.blue, palette.dark ? 0.30 : 0.20),
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text style={{ color: palette.blue, fontSize: sizes.meta, fontWeight: "600" }}>{badge}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       {children}
     </View>
+  );
+}
+
+function RefreshButton({
+  loading,
+  onPress,
+  palette,
+  sizes,
+  background,
+}: {
+  loading: boolean;
+  onPress: () => void;
+  palette: Palette;
+  sizes: Sizes;
+  background?: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="刷新会话信息"
+      disabled={loading}
+      onPress={onPress}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 12,
+        paddingVertical: 8,
+        borderRadius: 8,
+        backgroundColor: background ?? palette.raised,
+        borderWidth: 1,
+        borderColor: palette.line,
+        flexShrink: 0,
+      }}
+    >
+      <Icon name="RefreshCw" size={15} color={palette.accent} />
+      <Text style={{ color: palette.ink, fontSize: sizes.label }}>{loading ? "读取中…" : "刷新"}</Text>
+    </Pressable>
   );
 }
 
@@ -535,6 +614,9 @@ function OverviewCard({
   width,
   compact,
   platform,
+  loading,
+  onRefresh,
+  showRefresh,
 }: {
   info: SessionInfo;
   palette: Palette;
@@ -542,6 +624,9 @@ function OverviewCard({
   width: number;
   compact: boolean;
   platform?: "ios" | "android" | "web";
+  loading: boolean;
+  onRefresh: () => void;
+  showRefresh: boolean;
 }) {
   const { agent, prompt } = info;
   const roleValue = prompt.roleName
@@ -666,6 +751,16 @@ function OverviewCard({
     </View>
   ) : null;
 
+  const refresh = showRefresh ? (
+    <RefreshButton
+      loading={loading}
+      onPress={onRefresh}
+      palette={palette}
+      sizes={sizes}
+      background={palette.subtleBg}
+    />
+  ) : null;
+
   return (
     <View
       testID="card-overview"
@@ -690,6 +785,7 @@ function OverviewCard({
               </View>
             </View>
           ))}
+          {refresh ? <View style={{ alignSelf: "center", flexShrink: 0 }}>{refresh}</View> : null}
         </View>
       ) : mode === "medium" ? (
         <View testID="overview-fields" style={{ flexDirection: "column", gap: 12 }}>
@@ -699,6 +795,7 @@ function OverviewCard({
                 <InfoFieldView field={field} inline={false} palette={palette} sizes={sizes} />
               </View>
             ))}
+            {refresh ? <View style={{ alignSelf: "center", flexShrink: 0 }}>{refresh}</View> : null}
           </View>
           <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
             {fields.slice(2).map((field) => (
@@ -710,9 +807,18 @@ function OverviewCard({
         </View>
       ) : (
         <View testID="overview-fields" style={{ flexDirection: "column", gap: 10 }}>
-          {fields.map((field) => (
-            <InfoFieldView key={field.key} field={field} inline palette={palette} sizes={sizes} />
-          ))}
+          {fields.map((field) => {
+            const view = <InfoFieldView key={field.key} field={field} inline palette={palette} sizes={sizes} />;
+            if (refresh && field.key === "state") {
+              return (
+                <View key={field.key} style={{ flexDirection: "row", alignItems: "center", gap: 10, minWidth: 0 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>{view}</View>
+                  {refresh}
+                </View>
+              );
+            }
+            return view;
+          })}
         </View>
       )}
       {contextBlock}
@@ -824,6 +930,10 @@ function McpCard({
 }) {
   const { declared, captured } = mcp;
   const applicable = applicableMcpServers(mcp, provider);
+  const applicableKnown = declared.ok && provider !== null && applicable.length > 0;
+  const badge = applicableKnown && captured.status === "captured" && !captured.truncated
+    ? `${applicable.filter((server) => server.enabled).length}/${applicable.length} 已启用`
+    : undefined;
   let note: string | null = null;
   let noteTone: Tone = "muted";
   if (declared.ok) {
@@ -843,7 +953,8 @@ function McpCard({
   return (
     <PanelCard
       title="MCP"
-      subtitle="配置"
+      meta={badge ? undefined : "配置"}
+      badge={badge}
       icon="Plug"
       iconColor={palette.purple}
       testID="card-mcp"
@@ -942,6 +1053,11 @@ function ToolsCard({
     || (opening.status === "captured" && opening.tools === true);
   const confirmed = daemon.tools.enabled !== null || policy.declared || opening.status === "captured";
   const groups = daemon.ok ? sortedToolGroups(daemon.tools.groups) : [];
+  const restricted = off || policyDisabled.length > 0 || openingDisabled.length > 0;
+  const anyUnknown = groups.some(([, raw]) => raw && !off && !knownOn);
+  const badge = daemon.ok && groups.length > 0 && !restricted && opening.status === "captured" && !anyUnknown
+    ? `${groups.filter(([, raw]) => raw && !off && knownOn).length}/${groups.length} 已启用`
+    : undefined;
 
   let note: string | null = null;
   let noteTone: Tone = "muted";
@@ -969,7 +1085,8 @@ function ToolsCard({
   return (
     <PanelCard
       title="原生工具"
-      subtitle="配置"
+      meta={badge ? undefined : "配置"}
+      badge={badge}
       icon="Terminal"
       iconColor={palette.orange}
       testID="card-tools"
@@ -1025,12 +1142,18 @@ function SessionInfoBody({
   width,
   compact,
   platform,
+  loading,
+  onRefresh,
+  showRefresh,
 }: {
   info: SessionInfo;
   theme: Theme;
   width: number;
   compact: boolean;
   platform?: "ios" | "android" | "web";
+  loading: boolean;
+  onRefresh: () => void;
+  showRefresh: boolean;
 }) {
   const palette = useMemo(() => makePalette(theme), [theme]);
   const sizes = useMemo(makeSizes, []);
@@ -1040,7 +1163,7 @@ function SessionInfoBody({
   return (
     <>
       <Alerts alerts={alerts} palette={palette} sizes={sizes} />
-      <OverviewCard info={info} palette={palette} sizes={sizes} width={width} compact={compact} platform={platform} />
+      <OverviewCard info={info} palette={palette} sizes={sizes} width={width} compact={compact} platform={platform} loading={loading} onRefresh={onRefresh} showRefresh={showRefresh} />
       <View
         testID="card-grid"
         style={{
@@ -1123,12 +1246,12 @@ function SessionInfoView({
   // 非 compact 使用固定水平内边距，保证窗口加宽时内容宽度单调增加，不会因跨阈值收缩而布局降级；
   // 同时不读取内容实测宽度，避免改变 padding 反向触发 onLayout 循环。内部网格、字号仍按实际内容宽度 effectiveWidth 自适应。
   const padding = compact ? 12 : 16;
+  const showHeader = compact || onClose !== undefined;
 
   let body: ReactNode;
   if (error) {
     body = (
       <PanelCard
-        title="当前会话信息"
         testID="card-error"
         palette={palette}
         sizes={sizes}
@@ -1158,13 +1281,34 @@ function SessionInfoView({
       </PanelCard>
     );
   } else if (!info) {
-    body = (
+    body = showHeader ? (
       <Text style={{ color: palette.muted, fontSize: sizes.body, lineHeight: sizes.body + 5 }}>
         {loading ? "正在读取当前会话信息…" : "等待读取。"}
       </Text>
+    ) : (
+      <View
+        testID="card-loading"
+        style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", minWidth: 0 }}
+      >
+        <Text style={{ color: palette.muted, fontSize: sizes.body, lineHeight: sizes.body + 5 }}>
+          {loading ? "正在读取当前会话信息…" : "等待读取。"}
+        </Text>
+        <RefreshButton loading={loading} onPress={() => void load()} palette={palette} sizes={sizes} />
+      </View>
     );
   } else {
-    body = <SessionInfoBody info={info} theme={theme} width={effectiveWidth} compact={compact} platform={layout.platform} />;
+    body = (
+      <SessionInfoBody
+        info={info}
+        theme={theme}
+        width={effectiveWidth}
+        compact={compact}
+        platform={layout.platform}
+        loading={loading}
+        onRefresh={() => void load()}
+        showRefresh={!showHeader}
+      />
+    );
   }
 
   return (
@@ -1177,53 +1321,36 @@ function SessionInfoView({
         onLayout={(event) => setContentWidth(event.nativeEvent.layout.width)}
         style={{ width: "100%", maxWidth: 1254, alignSelf: "center", gap: 20, minWidth: 0 }}
       >
-        <View
-          testID="session-header"
-          style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 40, minWidth: 0 }}
-        >
-          <Text style={{ color: palette.ink, fontSize: sizes.title, fontWeight: "600", flexShrink: 1, minWidth: 0 }}>
-            当前会话信息
-          </Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="刷新会话信息"
-              disabled={loading}
-              onPress={() => void load()}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
-                paddingHorizontal: 12,
-                paddingVertical: 8,
-                borderRadius: 8,
-                backgroundColor: palette.raised,
-                borderWidth: 1,
-                borderColor: palette.line,
-              }}
-            >
-              <Icon name="RefreshCw" size={15} color={palette.accent} />
-              <Text style={{ color: palette.ink, fontSize: sizes.label }}>{loading ? "读取中…" : "刷新"}</Text>
-            </Pressable>
-            {onClose ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="关闭会话信息"
-                onPress={onClose}
-                style={{
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  borderRadius: 8,
-                  backgroundColor: palette.raised,
-                  borderWidth: 1,
-                  borderColor: palette.line,
-                }}
-              >
-                <Text style={{ color: palette.ink, fontSize: sizes.label }}>关闭</Text>
-              </Pressable>
-            ) : null}
+        {showHeader ? (
+          <View
+            testID="session-header"
+            style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 40, minWidth: 0 }}
+          >
+            <Text style={{ color: palette.ink, fontSize: sizes.title, fontWeight: "600", flexShrink: 1, minWidth: 0 }}>
+              当前会话信息
+            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
+              <RefreshButton loading={loading} onPress={() => void load()} palette={palette} sizes={sizes} />
+              {onClose ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="关闭会话信息"
+                  onPress={onClose}
+                  style={{
+                    paddingHorizontal: 12,
+                    paddingVertical: 8,
+                    borderRadius: 8,
+                    backgroundColor: palette.raised,
+                    borderWidth: 1,
+                    borderColor: palette.line,
+                  }}
+                >
+                  <Text style={{ color: palette.ink, fontSize: sizes.label }}>关闭</Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
-        </View>
+        ) : null}
         {body}
       </View>
     </ScrollView>
