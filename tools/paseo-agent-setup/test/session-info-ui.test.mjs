@@ -291,18 +291,18 @@ test("仅首尾空白差异的正常 trimmed 匹配按成功色『已匹配』�
   const { module } = await loadModule(t, "client/session-info.tsx");
   const base = sampleInfo();
   for (const variant of [
-    { label: "wrapped", sourceForm: "wrapped", roleMatchSource: "wrapped", profileMatch: "exact",
-      note: "保存的角色提示词与当前部署匹配（仅首尾空白不同，内部字节未改变）。" },
-    { label: "bare SDK 原文", sourceForm: "bare", roleMatchSource: "bare", profileMatch: "trimmed",
-      note: "保存的角色提示词与当前部署匹配（仅首尾空白不同，正式 SDK 纯角色正文，内部字节未改变）。" },
-    { label: "Profile 单独 trimmed", sourceForm: "wrapped", roleMatchSource: "wrapped", profileMatch: "trimmed",
-      note: "保存的角色提示词与当前部署逐字节一致。" },
+    { label: "wrapped", roleMatch: "trimmed", sourceForm: "wrapped", roleMatchSource: "wrapped",
+      profileMatch: "exact", note: "保存的角色提示词与当前部署匹配（仅首尾空白不同，内部字节未改变）。" },
+    { label: "纯角色正文（无声明）", roleMatch: "trimmed", sourceForm: "bare", roleMatchSource: "bare",
+      profileMatch: "exact", note: "保存的角色提示词与当前部署匹配（仅首尾空白不同，纯角色正文，内部字节未改变）。" },
+    { label: "Profile 单独 trimmed（会话 exact）", roleMatch: "exact", sourceForm: "wrapped", roleMatchSource: "wrapped",
+      profileMatch: "trimmed", note: "保存的角色提示词与当前部署逐字节一致。" },
   ]) {
     const info = {
       ...base,
       prompt: {
         ...base.prompt,
-        roleMatch: "trimmed",
+        roleMatch: variant.roleMatch,
         sourceForm: variant.sourceForm,
         roleMatchSource: variant.roleMatchSource,
         profile: { ...base.prompt.profile, match: variant.profileMatch },
@@ -330,8 +330,11 @@ test("仅首尾空白差异的正常 trimmed 匹配按成功色『已匹配』�
       && node.props.accessibilityLabel === "展开更多信息与技术细节");
     await act(async () => { await openDetails[0].props.onPress(); });
     text = textOf(renderer.root);
-    assert.ok(text.includes("trimmed（已匹配）"), variant.label + " 详情保留 trimmed");
-    if (variant.label !== "Profile 单独 trimmed") {
+    const detailPromptMatch = variant.roleMatch === "exact" ? "exact（已匹配）" : "trimmed（已匹配）";
+    assert.ok(text.includes(detailPromptMatch), variant.label + " 详情保留原始角色匹配状态");
+    assert.ok(text.includes(" · " + variant.profileMatch + " · "),
+      variant.label + " 详情显示实际 profile.match=" + variant.profileMatch);
+    if (variant.roleMatch === "trimmed") {
       assert.ok(text.includes("内部字节未改变"), variant.label + " 详情保留技术差分说明");
     }
     assert.ok(text.includes("角色配置"), variant.label + " 详情保留角色配置匹配状态");
@@ -391,6 +394,30 @@ test("trimmed 之外的异常仍告警：正文不一致、Profile 不一致、�
   assert.ok(text.includes("需要留意"));
   assert.ok(text.includes("角色提示词：无法确认"));
   assert.ok(text.includes("多个角色正文相同或角色源不完整"));
+
+  // 反向混合态：会话提示词仅首尾空白（trimmed），但 Profile 正文不一致，不能消警。
+  const mixed = {
+    ...base,
+    prompt: {
+      ...base.prompt,
+      roleMatch: "trimmed",
+      profile: { ...base.prompt.profile, match: "mismatch" },
+      note: "保存的角色提示词与当前部署匹配（仅首尾空白不同，内部字节未改变）。",
+    },
+  };
+  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => mixed));
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  text = textOf(renderer.root);
+  assert.ok(text.includes("需要留意"));
+  assert.ok(text.includes("角色配置：与当前部署不一致"));
+  assert.equal(text.includes("角色提示词：与当前部署不一致"), false);
+  const mixedPromptCard = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-prompt")[0];
+  assert.equal(
+    mixedPromptCard.findAll((node) => node.type === "Text" && node.props.children === "不一致")
+      .some((node) => node.props.style?.color === DARK.colors.statusDanger),
+    true,
+    "Profile mismatch 徽标应为危险色",
+  );
 });
 
 test("展开技能列表与更多信息后才显示哈希、路径、时间戳、环境变量键名与数据源说明", async (t) => {

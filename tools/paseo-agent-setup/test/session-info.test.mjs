@@ -214,7 +214,7 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   assert.equal(info.prompt.roleMatchSource, "wrapped");
   assert.equal(info.prompt.profile?.match, "exact", "Profile 始终按声明包装比较，不受会话前导空白影响");
 
-  // bare exact / trimmed（正式 SDK 纯角色正文，不是声明，declaredRole 必须为空）
+  // bare exact / trimmed（纯角色正文，无声明；不依赖 SDK 来源，declaredRole 必须为空）
   originalAgent.persistence.metadata.systemPrompt = bodies.implement;
   info = await collectSessionInfo(base, "agent_1", context(root));
   assert.equal(info.prompt.roleName, "编码实施");
@@ -228,7 +228,7 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   assert.equal(info.prompt.roleMatch, "trimmed");
   assert.equal(info.prompt.sourceForm, "bare");
   assert.equal(info.prompt.declaredRole, null);
-  assert.match(info.prompt.note, /匹配（仅首尾空白不同，正式 SDK 纯角色正文，内部字节未改变）/);
+  assert.match(info.prompt.note, /匹配（仅首尾空白不同，纯角色正文，未写入声明，内部字节未改变）/);
   assert.equal(info.prompt.note.includes("基本"), false);
 
   // 纯角色正文被截断或改动时不得按 trim 匹配放过（无声明且不匹配时按既有口径归为未找到）。
@@ -349,13 +349,17 @@ test("SI-04 Profile 只按实际 provider 网关与精确 Profile ID 匹配；�
   info = await make([{ id: "cchp-write", name: "文稿撰写", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
   assert.equal(info.prompt.profile, null);
 
-  // 仅首尾空白差异的 Profile 保留 trimmed 技术状态，不改变内部字节。
+  // 仅首尾空白差异的 Profile 保留 trimmed 技术状态，不改变内部字节；会话在 Profile 之外仍按自身来源判定。
+  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${BODY}`;
   info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: ` 受管会话角色：编码实施。\n\n${BODY}\n` }]);
+  assert.equal(info.prompt.roleMatch, "exact");
   assert.equal(info.prompt.profile?.match, "trimmed");
   assert.equal(info.prompt.profile?.systemPromptLength, ` 受管会话角色：编码实施。\n\n${BODY}\n`.length);
 
-  // A mismatched profile is still reported as mismatch.
+  // 反向混合态：会话 trimmed，但 Profile 正文不一致，仍保留 Profile mismatch。
+  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${BODY}\n`;
   info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: "different" }]);
+  assert.equal(info.prompt.roleMatch, "trimmed");
   assert.equal(info.prompt.profile?.match, "mismatch");
 });
 

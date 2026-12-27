@@ -626,8 +626,8 @@ export async function collectSessionInfo(
       roleMatchSource = "bare";
       compareProfile(source);
       promptNote = roleMatch === "exact"
-        ? "保存的角色提示词与当前部署逐字节一致（正式 SDK 纯角色正文）。"
-        : "保存的角色提示词与当前部署匹配（仅首尾空白不同，正式 SDK 纯角色正文，内部字节未改变）。";
+        ? "保存的角色提示词与当前部署逐字节一致（纯角色正文，未写入声明）。"
+        : "保存的角色提示词与当前部署匹配（仅首尾空白不同，纯角色正文，未写入声明，内部字节未改变）。";
     }
   }
 
