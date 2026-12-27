@@ -195,9 +195,9 @@ check('select：插件源码只命中本插件',P.select(['tools/paseo-agent-set
 check('select：共享插件入口辅助命中两个插件',P.select(['tests/paseo-plugin-entry.sh'])==[['smoke'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh']])
 check('select：插件 README、平台说明与运行端专题文档只 smoke',all(P.select([p])==[['smoke']] for p in ('tools/paseo-agent-setup/README.md','tools/paseo-tools/README.md','platforms/paseo/README.md','skills/luno-platform/references/runtime-host.md','skills/luno-platform/references/runtime-codex.md','skills/luno-platform/references/runtime-claude.md','skills/luno-platform/references/runtime-paseo.md')))
 check('select：目录适配器只命中 catalog，不误触 host',P.select(['platforms/paseo/codex-catalog/catalog-server.mjs'])==[['smoke'],['case','catalog-server.mjs']])
-check('select：旧 prompt 只命中安装器',P.select(['prompt/LUNO.md'])==[['smoke'],['case','test-link-install.py']])
+check('select：根 prompt 只命中安装器',P.select(['prompt/OTHER.md'])==[['smoke'],['case','test-link-install.py']])
 check('select：DISPATCH 命中 Profile 渲染和安装器测试',P.select(['prompt/DISPATCH.md'])==[['smoke'],['case','test-link-install.py']])
-check('select：prompt 下非 LUNO 文件只命中安装器整目录复制',P.select(['prompt/OTHER.md'])==[['smoke'],['case','test-link-install.py']])
+check('select：prompt 下所有文件仍命中安装器整目录复制',P.select(['prompt/DISPATCH.md'])==[['smoke'],['case','test-link-install.py']])
 check('select：luno-ops 入口变化命中 privacy',['case','test-redact.py'] in P.select(['skills/luno-ops/SKILL.md']))
 check('select：目标登记变化命中 sync-all 包内校验',['case','sync-all.sh'] in P.select(['tools/sync-targets.json']))
 entries=sorted(str(p.relative_to(ROOT)) for p in (ROOT/'skills').glob('*/SKILL.md'))
@@ -215,7 +215,7 @@ check('select：归档备份预检工具或测试命中 backup-archive',
 check('select：安装器与插件测试分别命中实际入口',
       P.select(['tools/link-install.py'])==[['smoke'],['case','test-link-install.py']]
       and P.select(['tools/paseo-agent-setup/test/plugin.test.mjs'])==[['smoke'],['case','test-paseo-agent-setup.sh']])
-check('select：混合修改取并集且各入口一次',P.select(['prompt/LUNO.md','tools/paseo-tools/server/monitor/sample.ts','platforms/paseo/config.example.json','README.md'])==[['smoke'],['case','test-link-install.py'],['case','test-paseo-tools.sh']])
+check('select：混合修改取并集且各入口一次',P.select(['prompt/DISPATCH.md','tools/paseo-tools/server/monitor/sample.ts','platforms/paseo/config.example.json','README.md'])==[['smoke'],['case','test-link-install.py'],['case','test-paseo-tools.sh']])
 check('select：依赖安装器同时命中自检与两个插件消费者',P.select(['tests/plugin-deps.py'])==[['smoke'],['case','plugin-deps.py'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh']])
 check('select：runner/workflow 入口覆盖 plugin-deps 与两个插件',P.select(['tests/run-tests.sh'])==[['full'],['case','test-link-install.py'],['case','plugin-deps.py'],['group','auth'],['group','identity'],['group','minis-verify'],['group','cchp'],['case','test-paseo-observatory.py'],['case','test-paseo-env-preflight.py'],['case','test-check-backup-archive.py'],['case','catalog-server.mjs'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh'],['case','sync-all.sh'],['case','test-runner.sh']])
 check('select：已映射 .md 照表不作后缀豁免',all(x in P.select([p]) for p,x in (('skills/luno-core/references/sync.md',['case','test-redact.py']),('skills/luno-platform/references/minis.md',['case','test-redact.py']),('skills/luno-surge/SKILL.md',['case','test-surge-package.py']))))

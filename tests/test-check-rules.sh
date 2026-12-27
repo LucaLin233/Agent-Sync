@@ -100,7 +100,7 @@ ALLOWED=('skills/luno-platform/SKILL.md',
          'skills/luno-surge/references/command-reference.md',
          'skills/luno-surge/references/SOURCE.md',
          'skills/luno-surge/references/official-sources.md')
-for rel in ALLOWED+('prompt/LUNO.md','subagents/LENS.md','prompt/DISPATCH.md','subagents/REVIEW.md','skills/luno-surge/scripts/install.sh'):
+for rel in ALLOWED+('prompt/DISPATCH.md','subagents/REVIEW.md','skills/luno-surge/scripts/install.sh'):
     g=G.Guard(CASE);g.platform_words(rel,' '.join(WORDS))
     check('平台词范围例外 '+rel,not g.hard,str(g.hard))
 g=G.Guard(CASE);g.platform_words(NEUTRAL,'OpenMinis MinisTools iSHell LobeHubby OnlyBoxesAPI')
@@ -195,19 +195,19 @@ case('资源经 symlink',1,'资源引用逃逸',symlinked)
 # Cross-package resources are now part of the same structural contract.
 # These cases stay in the existing gate/full entry: cross edges are used by roles and prompt.
 CROSS='luno-core/references/cross-structural.md'
-def cross_resource(p,reg=True,source='prompt/LUNO.md'):
+def cross_resource(p,reg=True,source='prompt/DISPATCH.md'):
     (p/('skills/'+CROSS)).write_text('fixture\n',encoding='utf-8')
     append(p,source,'\n先完整加载 `'+CROSS+'`。\n')
     if reg:register(p,'luno-core','skills/'+CROSS)
 case('跨包资源完整登记且不误判技能加载',0,'无问题',cross_resource)
 case('跨包资源未登记',1,'资源未登记',lambda p:cross_resource(p,False))
 case('跨包资源断链',1,'资源引用断链',
-     lambda p:append(p,'prompt/LUNO.md','\n`luno-core/references/no-cross-file.md`\n'))
+     lambda p:append(p,'prompt/DISPATCH.md','\n`luno-core/references/no-cross-file.md`\n'))
 case('跨包资源逃逸',1,'资源引用逃逸',
-     lambda p:append(p,'prompt/LUNO.md','\n`luno-core/references/../../outside.md`\n'))
+     lambda p:append(p,'prompt/DISPATCH.md','\n`luno-core/references/../../outside.md`\n'))
 def cross_symlink(p):
     (p/('skills/'+CROSS)).symlink_to(p/'tools/sync-targets.json')
-    append(p,'subagents/LENS.md','\n`'+CROSS+'`\n')
+    append(p,'subagents/REVIEW.md','\n`'+CROSS+'`\n')
 case('跨包资源经symlink',1,'资源引用逃逸',cross_symlink)
 
 # ── 合并资源的分支指针 ──
@@ -233,24 +233,28 @@ case('宿主端路径须为 HOME 相对路径',1,'宿主端路径形态',
 case('宿主端种类须符合对象类型',1,'宿主端身份种类冲突',
      lambda p:skill_obj(p,lambda o:o['ends']['codex'].__setitem__('kind','field')))
 case('生成常驻文件须使用对应 renderer',1,'宿主端身份种类冲突',
-     lambda p:registry(p,lambda d:d['objects'][0]['ends']['codex'].__setitem__('renderer','claude-main')))
+     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends']['codex'].__setitem__('renderer','claude-main')))
 def shared_host_path(p):
     def fn(d):
         sk=[o for o in d['objects'] if o['type']=='skill']
         sk[1]['ends']['codex']['paths']=sk[0]['ends']['codex']['paths']
     registry(p,fn)
 case('宿主端路径不能被不同对象占用',1,'宿主端身份多占',shared_host_path)
-case('原生角色 renderer',1,'宿主端身份种类冲突',
-     lambda p:registry(p,lambda d:[o for o in d['objects'] if o['id']=='subagents/LENS.md'][0]['ends']['codex'].__setitem__('renderer','claude-role')))
-case('原生角色 model',1,'宿主端原生角色登记冲突',
-     lambda p:registry(p,lambda d:[o for o in d['objects'] if o['id']=='subagents/LENS.md'][0]['ends']['codex'].__setitem__('model','other-model')))
-case('原生角色 model_reasoning_effort',1,'宿主端原生角色登记冲突',
-     lambda p:registry(p,lambda d:[o for o in d['objects'] if o['id']=='subagents/LENS.md'][0]['ends']['codex'].__setitem__('model_reasoning_effort','low')))
+case('prompt 宿主端缺 renderer',1,'宿主端身份种类冲突',
+     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends']['codex'].pop('renderer')))
+case('宿主端未知键',1,'宿主端身份种类冲突',
+     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends']['codex'].__setitem__('model','other-model')))
+case('宿主端路径越界',1,'宿主端身份种类冲突',
+     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['type']=='skill')['ends']['codex'].__setitem__('paths',['~/.codex/skills/wrong'])))
+case('宿主端路径被不同对象占用',1,'宿主端身份多占',
+     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends']['codex'].__setitem__('paths',['~/.agents/skills/luno-core'])))
+case('paseo 槽 present:true 不接受旧专用落点',1,'宿主端对象不支持',
+     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends'].__setitem__('paseo',{'present':True,'kind':'link','paths':['~/.luno/homes/legacy/AGENTS.md']})))
 def claude_end(fn):
     """给第一个 skill 与 prompt 补合法 claude 登记，再交给 fn 改坏。"""
     def setup(p):
         def edit(d):
-            next(o for o in d['objects'] if o['id']=='prompt/LUNO.md')['ends']['claude']={'present':True,'kind':'generated','paths':['~/.claude/CLAUDE.md'],'renderer':'claude-main'}
+            next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends']['claude']={'present':True,'kind':'generated','paths':['~/.claude/CLAUDE.md'],'renderer':'claude-main'}
             sk=next(o for o in d['objects'] if o['type']=='skill')
             sk['ends']['claude']={'present':True,'kind':'link','paths':['~/.claude/skills/'+sk['id']]}
             fn(d)
@@ -260,19 +264,30 @@ case('claude 端登记合法时通过',0,'无问题',claude_end(lambda d:None))
 case('claude 端路径须为精确落点',1,'宿主端身份种类冲突',
      claude_end(lambda d:next(o for o in d['objects'] if o['type']=='skill')['ends']['claude'].__setitem__('paths',['~/.claude/skills/other'])))
 case('claude 端生成文件须使用 claude-main',1,'宿主端身份种类冲突',
-     claude_end(lambda d:next(o for o in d['objects'] if o['id']=='prompt/LUNO.md')['ends']['claude'].__setitem__('renderer','codex-main')))
+     claude_end(lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends']['claude'].__setitem__('renderer','codex-main')))
 case('claude 端 present 须为布尔',1,'身份端结构',
      claude_end(lambda d:next(o for o in d['objects'] if o['type']=='skill')['ends']['claude'].__setitem__('present','yes')))
 case('claude 端不支持子代理',1,'宿主端对象不支持',
      claude_end(lambda d:[o for o in d['objects'] if o['type']=='subagent'][0]['ends'].__setitem__('claude',{'present':True,'kind':'link','paths':['~/.claude/x']})))
 case('claude prompt 不接受已退休的角色启动开关',1,'宿主端身份种类冲突',
-     claude_end(lambda d:next(o for o in d['objects'] if o['id']=='prompt/LUNO.md')['ends']['claude'].__setitem__('paseoProfileRoleBody',True)))
+     claude_end(lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends']['claude'].__setitem__('paseoProfileRoleBody',True)))
 def codex_prompt(p, fn):
     def edit(d):
         fn(next(o for o in d['objects'] if o['type']=='prompt')['ends']['codex'])
     registry(p,edit)
 case('codex prompt 不接受已退休的角色启动开关',1,'宿主端身份种类冲突',
      lambda p:codex_prompt(p,lambda v:v.__setitem__('paseoRoleStartup',True)))
+case('注册对象未知键被拒',1,'身份登记结构',
+     lambda p:registry(p,lambda d:d['objects'][0].__setitem__('legacy',True)))
+case('注册来源与身份不符被拒',1,'身份源不符',
+     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md').__setitem__('source','subagents/REVIEW.md')))
+def unknown_end(p):
+    registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends'].__setitem__('legacy',{'present':True}))
+case('登记多出未知端被拒',1,'身份端结构',unknown_end)
+case('缺位端带额外键被拒',1,'缺位身份冲突',
+     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends']['paseo'].__setitem__('id','leftover')))
+case('非技能资源登记非空被拒',1,'资源登记结构',
+     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['type']=='prompt').__setitem__('resources',['skills/luno-core/SKILL.md'])))
 def minis_paths(p):
     def fn(d):
         sk=[o for o in d['objects'] if o['type']=='skill']
