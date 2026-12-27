@@ -1,8 +1,10 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { AgentSetupSettings } from "./client/settings";
 import { SessionInfoNativePanel, SessionInfoPill } from "./client/session-info";
+import { installPluginFonts } from "./client/web";
 
 export default function contribute(client: PluginClientContext) {
+  const stopFonts = installPluginFonts();
   const stopSettings = client.addSettingsScreen({
     id: "paseo-agent-setup",
     title: "Paseo 统一会话装配",
@@ -22,6 +24,7 @@ export default function contribute(client: PluginClientContext) {
     Component: SessionInfoNativePanel,
   });
   return () => {
+    stopFonts();
     stopPanel();
     stopPill();
     stopSettings();

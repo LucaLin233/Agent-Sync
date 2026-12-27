@@ -5,6 +5,7 @@ import { startWorkspaceMetrics } from "./client/metrics/module";
 import { startHostMonitor } from "./client/monitor/module";
 import { toolboxSwitchesSubscription, type ToolboxSwitches } from "./shared/toolbox";
 import { createSubscriptionRetry } from "./client/metrics/subscription-retry";
+import { installPluginFonts } from "./client/web";
 
 /** One starter per module; a module starts once and its cleanup stops it. */
 const STARTERS = {
@@ -24,6 +25,7 @@ type ModuleName = keyof typeof STARTERS;
  * The settings page is always present — it is where the switches are turned on.
  */
 export default function contribute(client: PluginClientContext) {
+  const stopFonts = installPluginFonts();
   const running = new Map<ModuleName, () => void>();
   let disposed = false;
 
@@ -87,6 +89,7 @@ export default function contribute(client: PluginClientContext) {
   });
 
   return () => {
+    stopFonts();
     disposed = true;
     retry.dispose();
     releaseSwitches?.();

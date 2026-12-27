@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, Text, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Pressable, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Text } from "./fonts/text";
 import {
   type PluginAgentPanelProps,
   type PluginComposerPillItemProps,
@@ -235,7 +236,7 @@ function StatusBox({
       }}
     >
       <Icon name={active ? "Check" : "Minus"} size={13} color={color} />
-      <Text style={{ color, fontSize: size, fontWeight: "600", fontFamily: "monospace", flexShrink: 1 }}>{label}</Text>
+      <Text style={{ color, fontSize: size, fontWeight: "600", flexShrink: 1 }}>{label}</Text>
     </View>
   );
 }
@@ -337,7 +338,7 @@ function PanelCard({
                     justifyContent: "center",
                   }}
                 >
-                  <Text style={{ color: palette.blue, fontSize: sizes.count, lineHeight: sizes.count + 4, fontWeight: "600", fontFamily: "monospace" }}>
+                  <Text style={{ color: palette.blue, fontSize: sizes.count, lineHeight: sizes.count + 4, fontWeight: "600" }}>
                     {String(count)}
                   </Text>
                 </View>
@@ -880,7 +881,7 @@ function SkillsCard({
                       justifyContent: "center",
                       flexShrink: 0,
                     }}>
-                      <Text style={{ color: palette.blue, fontSize: 13, fontWeight: "600", fontFamily: "monospace" }}>
+                      <Text style={{ color: palette.blue, fontSize: 13, fontWeight: "600" }}>
                         {pad2(index + 1)}
                       </Text>
                     </View>

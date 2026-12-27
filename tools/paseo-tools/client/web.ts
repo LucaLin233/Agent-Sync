@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import { JETBRAINS_MONO_WOFF2_BASE64, jetbrainsMonoFontFaceCss } from "./fonts/index.ts";
 
 export const METRICS_PILL_ICON_TEST_ID = "a-paseo-tools-metrics-pill-icon";
 
@@ -113,6 +114,26 @@ export function matchChatPolishMetricsPill(): () => void {
 
   return () => {
     observer.disconnect();
+    style.remove();
+  };
+}
+
+
+/**
+ * Adds the toolbox's own @font-face sheet on web only. It is owned by this
+ * plugin's contribution and removed on teardown, independently of the other
+ * plugin and of host styles.
+ */
+export function installPluginFonts(): () => void {
+  if (Platform.OS !== "web" || typeof document === "undefined") return () => {};
+  const style = document.createElement("style");
+  style.textContent = jetbrainsMonoFontFaceCss(JETBRAINS_MONO_WOFF2_BASE64);
+  const head = document.head;
+  head.appendChild(style);
+  let alive = true;
+  return () => {
+    if (!alive) return;
+    alive = false;
     style.remove();
   };
 }

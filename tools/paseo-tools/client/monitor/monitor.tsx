@@ -7,7 +7,8 @@ import {
 } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AppState, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { AppState, Pressable, View, useWindowDimensions } from "react-native";
+import { Text } from "../fonts/text";
 import { hostResourcesRpc, type HostResources } from "../../shared/monitor/contract.ts";
 import {
   buildSeries,

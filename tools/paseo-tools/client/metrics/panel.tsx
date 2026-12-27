@@ -9,7 +9,8 @@ import {
 } from "@getpaseo/plugin/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, Text, View, useWindowDimensions } from "react-native";
+import { Pressable, View, useWindowDimensions } from "react-native";
+import { Text } from "../fonts/text";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import {
   averageFirstTokenMs,
