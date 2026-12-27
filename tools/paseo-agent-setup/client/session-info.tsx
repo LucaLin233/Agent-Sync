@@ -65,28 +65,20 @@ function compactTime(value: string | null): string {
   return new Date(parsed).toISOString().slice(0, 16).replace("T", " ") + " UTC";
 }
 
-function sourcePillLabel(source: "config" | "plugin" | "sdk"): string {
-  if (source === "config") return "配置声明";
-  if (source === "plugin") return "本插件贡献";
-  return "最终可核对";
-}
-
-function SourcePill({ source, theme }: { source: "config" | "plugin" | "sdk"; theme: Theme }) {
-  const size = fontSizes(theme);
-  return (
-    <View style={{
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-      borderRadius: 6,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      backgroundColor: theme.colors.surface2,
-    }}>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: Math.max(10, size.sm - 1), fontWeight: "600" }}>
-        {sourcePillLabel(source)}
-      </Text>
-    </View>
-  );
+function agentStatusText(status: string | null): string {
+  if (!status) return "未提供";
+  const labels: Record<string, string> = {
+    running: "运行中",
+    idle: "空闲",
+    initializing: "初始化中",
+    error: "异常",
+    closed: "已关闭",
+    completed: "已完成",
+    failed: "失败",
+    stopped: "已停止",
+    pending: "等待中",
+  };
+  return labels[status] ?? status;
 }
 
 function Badge({ label, tone, theme }: { label: string; tone: Tone; theme: Theme }) {
@@ -116,14 +108,12 @@ function Card({
   title,
   testID,
   status,
-  sources,
   theme,
   children,
 }: {
   title: string;
   testID?: string;
   status?: { label: string; tone: Tone };
-  sources?: ("config" | "plugin" | "sdk")[];
   theme: Theme;
   children: ReactNode;
 }) {
@@ -142,11 +132,6 @@ function Card({
           <Text style={{ color: theme.colors.foreground, fontSize: size.lg, fontWeight: "700" }}>
             {title}
           </Text>
-          {sources && sources.length > 0 ? (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-              {sources.map((source) => <SourcePill key={source} source={source} theme={theme} />)}
-            </View>
-          ) : null}
         </View>
         {status ? <Badge label={status.label} tone={status.tone} theme={theme} /> : null}
       </View>
@@ -286,6 +271,7 @@ function buildAlerts(info: SessionInfo): Alert[] {
   // 角色提示词/Profile 的状态由 PromptCard 徽标与详情承担，告警区不再重复；其余告警只留短标题。
   if (!info.daemon.ok) add("error", "基础配置：读取失败");
   if (!info.mcp.declared.ok) add("warning", "MCP 服务：配置暂未确认");
+  if (info.mcp.declared.ok && info.mcp.declared.error) add("warning", "MCP 服务：设置更新未生效，沿用上一有效设置");
   if (!info.skills.declared.ok) add("error", "技能：目录读取失败");
   if (!info.skills.live.ok) add("error", "技能：当前会话命令读取失败");
   if (!info.provider.ok) add("error", "提供方：信息读取失败");
@@ -333,8 +319,11 @@ function PromptCard({ info, theme }: { info: SessionInfo; theme: Theme }) {
   const profileBadge = profile
     ? { label: MATCH_LABEL[profile.match] ?? "无法确认", tone: matchTone(profile.match) }
     : null;
+  const profileNeedsAttention = !profile
+    || (profile.match !== "exact" && profile.match !== "trimmed")
+    || Boolean(prompt.profilesError);
   return (
-    <Card title="角色提示词" testID="card-prompt" status={status} sources={["sdk", "config"]} theme={theme}>
+    <Card title="角色提示词" testID="card-prompt" status={status} theme={theme}>
       {prompt.roleName ? (
         <InfoRow label="当前角色" value={prompt.roleName} theme={theme} />
       ) : prompt.ok && prompt.roleMatch === "missing" ? (
@@ -349,9 +338,9 @@ function PromptCard({ info, theme }: { info: SessionInfo; theme: Theme }) {
         ? <Note text={prompt.note} theme={theme} />
         : null}
       {!prompt.ok ? (
-        <Note text="角色提示词暂未验证，可稍后刷新或展开更多信息查看诊断。" theme={theme} />
+        <Note text="角色提示词暂未验证，可稍后刷新或展开高级详情查看诊断。" theme={theme} />
       ) : null}
-      {prompt.roleName ? (
+      {prompt.roleName && profileNeedsAttention ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 4 }}>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: size.sm, width: 88 }}>角色配置</Text>
           {profileBadge ? (
@@ -362,9 +351,6 @@ function PromptCard({ info, theme }: { info: SessionInfo; theme: Theme }) {
             </Text>
           )}
         </View>
-      ) : null}
-      {info.daemon.ok && info.daemon.appendSystemPrompt.present ? (
-        <Note text="另有服务端私人追加提示词（是否实际进入本会话无法从公共接口确认）。" theme={theme} />
       ) : null}
     </Card>
   );
@@ -386,27 +372,12 @@ function SkillsCard({ skills, theme }: { skills: SessionInfo["skills"]; theme: T
   const listLabel = open ? "收起技能列表" : "展开技能列表";
 
   return (
-    <Card title="技能" testID="card-skills" status={status} sources={["sdk", "config"]} theme={theme}>
+    <Card title="技能" testID="card-skills" status={status} theme={theme}>
       <InfoRow
-        label="技能命令"
+        label="技能数量"
         value={live.ok ? String(live.total) + " 个" : "暂未验证"}
         theme={theme}
       />
-      <InfoRow
-        label="技能目录"
-        value={!declared.configured
-          ? "未配置（由提供方原生发现）"
-          : !declared.ok
-            ? "暂未验证"
-            : !declared.enabled
-              ? "已关闭"
-              : "受管 " + String(declared.managed.length) + " 个 · 已导入 " + String(declared.imported.length) + " 个（声明）"}
-        theme={theme}
-      />
-      <Note text="只显示当前会话提供方返回的技能命令；不证明技能正文已加载。" theme={theme} />
-      {live.ok && live.total === 0 ? <Note text="当前会话返回 0 个技能命令。" theme={theme} /> : null}
-      {!live.ok ? <Note text="当前会话技能命令读取失败，暂未验证；可稍后刷新或展开更多信息查看诊断。" theme={theme} /> : null}
-      {!declared.ok ? <Note text="技能目录声明读取失败，暂未验证；可稍后刷新或展开更多信息查看诊断。" theme={theme} /> : null}
       {hasList ? (
         <Toggle
           label={listLabel}
@@ -483,6 +454,62 @@ function SkillsCard({ skills, theme }: { skills: SessionInfo["skills"]; theme: T
   );
 }
 
+function mcpCardStatus(mcp: SessionInfo["mcp"]): { label: string; tone: Tone } {
+  const { declared, captured } = mcp;
+  if (!declared.ok) return { label: "无法确认", tone: "warning" };
+  if (captured.status !== "captured") return { label: "无法确认", tone: "warning" };
+  const hasRequested = captured.total !== null
+    ? captured.total > 0
+    : captured.servers.length > 0;
+  if (hasRequested) return { label: "已请求追加", tone: "success" };
+  return captured.total === 0
+    ? { label: "本次未追加", tone: "muted" }
+    : { label: "总数未提供", tone: "muted" };
+}
+
+type DeclaredMcpServer = SessionInfo["mcp"]["declared"]["servers"][number];
+
+function mcpServerDevotion(mcp: SessionInfo["mcp"], provider: string | null, server: DeclaredMcpServer): string {
+  const { captured } = mcp;
+  const captureKnown = captured.status === "captured";
+  const applicable = provider !== null && server.providers.includes(provider);
+  const matched = captureKnown && applicable
+    ? captured.servers.find((item) => (
+        item.id === server.id
+        && item.name === server.name
+        && item.provider === provider
+        && (item.providers.length === 0 || item.providers.includes(provider))
+      ))
+    : undefined;
+  if (!server.enabled) return "已停用";
+  if (provider !== null && !applicable) return "不适用于当前提供方";
+  if (!captureKnown) return "注入未确认";
+  if (provider === null) return "未确认";
+  if (matched) return "已请求追加";
+  if (captured.truncated) return "未确认（列表已截断）";
+  if (captured.total === 0) return "本次未追加";
+  return "未确认";
+}
+
+function mcpServerStateText(mcp: SessionInfo["mcp"], provider: string | null, server: DeclaredMcpServer): string {
+  const devotion = mcpServerDevotion(mcp, provider, server);
+  return server.enabled ? "已启用 · " + devotion : "已停用";
+}
+
+function mcpSummaryText(declared: SessionInfo["mcp"]["declared"], provider: string | null): string {
+  if (!declared.ok) return "暂未验证";
+  if (declared.servers.length === 0) return "未声明 MCP 服务";
+  const enabled = declared.servers.filter((server) => server.enabled);
+  if (enabled.length === 0) return "无已启用服务";
+  if (provider === null) return "提供方未确认 · 配置已启用 " + String(enabled.length) + " 个";
+  const applicable = enabled.filter((server) => server.providers.includes(provider));
+  if (applicable.length === 0) return "无适用当前提供方的启用服务";
+  const names = applicable.map((server) => server.id);
+  const limit = 3;
+  if (names.length <= limit) return names.join("、");
+  return names.slice(0, limit).join("、") + " 等共 " + String(names.length) + " 个";
+}
+
 function McpCard({
   mcp,
   provider,
@@ -493,118 +520,29 @@ function McpCard({
   theme: Theme;
 }) {
   const { declared, captured } = mcp;
-  let status: { label: string; tone: Tone };
-  if (!declared.ok) status = { label: "无法确认", tone: "warning" };
-  else if (captured.status === "captured") {
-    const hasRequested = captured.total !== null
-      ? captured.total > 0
-      : captured.servers.length > 0;
-    status = hasRequested
-      ? { label: "已请求追加", tone: "success" }
-      : captured.total === 0
-        ? { label: "本次未追加", tone: "muted" }
-        : { label: "总数未提供", tone: "muted" };
-  } else status = { label: "无法确认", tone: "warning" };
-
   return (
-    <Card title="MCP 服务" testID="card-mcp" status={status} sources={["config", "plugin"]} theme={theme}>
+    <Card title="MCP 服务" testID="card-mcp" status={mcpCardStatus(mcp)} theme={theme}>
       <InfoRow
-        label="已配置服务"
-        value={!declared.ok
-          ? "暂未验证"
-          : declared.servers.length === 0 ? "未声明 MCP 服务" : String(declared.servers.length) + " 个"}
+        label="配置启用"
+        wrap
+        value={mcpSummaryText(declared, provider)}
         theme={theme}
       />
-      <InfoRow
-        label="本次注入"
-        value={captured.status === "captured"
-          ? captured.total === null
-            ? captured.servers.length === 0
-              ? "总数未提供"
-              : String(captured.servers.length) + " 个已请求追加（总数未提供）"
-            : captured.total === 0
-              ? "本次未追加"
-              : String(captured.total) + " 个已请求追加"
-                + (captured.truncated ? "（列表仅显示 " + String(captured.servers.length) + " 个）" : "")
-          : "尚未捕获"}
-        theme={theme}
-      />
-      {!declared.ok ? (
-        <Note text="MCP 配置暂未确认，暂未验证；可稍后刷新或展开更多信息查看诊断。" theme={theme} />
-      ) : null}
-      {declared.ok && declared.error ? (
-        <Note text="最近一次设置读取或更新未生效，当前仍沿用上一有效设置。" theme={theme} />
-      ) : null}
-      {captured.status === "unverified" ? (
-        <Note text="本次会话的 MCP 注入尚未捕获，暂不能确认（不代表为空或未加载）。" theme={theme} />
-      ) : null}
-      {captured.status === "captured" ? (
-        <Note text="仅表示本插件在本次打开时按服务与提供方追加的配置，不证明提供方已接受并加载。" theme={theme} />
-      ) : null}
-      {declared.ok && declared.servers.length > 0 ? (
-        <View style={{ gap: 6 }}>
-          {declared.servers.map((server) => {
-            const enabled = server.enabled;
-            const captureKnown = captured.status === "captured";
-            const applicable = provider !== null && server.providers.includes(provider);
-            const matched = captureKnown && applicable
-              ? captured.servers.find((item) => (
-                  item.id === server.id
-                  && item.name === server.name
-                  && item.provider === provider
-                  && (item.providers.length === 0 || item.providers.includes(provider))
-                ))
-              : undefined;
-            let devotion: string;
-            if (!enabled) devotion = "已停用";
-            else if (provider !== null && !applicable) devotion = "不适用于当前提供方";
-            else if (!captureKnown) devotion = "注入未确认";
-            else if (provider === null) devotion = "未确认";
-            else if (matched) devotion = "已请求追加";
-            else if (captured.truncated) devotion = "未确认（列表已截断）";
-            else if (captured.total === 0) devotion = "本次未追加";
-            else devotion = "未确认";
-            return (
-              <View key={server.id} style={{
-                padding: 8,
-                borderRadius: 9,
-                backgroundColor: theme.colors.surface2,
-                gap: 4,
-              }}>
-                <Text style={{ color: theme.colors.foreground, fontSize: fontSizes(theme).base, fontWeight: "600" }}>
-                  {server.id}
-                </Text>
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: fontSizes(theme).sm }}>
-                  {enabled ? "已启用 · " + devotion : "已停用"}
-                </Text>
-              </View>
-            );
-          })}
-        </View>
-      ) : null}
+      {declared.ok && captured.status !== "captured"
+        ? <Note text="本次会话 MCP 注入未确认（尚未捕获，不代表为空或未加载）。" theme={theme} />
+        : null}
+      {captured.status === "captured" && captured.truncated
+        ? <Note text="MCP 目标已截断，详见高级详情。" theme={theme} />
+        : null}
     </Card>
   );
 }
 
-function ToolsCard({ info, theme }: { info: SessionInfo; theme: Theme }) {
+function toolLayerTexts(info: SessionInfo) {
   const { daemon, contributions } = info;
   const policy = daemon.providerToolPolicy;
   const opening = daemon.openingCapabilities;
-  const policyDisabled = policy.declared ? (policy.disabledTools ?? []) : [];
-  const openingDisabled = opening.status === "captured" ? (opening.disabledTools ?? []) : [];
-  let status: { label: string; tone: Tone };
-  if (!daemon.ok) status = { label: "无法确认", tone: "warning" };
-  else if (daemon.tools.enabled === false || (policy.declared && policy.enabled === false)) {
-    status = { label: "已关闭", tone: "muted" };
-  } else if (policyDisabled.length > 0 || openingDisabled.length > 0
-    || (opening.status === "captured" && opening.tools === false)) {
-    status = { label: "部分受限", tone: "warning" };
-  } else if (daemon.tools.enabled === true || policy.enabled === true
-    || (opening.status === "captured" && opening.tools === true)) {
-    status = { label: "已启用", tone: "success" };
-  } else status = { label: "未声明", tone: "muted" };
 
-  // 配置开关：daemon 全局工具开关；打开时支持：本次打开请求能力；本插件贡献：本插件实际追加。
   let globalText: string;
   if (!daemon.ok) globalText = "暂未验证";
   else globalText = boolText(daemon.tools.enabled, "已启用", "已关闭", "未声明");
@@ -644,16 +582,37 @@ function ToolsCard({ info, theme }: { info: SessionInfo; theme: Theme }) {
     }
   }
 
+  return { globalText, policyText, openingText, contributionText };
+}
+
+function ToolsCard({ info, theme }: { info: SessionInfo; theme: Theme }) {
+  const { daemon, contributions } = info;
+  const policy = daemon.providerToolPolicy;
+  const opening = daemon.openingCapabilities;
+  const policyDisabled = policy.declared ? (policy.disabledTools ?? []) : [];
+  const openingDisabled = opening.status === "captured" ? (opening.disabledTools ?? []) : [];
+  let status: { label: string; tone: Tone };
+  if (!daemon.ok) status = { label: "无法确认", tone: "warning" };
+  else if (daemon.tools.enabled === false || (policy.declared && policy.enabled === false)) {
+    status = { label: "已关闭", tone: "muted" };
+  } else if (policyDisabled.length > 0 || openingDisabled.length > 0
+    || (opening.status === "captured" && opening.tools === false)) {
+    status = { label: "部分受限", tone: "warning" };
+  } else if (daemon.tools.enabled === true || policy.enabled === true
+    || (opening.status === "captured" && opening.tools === true)) {
+    status = { label: "已启用", tone: "success" };
+  } else status = { label: "未声明", tone: "muted" };
+
   return (
-    <Card title="工具" testID="card-tools" status={status} sources={["sdk", "plugin", "config"]} theme={theme}>
-      <InfoRow label="配置开关" value={globalText} theme={theme} />
-      <InfoRow label="提供方策略" value={policyText} theme={theme} />
-      <InfoRow label="打开时支持" value={openingText} theme={theme} />
-      <InfoRow label="本插件贡献" value={contributionText} theme={theme} />
-      <Note text="实际可用性未验证：0.22.4 公共接口不暴露当前会话最终加载的工具清单。" theme={theme} />
-      {!daemon.ok ? <Note text={daemon.ok === false && daemon.error ? "配置读取失败，可展开更多信息查看诊断。" : "配置暂未读取。"} theme={theme} /> : null}
+    <Card title="工具" testID="card-tools" status={status} theme={theme}>
+      {daemon.ok && opening.status !== "captured"
+        ? <Note text="打开时能力尚未捕获（未确认）。" theme={theme} />
+        : null}
+      {contributions.status === "unverified"
+        ? <Note text="本插件贡献尚未捕获（未确认）。" theme={theme} />
+        : null}
       {contributions.status === "captured" && contributions.truncated ? (
-        <Note text="部分本插件贡献已截断，实际总数见技术细节。" theme={theme} />
+        <Note text="部分本插件贡献已截断，详见高级详情。" theme={theme} />
       ) : null}
     </Card>
   );
@@ -661,27 +620,18 @@ function ToolsCard({ info, theme }: { info: SessionInfo; theme: Theme }) {
 
 function SessionBasicsCard({
   info,
-  fallbackWorkspaceId,
   theme,
 }: {
   info: SessionInfo;
-  fallbackWorkspaceId?: string;
   theme: Theme;
 }) {
   const agent = info.agent;
-  const status = agent.ok
-    ? { label: "已读取", tone: "success" as Tone }
-    : { label: "无法确认", tone: "warning" as Tone };
+  const status = agent.ok ? undefined : { label: "无法确认", tone: "warning" as Tone };
   return (
-    <Card title="会话基础" testID="card-basics" status={status} sources={["sdk"]} theme={theme}>
-      <InfoRow label="模型" value={agent.ok ? (agent.model ?? "未提供") : "暂未验证"} theme={theme} />
-      <InfoRow label="模式" value={agent.ok ? (agent.modeId ?? "未提供") : "暂未验证"} theme={theme} />
-      <InfoRow
-        label="工作区"
-        value={agent.ok ? (agent.workspaceId ?? fallbackWorkspaceId ?? "未提供") : "暂未验证"}
-        theme={theme}
-      />
-      {!agent.ok ? <Note text="会话快照暂未读取，可展开更多信息查看诊断。" theme={theme} /> : null}
+    <Card title="会话摘要" testID="card-basics" status={status} theme={theme}>
+      <InfoRow label="模型" value={agent.ok ? (agent.model ?? "未提供 · 未证实") : "暂未验证"} theme={theme} />
+      <InfoRow label="思考档" value={agent.ok ? (agent.thinkingOptionId ?? "未提供 · 未证实") : "暂未验证"} theme={theme} />
+      <InfoRow label="状态" value={agent.ok ? agentStatusText(agent.status) : "暂未验证"} theme={theme} />
     </Card>
   );
 }
@@ -733,7 +683,15 @@ function DetailNote({ text, theme }: { text: string; theme: Theme }) {
   );
 }
 
-function Details({ info, theme }: { info: SessionInfo; theme: Theme }) {
+function Details({
+  info,
+  theme,
+  fallbackWorkspaceId,
+}: {
+  info: SessionInfo;
+  theme: Theme;
+  fallbackWorkspaceId?: string;
+}) {
   const agent = info.agent;
   const prompt = info.prompt;
   const daemon = info.daemon;
@@ -759,9 +717,11 @@ function Details({ info, theme }: { info: SessionInfo; theme: Theme }) {
         <DetailRow label="模式 / 思考" value={agent.ok
           ? (agent.modeId ?? "未提供") + " / " + (agent.thinkingOptionId ?? "未提供")
           : "暂未验证"} theme={theme} />
-        <DetailRow label="状态" value={agent.ok ? (agent.status ?? "未提供") : "暂未验证"} theme={theme} />
+        <DetailRow label="状态" value={agent.ok
+          ? (agent.status ? agentStatusText(agent.status) + "（" + agent.status + "）" : "未提供")
+          : "暂未验证"} theme={theme} />
         <DetailRow label="目录" value={agent.ok ? (agent.cwd ?? "未提供") : "暂未验证"} theme={theme} />
-        <DetailRow label="工作区" value={agent.ok ? (agent.workspaceId ?? "未提供") : "暂未验证"} theme={theme} />
+        <DetailRow label="工作区" value={agent.ok ? (agent.workspaceId ?? fallbackWorkspaceId ?? "未提供") : "暂未验证"} theme={theme} />
         <DetailRow label="后台 / 父会话" value={agent.ok
           ? boolText(agent.background, "是", "否", "未提供") + " / " + (agent.parentAgentId ?? "无")
           : "暂未验证"} theme={theme} />
@@ -817,6 +777,7 @@ function Details({ info, theme }: { info: SessionInfo; theme: Theme }) {
             + " · 长度：" + String(daemon.appendSystemPrompt.length)
             + " · sha256：" + (daemon.appendSystemPrompt.sha256 ?? "无")
           : "暂未验证"} theme={theme} />
+        <DetailNote text="服务端私人追加提示词是否实际进入本会话，无法从 0.22.4 公共接口确认。" theme={theme} />
         <DetailRow label="旧 MCP 开关" value={daemon.ok
           ? "enabled=" + boolText(daemon.mcp.enabled, "true", "false", "未声明")
             + " · injectIntoAgents=" + boolText(daemon.mcp.injectIntoAgents, "true", "false", "未声明")
@@ -913,6 +874,14 @@ function Details({ info, theme }: { info: SessionInfo; theme: Theme }) {
             theme={theme}
           />
         )) : <DetailRow label="声明服务" value="暂未验证" theme={theme} />}
+        {mcp.declared.ok ? mcp.declared.servers.map((server) => (
+          <DetailRow
+            key={"state-" + server.id}
+            label={"服务状态 " + server.id}
+            value={mcpServerStateText(mcp, agent.ok ? agent.provider : null, server)}
+            theme={theme}
+          />
+        )) : null}
         <DetailNote text={mcp.declared.note} theme={theme} />
         <DetailRow label="本次捕获" value={mcp.captured.status === "captured"
           ? "已捕获 · 实际追加："
@@ -930,6 +899,18 @@ function Details({ info, theme }: { info: SessionInfo; theme: Theme }) {
       </DetailSection>
 
       <DetailSection title="工具、贡献与提供方" theme={theme}>
+        {(() => {
+          const toolTexts = toolLayerTexts(info);
+          return (
+            <>
+              <DetailRow label="配置开关" value={toolTexts.globalText} theme={theme} />
+              <DetailRow label="提供方策略" value={toolTexts.policyText} theme={theme} />
+              <DetailRow label="打开时支持" value={toolTexts.openingText} theme={theme} />
+              <DetailRow label="本插件贡献" value={toolTexts.contributionText} theme={theme} />
+              <DetailNote text="实际可用性未验证：0.22.4 公共接口不暴露当前会话最终加载的工具清单。" theme={theme} />
+            </>
+          );
+        })()}
         <DetailRow label="贡献状态" value={contributions.status
           + " · 命中受管：" + boolText(contributions.matched, "是", "否", "未捕获")
           + " · 上下文相符：" + boolText(contributions.contextMatches, "是", "否", "未捕获")
@@ -1054,16 +1035,14 @@ function SessionInfoBody({
       <SkillsCard skills={info.skills} theme={theme} />
       <McpCard mcp={info.mcp} provider={info.agent.ok ? info.agent.provider : null} theme={theme} />
       <ToolsCard info={info} theme={theme} />
-      <SessionBasicsCard info={info} fallbackWorkspaceId={fallbackWorkspaceId} theme={theme} />
-      <Card title="更多信息与技术细节" testID="card-details" theme={theme}>
-        <Toggle
-          label={detailsOpen ? "收起更多信息与技术细节" : "展开更多信息与技术细节"}
-          accessibilityLabel={detailsOpen ? "收起更多信息与技术细节" : "展开更多信息与技术细节"}
-          onPress={() => setDetailsOpen((value) => !value)}
-          theme={theme}
-        />
-        {detailsOpen ? <Details info={info} theme={theme} /> : null}
-      </Card>
+      <SessionBasicsCard info={info} theme={theme} />
+      <Toggle
+        label={detailsOpen ? "收起高级详情" : "展开高级详情"}
+        accessibilityLabel={detailsOpen ? "收起高级详情" : "展开高级详情"}
+        onPress={() => setDetailsOpen((value) => !value)}
+        theme={theme}
+      />
+      {detailsOpen ? <Details info={info} theme={theme} fallbackWorkspaceId={fallbackWorkspaceId} /> : null}
     </>
   );
 }
@@ -1152,12 +1131,9 @@ function SessionInfoView({
       contentContainerStyle={{ padding, gap: 10 }}
     >
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", columnGap: 8, rowGap: 6 }}>
-        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={{ color: theme.colors.foreground, fontSize: size.title, fontWeight: "700", flexShrink: 1 }}>
             当前会话信息
-          </Text>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: size.sm }}>
-            {info ? "按「角色 → 技能 → MCP → 工具 → 会话」查看" : "读取当前会话装配与配置声明"}
           </Text>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
