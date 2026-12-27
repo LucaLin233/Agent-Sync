@@ -1,8 +1,12 @@
 import { z } from "zod";
 import { defineRpc } from "@getpaseo/plugin";
 
-export const promptMatch = z.enum(["exact", "trimmed", "mismatch", "missing", "unverified"]);
+export const promptMatch = z.enum(["exact", "trimmed", "older", "mismatch", "missing", "unverified"]);
 export type PromptMatch = z.infer<typeof promptMatch>;
+
+/** Profile 只与当前部署声明包装比较；历史仅用于持久化会话，旧 Profile 仍按 mismatch。 */
+export const profileMatchSchema = z.enum(["exact", "trimmed", "mismatch", "missing", "unverified"]);
+export type ProfileMatch = z.infer<typeof profileMatchSchema>;
 
 export const promptSummary = z.object({
   present: z.boolean(),
@@ -61,7 +65,8 @@ export const sessionInfoSchema = z.object({
     /** 实际保存形式：声明包装（受管 Profile 文本）或纯角色正文（正式 SDK 原文）。 */
     sourceForm: z.enum(["wrapped", "bare", "unknown"]),
     /** 任意一种来源形式精确或 trim 后匹配；roleMatch 为最终判定。 */
-    roleMatchSource: z.enum(["wrapped", "bare", "ambiguous", "none"]),
+    /** 仅命中显式可信部署历史证据时才是 history；不读取任意 Git 历史。 */
+    roleMatchSource: z.enum(["wrapped", "bare", "history", "ambiguous", "none"]),
     sourceFile: z.string().nullable(),
     sourceLength: z.number().int().nullable(),
     profile: z.object({
@@ -70,7 +75,7 @@ export const sessionInfoSchema = z.object({
       provider: z.string(),
       model: z.string().nullable(),
       modeId: z.string().nullable(),
-      match: promptMatch,
+      match: profileMatchSchema,
       systemPromptLength: z.number().int().nullable(),
     }).nullable(),
     profilesError: z.string().nullable(),

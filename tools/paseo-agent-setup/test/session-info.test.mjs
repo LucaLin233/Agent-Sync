@@ -17,7 +17,7 @@ const {
 let registerDispatch;
 try { ({ registerDispatch } = await import("../server/dispatch.ts")); } catch { registerDispatch = null; }
 const { buildAppliedMcp } = await import("../server/mcp.ts");
-const { parseConfig, serverName, checkoutFromConfig, loadConfig, loadConfigWithCheckout, ConfigError } = await import("../server/config.ts");
+const { parseConfig, serverName, checkoutFromConfig, deployedRoleHistoryFromConfig, loadConfig, loadConfigWithCheckout, ConfigError } = await import("../server/config.ts");
 const { applySetupDetailed } = await import("../server/context.ts");
 const { sessionInfoSchema, sessionInfoRpc } = await import("../shared/session-info.ts");
 
@@ -887,7 +887,9 @@ test("loadConfigWithCheckout 单次读取同时返回 MCP 配置与 checkout；�
   const good = join(root, "good.json");
   const goodRaw = { ...MINIMAL_CONFIG, shared: { enabled: false, checkout: "/managed/agent-sync" } };
   await writeFile(good, JSON.stringify(goodRaw));
-  assert.deepEqual(loadConfigWithCheckout(good), { config: parseConfig(goodRaw), checkout: "/managed/agent-sync" });
+  assert.deepEqual(loadConfigWithCheckout(good), {
+    config: parseConfig(goodRaw), checkout: "/managed/agent-sync", deployedRoleHistory: {},
+  });
   assert.deepEqual(loadConfig(good), parseConfig(goodRaw));
 
   const badCheckout = join(root, "bad-checkout.json");
@@ -900,6 +902,153 @@ test("loadConfigWithCheckout 单次读取同时返回 MCP 配置与 checkout；�
   const notJson = join(root, "not-json.json");
   await writeFile(notJson, "{not json");
   assert.throws(() => loadConfigWithCheckout(notJson), (error) => error instanceof ConfigError && error.code === "config_not_json");
+});
+
+test("历史版本判定只认受信共享配置里已确认部署过的原文；非部署 Git 历史不算证据", async (t) => {
+  const root = await tempDir(t, "session-info-history-");
+  const current = "你是编码实施，负责角色。\n当前部署正文\n";
+  const old = "你是编码实施，负责角色。\n上一版已部署正文\n";
+  const allBodies = Object.fromEntries(Object.keys(ROLE_FILES).map((key) => [key, `你是${ROLE_NAMES[key]}，负责角色。\n当前${ROLE_NAMES[key]}正文\n`]));
+  allBodies.implement = current;
+  await writeRoleSources(root, allBodies);
+  const base = fakePaseo();
+  const agent = (await base.agents.ref().refresh()).agent;
+  const wrappedOld = `受管会话角色：编码实施。\n\n${old}`;
+
+  // 显式受信历史（wrapped exact / wrapped trimmed）才显示 older。
+  agent.persistence.metadata.systemPrompt = wrappedOld;
+  let info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: old } }));
+  assert.equal(info.prompt.roleMatch, "older");
+  assert.equal(info.prompt.roleMatchSource, "history");
+  assert.equal(info.prompt.roleName, "编码实施");
+  assert.equal(sessionInfoSchema.safeParse(info).success, true);
+  assert.match(info.prompt.note, /已确认部署的历史版本/);
+
+  agent.persistence.metadata.systemPrompt = wrappedOld + "\n";
+  info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: old } }));
+  assert.equal(info.prompt.roleMatch, "older");
+  assert.equal(info.prompt.roleMatchSource, "history");
+
+  // 当前 trimmed 仍然是正常成功匹配，不会被历史误判为较旧。
+  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${current}\n`;
+  info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: old } }));
+  assert.equal(info.prompt.roleMatch, "trimmed");
+  assert.equal(info.prompt.roleMatchSource, "wrapped");
+
+  // 当前部署与历史意外相同（或当前 were exact）仍优先当前 exact。
+  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${current}`;
+  info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: current } }));
+  assert.equal(info.prompt.roleMatch, "exact");
+  assert.equal(info.prompt.roleMatchSource, "wrapped");
+
+  // 旧会话 + 旧 Profile 同时存在：会话 yellow older，但 Profile 仍按当前 wrapper 判红 mismatch（不允许 older）。
+  agent.persistence.metadata.systemPrompt = old;
+  info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: old } }));
+  assert.equal(info.prompt.roleMatch, "older");
+  assert.equal(info.prompt.roleMatchSource, "history");
+  assert.equal(info.prompt.sourceForm, "bare");
+  assert.equal(info.prompt.declaredRole, null);
+  assert.equal(info.prompt.profile?.match, "mismatch", "Profile 仍按当前声明包装比较，历史仅影响会话自身");
+  assert.equal(sessionInfoSchema.safeParse(info).success, true);
+  // Profile schema 禁止 older：即使传入 older 也校验失败。
+  assert.equal(sessionInfoSchema.safeParse({
+    ...info, prompt: { ...info.prompt, profile: { ...info.prompt.profile, match: "older" } },
+  }).success, false);
+  agent.persistence.metadata.systemPrompt = "\n  " + old;
+  info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: old } }));
+  assert.equal(info.prompt.roleMatch, "older");
+
+  // 无受信历史证据时，即使 Git 临时历史存在同名旧正文，也不能判 older：声明包装判红 mismatch，纯正文无声明仍 missing。
+  agent.persistence.metadata.systemPrompt = wrappedOld;
+  const noHistory = await collectSessionInfo(base, "agent_1", context(root));
+  assert.equal(noHistory.prompt.roleMatch, "mismatch");
+  assert.equal(noHistory.prompt.roleMatchSource, "none");
+  agent.persistence.metadata.systemPrompt = old;
+  const noHistoryBare = await collectSessionInfo(base, "agent_1", context(root));
+  assert.equal(noHistoryBare.prompt.roleMatch, "missing");
+  assert.equal(noHistoryBare.prompt.roleMatchSource, "none");
+
+  // 空白历史正文不成立：只填空白不提供历史证据。
+  agent.persistence.metadata.systemPrompt = wrappedOld;
+  const blankHistory = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: "  \n" } }));
+  assert.equal(blankHistory.prompt.roleMatch, "mismatch");
+  assert.equal(blankHistory.prompt.roleMatchSource, "none");
+
+  // bare 不同角色 trim 后重合时必须保守；即使其一与 persisted 逐字节 exact，也不得用 exact 盖过歧义。
+  const trimRoot = await tempDir(t, "session-info-history-trim-");
+  const trimBodies = Object.fromEntries(Object.keys(ROLE_FILES).map((key) => [key, `你是${ROLE_NAMES[key]}，唯一当前正文。\n`]));
+  trimBodies.implement = "主体";
+  trimBodies.dispatch = "  主体  ";
+  await writeRoleSources(trimRoot, trimBodies);
+  agent.persistence.metadata.systemPrompt = "主体";
+  const trimInfo = await collectSessionInfo(base, "agent_1", context(trimRoot));
+  assert.equal(trimInfo.prompt.roleMatch, "unverified", "bare 跨角色 trim 重合必须保守");
+  assert.equal(trimInfo.prompt.roleMatchSource, "ambiguous");
+  // 历史 bare 不同角色 trim 重合同样保守（不能在 exact 命中时覆盖歧义）。
+  const oldTrimRoot = await tempDir(t, "session-info-history-old-trim-");
+  const oldTrimAll = Object.fromEntries(Object.keys(ROLE_FILES).map((key) => [key, `当前${ROLE_NAMES[key]}唯一正文`]));
+  await writeRoleSources(oldTrimRoot, oldTrimAll);
+  agent.persistence.metadata.systemPrompt = "历史正文";
+  const oldTrimInfo = await collectSessionInfo(base, "agent_1", context(oldTrimRoot, {
+    deployedRoleHistory: { implement: "历史正文", dispatch: "  历史正文  " },
+  }));
+  assert.equal(oldTrimInfo.prompt.roleMatch, "unverified");
+  assert.equal(oldTrimInfo.prompt.roleMatchSource, "ambiguous");
+  // 纯正文含声明角色：按历史登记的角色归属识别。
+  agent.persistence.metadata.systemPrompt = "历史正文";
+  const dispatchHistory = await collectSessionInfo(base, "agent_1", context(oldTrimRoot, {
+    deployedRoleHistory: { dispatch: "历史正文" },
+  }));
+  assert.equal(dispatchHistory.prompt.roleMatch, "older");
+  assert.equal(dispatchHistory.prompt.roleName, "总控调度");
+  // 错内容历史不能黄标。
+  const wrongText = await collectSessionInfo(base, "agent_1", context(oldTrimRoot, {
+    deployedRoleHistory: { implement: "别的正文" },
+  }));
+  assert.equal(wrongText.prompt.roleMatch, "missing");
+
+  // 当前其他角色源缺失时保守标未验证，不能凭历史直接断言较旧。
+  const partialRoot = await tempDir(t, "session-info-history-partial-");
+  await writeRoleSource(partialRoot, "implement", current);
+  agent.persistence.metadata.systemPrompt = old;
+  const partial = await collectSessionInfo(base, "agent_1", context(partialRoot, { deployedRoleHistory: { implement: old } }));
+  assert.equal(partial.prompt.roleMatch, "unverified");
+  assert.equal(partial.prompt.ok, false);
+
+  // 错角色的历史正文、改过的历史正文都不能黄标。
+  agent.persistence.metadata.systemPrompt = wrappedOld;
+  info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { dispatch: old } }));
+  assert.equal(info.prompt.roleMatch, "mismatch");
+  assert.equal(info.prompt.roleMatchSource, "none");
+  agent.persistence.metadata.systemPrompt = wrappedOld.replace("上一版", "被篡改");
+  info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: old } }));
+  assert.equal(info.prompt.roleMatch, "mismatch");
+
+  // 当前部署正文 priority: same history == current => exact（当前优先），不会变成 older。
+  assert.deepEqual(deployedRoleHistoryFromConfig({ shared: { deployedRoleHistory: { implement: old, bad: 3 } } }), { implement: old });
+  assert.deepEqual(deployedRoleHistoryFromConfig({ shared: { deployedRoleHistory: [] } }), {});
+});
+
+test("旧会话+旧 Profile 同时出现：会话 older，Profile 仍只比当前 wrapper 判红 mismatch", async (t) => {
+  const root = await tempDir(t, "session-info-old-profile-");
+  const current = "你是编码实施，负责角色。\n当前正文\n";
+  const old = "你是编码实施，负责角色。\n旧正文\n";
+  const allBodies = Object.fromEntries(Object.keys(ROLE_FILES).map((key) => [key, `你是${ROLE_NAMES[key]}，负责角色。\n当前${ROLE_NAMES[key]}正文\n`]));
+  allBodies.implement = current;
+  await writeRoleSources(root, allBodies);
+  const base = fakePaseo();
+  const paseo = {
+    ...base,
+    config: { get: async () => ({ requestId: "r", config: { daemon: {
+      agentProfiles: [{ id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "deepseek-flash", modeId: "full-access", systemPrompt: `受管会话角色：编码实施。\n\n${old}` }],
+    } } }) },
+  };
+  const agent = (await paseo.agents.ref().refresh()).agent;
+  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${old}`;
+  const info = await collectSessionInfo(paseo, "agent_1", context(root, { deployedRoleHistory: { implement: old } }));
+  assert.equal(info.prompt.roleMatch, "older");
+  assert.equal(info.prompt.profile?.match, "mismatch", "旧 Profile 仍红");
+  assert.equal(info.prompt.profile?.match === "older", false);
 });
 
 test("共享 checkout 解析与当前会话信息角色比对口径一致", async (t) => {

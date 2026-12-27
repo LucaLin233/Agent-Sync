@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
+  type PluginAgentPanelProps,
   type PluginComposerPillItemProps,
   type PluginComposerPillPopoverProps,
   useRpc,
+  useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, ScrollView } from "@getpaseo/plugin/client/ui";
 import { sessionInfoRpc, type PromptMatch, type SessionInfo } from "../shared/session-info";
@@ -32,6 +34,7 @@ function toneColor(theme: Theme, tone: Tone): string {
 const MATCH_LABEL: Record<PromptMatch, string> = {
   exact: "已匹配",
   trimmed: "已匹配",
+  older: "会话版本较旧",
   mismatch: "不一致",
   missing: "未找到",
   unverified: "无法确认",
@@ -39,6 +42,7 @@ const MATCH_LABEL: Record<PromptMatch, string> = {
 
 function matchTone(match: PromptMatch): Tone {
   if (match === "exact" || match === "trimmed") return "success";
+  if (match === "older") return "warning";
   if (match === "mismatch") return "danger";
   if (match === "unverified") return "warning";
   return "muted";
@@ -133,7 +137,7 @@ function Card({
       padding: 12,
       gap: 8,
     }}>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", columnGap: 8, rowGap: 6 }}>
         <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
           <Text style={{ color: theme.colors.foreground, fontSize: size.lg, fontWeight: "700" }}>
             {title}
@@ -168,13 +172,15 @@ function InfoRow({
 }) {
   const size = fontSizes(theme);
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: size.sm, width: 90 }}>{label}</Text>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", columnGap: 8, rowGap: 2 }}>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: size.sm, width: 88 }}>{label}</Text>
       <Text
         numberOfLines={wrap ? undefined : lines}
         ellipsizeMode="middle"
         style={{
-          flex: 1,
+          flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: 160,
           minWidth: 0,
           color: tone ?? theme.colors.foreground,
           fontSize: size.base,
@@ -269,39 +275,28 @@ function Chip({
   );
 }
 
-type Alert = { severity: "error" | "warning"; title: string; detail?: string };
+type Alert = { severity: "error" | "warning"; title: string };
 
 function buildAlerts(info: SessionInfo): Alert[] {
   const alerts: Alert[] = [];
-  const add = (severity: Alert["severity"], title: string, detail?: string) => {
-    if (!alerts.some((item) => item.title === title)) alerts.push({ severity, title, detail });
+  const add = (severity: Alert["severity"], title: string) => {
+    if (!alerts.some((item) => item.title === title)) alerts.push({ severity, title });
   };
-  if (!info.agent.ok) add("error", "会话基础：无法读取当前会话", "当前会话快照未能读取，部分信息可能无法确认。");
-  if (!info.prompt.ok) {
-    add("error", "角色提示词：无法确认", "会话保存的角色提示词暂未与当前部署核对。");
-  } else if (info.prompt.roleMatch === "mismatch") {
-    add("error", "角色提示词：与当前部署不一致", "当前会话保存的角色提示词和部署正文不同，需要核对。");
-  } else if (info.prompt.roleMatch === "unverified") {
-    add("warning", "角色提示词：无法确认", info.prompt.note);
-  }
-  if (info.prompt.profile && info.prompt.profile.match === "mismatch") {
-    add("error", "角色配置：与当前部署不一致", "当前提供方对应的角色配置正文与部署不同。");
-  } else if (info.prompt.roleName && info.prompt.ok && !info.prompt.profile && !info.prompt.profilesError) {
-    add("warning", "角色配置：未找到对应配置", "未在当前提供方下找到该角色对应的角色配置。");
-  }
-  if (!info.daemon.ok) add("error", "基础配置：读取失败", "服务端配置暂未读取，附加提示词与工具策略无法确认。");
-  if (!info.mcp.declared.ok) add("warning", "MCP 服务：配置暂未确认", "尚未取得有效的设置快照，本插件 MCP 声明暂未验证。");
-  if (!info.skills.declared.ok) add("error", "技能：目录读取失败", "技能目录声明暂未能读取。");
-  if (!info.skills.live.ok) add("error", "技能：当前会话命令读取失败", "当前会话返回的技能命令暂未确认。");
-  if (!info.provider.ok) add("error", "提供方：信息读取失败", "提供方目录暂未读取。");
+  if (!info.agent.ok) add("error", "会话基础：无法读取当前会话");
+  // 角色提示词/Profile 的状态由 PromptCard 徽标与详情承担，告警区不再重复；其余告警只留短标题。
+  if (!info.daemon.ok) add("error", "基础配置：读取失败");
+  if (!info.mcp.declared.ok) add("warning", "MCP 服务：配置暂未确认");
+  if (!info.skills.declared.ok) add("error", "技能：目录读取失败");
+  if (!info.skills.live.ok) add("error", "技能：当前会话命令读取失败");
+  if (!info.provider.ok) add("error", "提供方：信息读取失败");
   if (info.agent.ok && info.agent.provider && info.provider.ok && info.provider.catalog && !info.provider.catalog.found) {
-    add("warning", "提供方：未在目录中找到", "当前会话的提供方未出现在提供方目录中。");
+    add("warning", "提供方：未在目录中找到");
   }
   if (info.provider.ok && info.provider.catalog?.error) {
-    add("warning", "提供方：目录状态异常", "提供方目录报告了错误状态，详情可在技术细节查看。");
+    add("warning", "提供方：目录状态异常");
   }
   if (info.contributions.status === "stale_context") {
-    add("warning", "本插件贡献：打开记录与当前会话不一致", "上次捕获来自其它提供方或工作区，暂不作为当前会话证据。");
+    add("warning", "本插件贡献：打开记录与当前会话不一致");
   }
   return alerts;
 }
@@ -320,11 +315,6 @@ function Alerts({ alerts, theme }: { alerts: Alert[]; theme: Theme }) {
               <Text accessibilityRole="alert" style={{ color: theme.colors.foreground, fontSize: size.base, fontWeight: "600" }}>
                 {alert.title}
               </Text>
-              {alert.detail ? (
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: size.sm, lineHeight: size.sm + 4 }}>
-                  {alert.detail}
-                </Text>
-              ) : null}
             </View>
           </View>
         );
@@ -355,14 +345,15 @@ function PromptCard({ info, theme }: { info: SessionInfo; theme: Theme }) {
         <InfoRow label="当前角色" value="暂未验证" theme={theme} />
       )}
       {prompt.ok && prompt.roleMatch !== "exact" && prompt.roleMatch !== "trimmed"
+        && prompt.roleMatch !== "older"
         ? <Note text={prompt.note} theme={theme} />
         : null}
       {!prompt.ok ? (
         <Note text="角色提示词暂未验证，可稍后刷新或展开更多信息查看诊断。" theme={theme} />
       ) : null}
       {prompt.roleName ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: size.sm, width: 90 }}>角色配置</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 4 }}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: size.sm, width: 88 }}>角色配置</Text>
           {profileBadge ? (
             <Badge label={profileBadge.label} tone={profileBadge.tone} theme={theme} />
           ) : (
@@ -698,10 +689,12 @@ function SessionBasicsCard({
 function DetailRow({ label, value, theme }: { label: string; value: string; theme: Theme }) {
   const size = fontSizes(theme);
   return (
-    <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: size.sm, width: 132 }}>{label}</Text>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", columnGap: 8, rowGap: 2 }}>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: size.sm, width: 112 }}>{label}</Text>
       <Text style={{
-        flex: 1,
+        flexGrow: 1,
+        flexShrink: 1,
+        flexBasis: 180,
         minWidth: 0,
         color: theme.colors.foreground,
         fontSize: size.sm,
@@ -1075,13 +1068,21 @@ function SessionInfoBody({
   );
 }
 
-export function SessionInfoPanel({
+function SessionInfoView({
   theme,
   layout,
   agentId,
   workspaceId,
-  close,
-}: PluginComposerPillPopoverProps) {
+  revision,
+  onClose,
+}: {
+  theme: Theme;
+  layout: { compact: boolean };
+  agentId: string;
+  workspaceId: string;
+  revision?: number;
+  onClose?: () => void;
+}) {
   const rpc = useRpc(sessionInfoRpc);
   const [info, setInfo] = useState<SessionInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1089,23 +1090,28 @@ export function SessionInfoPanel({
   const [loading, setLoading] = useState(false);
   const size = fontSizes(theme);
 
+  const requestSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     try {
       const value = await rpc({ agentId });
+      if (seq !== requestSeq.current) return;
       setInfo(value);
+      setError(null);
     } catch {
+      if (seq !== requestSeq.current) return;
       setInfo(null);
       setError("session_info_rpc_failed");
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
   }, [agentId, rpc]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, revision]);
 
   const padding = layout.compact ? 12 : 16;
   const body = useMemo(() => {
@@ -1145,7 +1151,7 @@ export function SessionInfoPanel({
       style={{ backgroundColor: theme.colors.surface0 }}
       contentContainerStyle={{ padding, gap: 10 }}
     >
-      <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "space-between", columnGap: 8, rowGap: 6 }}>
         <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
           <Text style={{ color: theme.colors.foreground, fontSize: size.title, fontWeight: "700", flexShrink: 1 }}>
             当前会话信息
@@ -1173,21 +1179,23 @@ export function SessionInfoPanel({
               {loading ? "读取中…" : "刷新"}
             </Text>
           </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="关闭会话信息"
-            onPress={close}
-            style={{
-              paddingHorizontal: 10,
-              paddingVertical: 6,
-              borderRadius: 8,
-              backgroundColor: theme.colors.surface2,
-              borderWidth: 1,
-              borderColor: theme.colors.border,
-            }}
-          >
-            <Text style={{ color: theme.colors.foreground, fontSize: size.sm }}>关闭</Text>
-          </Pressable>
+          {onClose ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="关闭会话信息"
+              onPress={onClose}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 8,
+                backgroundColor: theme.colors.surface2,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+              }}
+            >
+              <Text style={{ color: theme.colors.foreground, fontSize: size.sm }}>关闭</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
       {body}
@@ -1195,14 +1203,64 @@ export function SessionInfoPanel({
   );
 }
 
-export function SessionInfoPill({ agentId, openPopover }: PluginComposerPillItemProps) {
+export function SessionInfoPanel({
+  theme,
+  layout,
+  agentId,
+  workspaceId,
+  close,
+}: PluginComposerPillPopoverProps) {
+  return (
+    <SessionInfoView
+      theme={theme}
+      layout={layout}
+      agentId={agentId}
+      workspaceId={workspaceId}
+      onClose={close}
+    />
+  );
+}
+
+/** 桌面宽屏原生独立标签页：不使用 popover 关闭按钮，重复打开由宿主复用并按 revision 刷新。 */
+export function SessionInfoNativePanel({
+  theme,
+  layout,
+  workspaceId,
+  agentId,
+  params,
+  revision,
+}: PluginAgentPanelProps) {
+  const effectiveAgentId = params?.agentId ?? agentId;
+  return (
+    <SessionInfoView
+      theme={theme}
+      layout={layout}
+      agentId={effectiveAgentId}
+      workspaceId={workspaceId}
+      revision={revision}
+    />
+  );
+}
+
+export function SessionInfoPill({ agentId, workspaceId, layout, openPopover }: PluginComposerPillItemProps) {
+  const workspaceLayout = useWorkspaceLayout(workspaceId);
   if (!agentId) return null;
   return (
     <ComposerPill
       icon="Info"
       label="会话信息"
       title="查看当前会话装配信息"
-      onPress={() => openPopover(SessionInfoPanel)}
+      onPress={() => {
+        if (layout.compact || layout.platform === "ios" || layout.platform === "android") {
+          openPopover(SessionInfoPanel);
+          return;
+        }
+        // 原生独立标签页：显式 reveal 复用并聚焦同一会话的已有标签，不创建 AI 会话。
+        workspaceLayout.open(
+          { panelId: "current-session-info", params: { agentId } },
+          { intent: "reveal" },
+        );
+      }}
     />
   );
 }

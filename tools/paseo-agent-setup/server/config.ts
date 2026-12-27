@@ -3,6 +3,7 @@
  * PASEO_AGENT_SETUP_CONFIG can select an alternate location.
  */
 import { readFileSync } from "node:fs";
+import { roleSources, type RoleKey } from "./roles";
 
 export const CONFIG_PATH_ENV = "PASEO_AGENT_SETUP_CONFIG";
 /** MCP 名只含 [A-Za-z0-9_-]：Codex 与 Claude 都接受，且跨端稳定。 */
@@ -195,12 +196,33 @@ export function checkoutFromConfig(raw: unknown): string {
   return value;
 }
 
+export type DeployedRoleHistory = Partial<Record<RoleKey, string>>;
+
+/**
+ * 受信 agent-setup.json 的 shared.deployedRoleHistory 仅保存“已确认为实际部署过”的历史角色正文
+ * （按角色键存原文），供会话信息区分“旧版已部署”与“真不一致”。不读取 Git 历史，也不接受任意内容。
+ */
+export function deployedRoleHistoryFromConfig(raw: unknown): DeployedRoleHistory {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const shared = (raw as Record<string, unknown>).shared;
+  if (shared === null || typeof shared !== "object" || Array.isArray(shared)) return {};
+  const value = (shared as Record<string, unknown>).deployedRoleHistory;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: DeployedRoleHistory = {};
+  for (const key of Object.keys(roleSources) as RoleKey[]) {
+    const body = (value as Record<string, unknown>)[key];
+    if (typeof body === "string" && body.trim().length > 0) result[key] = body;
+  }
+  return result;
+}
+
 export interface LoadedConfig {
   config: SetupConfig;
   checkout: string;
+  deployedRoleHistory: DeployedRoleHistory;
 }
 
-/** 只读取并解析一次受信配置文件，同时返回会话信息所需的 shared.checkout。 */
+/** 只读取并解析一次受信配置文件，同时返回会话信息所需的 shared.checkout 与已确认部署历史。 */
 export function loadConfigWithCheckout(path: string): LoadedConfig {
   let text: string;
   try {
@@ -214,7 +236,11 @@ export function loadConfigWithCheckout(path: string): LoadedConfig {
   } catch {
     throw new ConfigError("config_not_json");
   }
-  return { config: parseConfig(raw), checkout: checkoutFromConfig(raw) };
+  return {
+    config: parseConfig(raw),
+    checkout: checkoutFromConfig(raw),
+    deployedRoleHistory: deployedRoleHistoryFromConfig(raw),
+  };
 }
 
 export function loadConfig(path: string): SetupConfig {
