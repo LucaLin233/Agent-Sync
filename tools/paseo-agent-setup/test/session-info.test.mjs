@@ -79,6 +79,8 @@ function fakePaseo(overrides = {}) {
     effectiveThinkingOptionId: "high",
     status: "running",
     cwd: "/tmp/work",
+    createdAt: "2026-12-27T10:30:00.000Z",
+    lastUsage: { inputTokens: 900, outputTokens: 300, contextWindowUsedTokens: 12000, contextWindowMaxTokens: 128000 },
     workspaceId: "wks_1",
     background: false,
     labels: { "paseo.parent-agent-id": "parent_1" },
@@ -1083,4 +1085,35 @@ test("RPC 输入契约只接受非空 agentId，输出契约与采集结果一�
   const info = await collectSessionInfo(fakePaseo(), "agent_1", context(""));
   const parsed = sessionInfoSchema.safeParse(info);
   assert.equal(parsed.success, true, JSON.stringify(parsed.error?.issues ?? []));
+});
+
+test("SI-13 会话概览字段：createdAt、上下文占用仅取公开快照；缺失/非法不造零，不用末轮代累计", async () => {
+  const paseo = fakePaseo();
+  const info = await collectSessionInfo(paseo, "agent_1", context(""));
+  assert.equal(info.agent.createdAt, "2026-12-27T10:30:00.000Z");
+  assert.deepEqual(info.agent.contextUsage, { usedTokens: 12000, maxTokens: 128000 });
+
+  const base = fakePaseo();
+  const agent = (await base.agents.ref().refresh()).agent;
+  delete agent.createdAt;
+  delete agent.lastUsage;
+  const missing = await collectSessionInfo(base, "agent_1", context(""));
+  assert.equal(missing.agent.createdAt, null);
+  assert.equal(missing.agent.contextUsage, null);
+  assert.equal(sessionInfoSchema.safeParse(missing).success, true);
+
+  const invalid = fakePaseo();
+  const invalidAgent = (await invalid.agents.ref().refresh()).agent;
+  invalidAgent.createdAt = "not-a-time";
+  invalidAgent.lastUsage = { inputTokens: 900, outputTokens: 300, contextWindowUsedTokens: -1, contextWindowMaxTokens: 0 };
+  const invalidInfo = await collectSessionInfo(invalid, "agent_1", context(""));
+  assert.equal(invalidInfo.agent.createdAt, null);
+  assert.equal(invalidInfo.agent.contextUsage, null);
+
+  // 仅报告 used 时保留 used，绝不把上一轮 input/output Tokens 当作上下文占用或累计。
+  const partial = fakePaseo();
+  const partialAgent = (await partial.agents.ref().refresh()).agent;
+  partialAgent.lastUsage = { inputTokens: 900, outputTokens: 300, contextWindowUsedTokens: 4096 };
+  const partialInfo = await collectSessionInfo(partial, "agent_1", context(""));
+  assert.deepEqual(partialInfo.agent.contextUsage, { usedTokens: 4096, maxTokens: null });
 });

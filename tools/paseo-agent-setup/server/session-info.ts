@@ -709,6 +709,18 @@ export async function collectSessionInfo(
   };
 
   // 会话基础信息
+  const rawUsage = agentSnapshot?.lastUsage && typeof agentSnapshot.lastUsage === "object"
+    ? agentSnapshot.lastUsage as Record<string, unknown>
+    : null;
+  const usedTokens = rawUsage && typeof rawUsage.contextWindowUsedTokens === "number"
+    && Number.isFinite(rawUsage.contextWindowUsedTokens) && rawUsage.contextWindowUsedTokens >= 0
+    ? Math.round(rawUsage.contextWindowUsedTokens)
+    : null;
+  const maxTokens = rawUsage && typeof rawUsage.contextWindowMaxTokens === "number"
+    && Number.isFinite(rawUsage.contextWindowMaxTokens) && rawUsage.contextWindowMaxTokens > 0
+    ? Math.round(rawUsage.contextWindowMaxTokens)
+    : null;
+  const contextUsage = usedTokens !== null ? { usedTokens, maxTokens } : null;
   const agent: SessionInfo["agent"] = {
     ok: agentRes.ok && agentSnapshot !== null,
     error: !agentRes.ok ? "agent_read_failed" : agentSnapshot === null ? "agent_not_found" : null,
@@ -720,6 +732,9 @@ export async function collectSessionInfo(
     thinkingOptionId: agentSnapshot?.effectiveThinkingOptionId ?? agentSnapshot?.thinkingOptionId ?? null,
     status: agentSnapshot?.status ?? null,
     cwd: agentSnapshot?.cwd ?? null,
+    createdAt: typeof agentSnapshot?.createdAt === "string" && !Number.isNaN(Date.parse(agentSnapshot.createdAt))
+      ? agentSnapshot.createdAt : null,
+    contextUsage,
     workspaceId: agentSnapshot?.workspaceId ?? null,
     background: typeof agentSnapshot?.background === "boolean" ? agentSnapshot.background : null,
     parentAgentId: typeof agentSnapshot?.labels?.["paseo.parent-agent-id"] === "string"

@@ -43,6 +43,13 @@ export const sessionInfoSchema = z.object({
     thinkingOptionId: z.string().nullable(),
     status: z.string().nullable(),
     cwd: z.string().nullable(),
+    /** 官方快照 createdAt；能可靠取得时展示创建时间，不推算。 */
+    createdAt: z.string().nullable(),
+    /** 仅取官方快照 lastUsage 中当前上下文占用；未报告时省略，不以上一轮或累计值代填。 */
+    contextUsage: z.object({
+      usedTokens: z.number().int(),
+      maxTokens: z.number().int().nullable(),
+    }).nullable(),
     workspaceId: z.string().nullable(),
     background: z.boolean().nullable(),
     parentAgentId: z.string().nullable(),
