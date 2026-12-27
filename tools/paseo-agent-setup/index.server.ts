@@ -2,11 +2,13 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_PATH_ENV, ConfigError, loadConfig, type SetupConfig } from "./server/config";
-import { applySetup } from "./server/context";
+import { CONFIG_PATH_ENV, ConfigError, loadConfigWithCheckout, serverName, type SetupConfig } from "./server/config";
+import { applySetupDetailed } from "./server/context";
 import { createBridgeSockets } from "./server/socket";
 import { resolveSettings, setupMetadata } from "./server/overlay";
+import { collectSessionInfo, createContributionTracker, snapshotRequestForCapture, snapshotResultForCapture } from "./server/session-info";
 import { emptyMetadata, setupMetadataRpc } from "./shared/metadata";
+import { sessionInfoRpc } from "./shared/session-info";
 import { agentSetupSettings, type AgentSetupSettings } from "./shared/settings";
 
 export default function contribute(server: PluginServerContext) {
@@ -17,12 +19,22 @@ export default function contribute(server: PluginServerContext) {
   // 设置页总是注册，但只有受信配置存在时才装配会话；没有配置时 launch 行为与旧版相同。
   const settings = server.registerSettings(agentSetupSettings);
   const configured = Boolean(override) || existsSync(path);
+  const tracker = createContributionTracker();
   if (!configured) {
     server.handle(setupMetadataRpc, () => emptyMetadata());
-    return () => {};
+    server.handle(sessionInfoRpc, ({ agentId }, { paseo }) => collectSessionInfo(paseo, agentId, {
+      checkout: "", skills: null, mcpServers: [], tracker,
+      settings: { configured: false, available: false, error: null },
+    }));
+    const removeHook = server.addHook("agent.open.before", async ({ request }) => {
+      const before = snapshotRequestForCapture(request);
+      tracker.capture(request, before, before, false);
+      return request;
+    });
+    return () => { removeHook(); };
   }
 
-  const base: SetupConfig = loadConfig(path);
+  const { config: base, checkout } = loadConfigWithCheckout(path);
   // 受信配置决定桥接脚本与所有认证目标；设置文档改不了它，所以桥接器只建一次。
   const bridges = createBridgeSockets(base.mcp.bridgeEntry);
 
@@ -67,6 +79,29 @@ export default function contribute(server: PluginServerContext) {
       settingsAvailable: appliedRevision !== null, settingsRevision: appliedRevision,
     };
   });
+  server.handle(sessionInfoRpc, async ({ agentId }, { paseo }) => {
+    await initialized;
+    const effective = config;
+    return collectSessionInfo(paseo, agentId, {
+      checkout,
+      skills: null,
+      mcpServers: effective.mcp.servers.map((spec) => ({
+        id: spec.id,
+        name: serverName(spec.id),
+        enabled: spec.enabled,
+        transport: spec.transport,
+        hasAuth: Boolean(spec.tokenEnv),
+        providers: [...spec.providers],
+        url: spec.url ?? null,
+      })),
+      tracker,
+      settings: {
+        configured: true,
+        available: appliedRevision !== null,
+        error: diagnostic,
+      },
+    });
+  });
   // 首次读取或手动重载期间，迟到的读回不能覆盖较新的订阅。
   let updates = 0;
   const unsubscribe = settings.subscribe((state) => {
@@ -94,10 +129,19 @@ export default function contribute(server: PluginServerContext) {
   };
   // 未命中受管范围的请求不等待初始化；首次装配前等待初读完成，无有效快照时明确失败。
   const remove = server.addHook("agent.open.before", async ({ request }) => {
-    if (!expectsManaged(request)) return;
+    const before = snapshotRequestForCapture(request);
+    if (!expectsManaged(request)) {
+      tracker.capture(request, before, before, false);
+      return request;
+    }
     await initialized;
     if (appliedRevision === null) throw new ConfigError("settings_unavailable");
-    return applySetup(config, request, bridges.open);
+    const applied = await applySetupDetailed(config, request, bridges.open);
+    const after = applied.request
+      ? snapshotResultForCapture(applied.request, applied.mcp)
+      : { ...before, mcpApplied: applied.mcp };
+    tracker.capture(request, before, after, true);
+    return applied.request;
   });
   return () => {
     unsubscribe();

@@ -1,7 +1,7 @@
 // 入口装配：用假的 server 上下文跑真实 index.server.ts，核设置注册、元数据与 hook。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -60,6 +60,21 @@ function fakeServer(saved) {
   return { server, hooks, handlers, listeners };
 }
 
+function fakePaseo(cwd = "/tmp/work") {
+  return {
+    agents: { ref: () => ({
+      refresh: async () => ({ agent: {
+        id: "agent_1", title: "入口测试", provider: "codex-cchp", cwd,
+        workspaceId: "wks_1", status: "idle", capabilities: {},
+        persistence: { metadata: { systemPrompt: null } },
+      } }),
+      commands: async () => ({ agentId: "agent_1", error: null, commands: [] }),
+    }) },
+    config: { get: async () => ({ requestId: "r", config: { daemon: { agentProfiles: [] } } }) },
+    providers: { snapshot: async () => ({ entries: [] }) },
+  };
+}
+
 test("没有受信配置时仍注册设置页，但不装配会话", async (t) => {
   const { server, hooks, handlers } = fakeServer();
   const emptyHome = await mkdtemp(join(tmpdir(), "paseo-settings-empty-"));
@@ -73,9 +88,13 @@ test("没有受信配置时仍注册设置页，但不装配会话", async (t) =
     assert.equal(Object.hasOwn(meta, "shared"), false);
     assert.equal(handlers.has("skills.import"), false);
     assert.equal(handlers.has("skills.remove"), false);
+    const noConfigInfo = await handlers.get("session-info")({ agentId: "agent_1" }, { paseo: fakePaseo() });
+    assert.equal(noConfigInfo.mcp.declared.ok, true, "无受信配置是正常空声明");
+    assert.equal(noConfigInfo.mcp.declared.error, null);
+    assert.deepEqual(noConfigInfo.mcp.declared.servers, []);
     const request = { provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [] };
     const output = hooks.length ? await hooks[0][1]({ request }) : undefined;
-    assert.equal(output, undefined);
+    assert.deepEqual(output, request, "没有受信配置时 hook 不装配，原样保留请求");
   } finally {
     cleanup();
     delete process.env.PASEO_HOME;
@@ -112,6 +131,31 @@ test("受信配置存在时元数据来自文件，设置保存后影响下一�
     delete process.env.PASEO_AGENT_SETUP_CONFIG;
     delete process.env.PASEO_HOME;
   }
+});
+
+test("成功空配置：session-info 的 mcp.declared 为成功空声明", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "paseo-empty-mcp-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "agent-setup.json");
+  await writeFile(path, JSON.stringify({
+    version: 1,
+    providers: ["codex-cchp"],
+    mcp: { enabled: false, servers: {} },
+  }));
+  const previousConfig = process.env.PASEO_AGENT_SETUP_CONFIG;
+  process.env.PASEO_AGENT_SETUP_CONFIG = path;
+  t.after(() => {
+    if (previousConfig === undefined) delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    else process.env.PASEO_AGENT_SETUP_CONFIG = previousConfig;
+  });
+  const { server, handlers } = fakeServer();
+  const cleanup = contribute(server);
+  t.after(cleanup);
+  const info = await handlers.get("session-info")({ agentId: "agent_1" }, { paseo: fakePaseo() });
+  assert.equal(info.mcp.declared.ok, true);
+  assert.equal(info.mcp.declared.error, null);
+  assert.deepEqual(info.mcp.declared.servers, []);
+  assert.equal(info.mcp.declared.note.includes("不证明"), true);
 });
 
 test("旧设置通过 JSON 存储边界，技能与退役正文被忽略且不追加任何提示词", async (t) => {
@@ -196,14 +240,15 @@ test("首次会话装配前等待已保存设置初始化，初读失败或非�
       new Promise((resolve) => setTimeout(() => resolve("pending"), 20)),
     ]);
     assert.equal(race, "pending");
+    const excluded = [
+      { ...request(), purpose: "history" },
+      { ...request(), provider: "other-provider" },
+    ];
     const exclusions = await Promise.race([
-      Promise.all([
-        hook({ request: { ...request(), purpose: "history" } }),
-        hook({ request: { ...request(), provider: "other-provider" } }),
-      ]),
+      Promise.all(excluded.map((item) => hook({ request: item }))),
       new Promise((resolve) => setImmediate(() => resolve("pending"))),
     ]);
-    assert.deepEqual(exclusions, [undefined, undefined]);
+    assert.deepEqual(exclusions, excluded);
     readState = { status: "ready", revision: "r1", values: { servers: [{ id: "plain", enabled: false }] } };
     releaseRead();
     const out = await pending;
@@ -246,8 +291,15 @@ test("首次会话装配前等待已保存设置初始化，初读失败或非�
     assert.equal(metaFailed.settings.servers[0].enabled, true, "元数据仍按受信配置展示，未采用保存值");
     assert.equal(metaFailed.settingsError, "settings_read_failed");
     assert.equal(metaFailed.settingsAvailable, false);
-    assert.equal(await hooks2[0][1]({ request: { ...request(), provider: "other-provider" } }), undefined);
-    assert.equal(await hooks2[0][1]({ request: { ...request(), purpose: "history" } }), undefined);
+    const infoFailed = await handlers2.get("session-info")({ agentId: "agent_1" }, { paseo: fakePaseo() });
+    assert.equal(infoFailed.mcp.declared.ok, false, "与 setup-metadata 一致：尚无有效设置快照不能给确定声明");
+    assert.equal(infoFailed.mcp.declared.error, "settings_read_failed");
+    assert.deepEqual(infoFailed.mcp.declared.servers, [], "不把受信默认合并且未保存的配置显示为已启用");
+    assert.equal(JSON.stringify(infoFailed).includes("private detail"), false, "不泄漏原始异常文本");
+    const other = { ...request(), provider: "other-provider" };
+    assert.deepEqual(await hooks2[0][1]({ request: other }), other);
+    const history = { ...request(), purpose: "history" };
+    assert.deepEqual(await hooks2[0][1]({ request: history }), history);
     cleanup2();
     cleanup();
   } finally {
@@ -310,9 +362,63 @@ test("订阅新快照后迟到的初读成功或失败都不覆写有效值与�
     assert.equal(rejected.settings.servers[0].enabled, false);
     assert.equal(rejected.settingsRevision, "new");
     assert.equal(rejected.settingsError, "settings_rejected");
+    const infoRejected = await handlers.get("session-info")({ agentId: "agent_1" }, { paseo: fakePaseo() });
+    assert.equal(infoRejected.mcp.declared.ok, true, "已有有效快照时保留上一有效结果");
+    assert.equal(infoRejected.mcp.declared.error, "settings_rejected", "安全诊断准确反映更新失败");
+    assert.deepEqual(infoRejected.mcp.declared.servers.map((entry) => entry.id), ["plain"]);
+    assert.equal(infoRejected.mcp.declared.servers[0].enabled, false, "沿用上一有效快照（MCP 已关）");
+    assert.match(infoRejected.mcp.declared.note, /沿用上一有效快照/);
     cleanup();
   } finally {
     delete process.env.PASEO_AGENT_SETUP_CONFIG;
     delete process.env.PASEO_HOME;
   }
+});
+
+test("合法 PASEO_AGENT_SETUP_CONFIG 替代路径的 shared.checkout 传入会话信息角色比对", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-session-info-entry-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const checkout = join(root, "checkout");
+  await mkdir(join(checkout, "subagents"), { recursive: true });
+  const body = "你是编码实施，负责角色。\n正文\n";
+  await writeFile(join(checkout, "subagents", "IMPLEMENT.md"), body);
+  const configPath = join(root, "alt-agent-setup.json");
+  await writeFile(configPath, JSON.stringify({
+    version: 1,
+    providers: ["codex-cchp"],
+    shared: { enabled: false, checkout },
+    mcp: { enabled: false, servers: {} },
+  }));
+  const previousConfig = process.env.PASEO_AGENT_SETUP_CONFIG;
+  const previousHome = process.env.PASEO_HOME;
+  process.env.PASEO_AGENT_SETUP_CONFIG = configPath;
+  process.env.PASEO_HOME = join(root, "empty-home");
+  t.after(() => {
+    if (previousConfig === undefined) delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    else process.env.PASEO_AGENT_SETUP_CONFIG = previousConfig;
+    if (previousHome === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = previousHome;
+  });
+
+  const { server, handlers } = fakeServer();
+  const cleanup = contribute(server);
+  t.after(cleanup);
+  const persisted = `受管会话角色：编码实施。\n\n${body}`;
+  const paseo = {
+    agents: { ref: () => ({
+      refresh: async () => ({ agent: {
+        id: "agent_1", title: "入口测试", provider: "codex-cchp", cwd: root,
+        workspaceId: "wks_1", status: "idle", capabilities: {},
+        persistence: { metadata: { systemPrompt: persisted } },
+      } }),
+      commands: async () => ({ agentId: "agent_1", error: null, commands: [] }),
+    }) },
+    config: { get: async () => ({ requestId: "r", config: { daemon: { agentProfiles: [] } } }) },
+    providers: { snapshot: async () => ({ entries: [] }) },
+  };
+  const info = await handlers.get("session-info")({ agentId: "agent_1" }, { paseo });
+  assert.equal(info.prompt.roleMatch, "exact");
+  assert.equal(info.prompt.declaredRole, "编码实施");
+  assert.equal(info.prompt.sourceForm, "wrapped");
+  assert.equal(info.prompt.error, null);
 });

@@ -168,7 +168,7 @@ export function parseConfig(raw: unknown): SetupConfig {
   const doc = object(raw, "config_not_object");
   if (doc.version !== 1) throw new ConfigError("config_version");
   const providers = providerIds(doc.providers ?? [], "providers_invalid");
-  // 旧的 shared 字段只保留兼容解析：技能由 provider 原生发现，插件不再读取共享检出或技能路径。
+  // 旧的 shared 字段只保留兼容解析：技能由 provider 原生发现；会话信息只读使用 shared.checkout 比对角色提示词。
   const mcpDoc = object(doc.mcp ?? { enabled: false }, "mcp_invalid");
   const mcpEnabled = bool(mcpDoc.enabled ?? false, "mcp_enabled_invalid");
   const servers = parseServers(mcpDoc.servers ?? {}, providers);
@@ -185,7 +185,23 @@ export function parseConfig(raw: unknown): SetupConfig {
   };
 }
 
-export function loadConfig(path: string): SetupConfig {
+/** 受信 agent-setup.json 只取 shared.checkout 的非秘密路径；非法或缺省返回空串。 */
+export function checkoutFromConfig(raw: unknown): string {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return "";
+  const shared = (raw as Record<string, unknown>).shared;
+  if (shared === null || typeof shared !== "object" || Array.isArray(shared)) return "";
+  const value = (shared as Record<string, unknown>).checkout;
+  if (typeof value !== "string" || !value.startsWith("/") || value.split("/").includes("..")) return "";
+  return value;
+}
+
+export interface LoadedConfig {
+  config: SetupConfig;
+  checkout: string;
+}
+
+/** 只读取并解析一次受信配置文件，同时返回会话信息所需的 shared.checkout。 */
+export function loadConfigWithCheckout(path: string): LoadedConfig {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
@@ -198,7 +214,11 @@ export function loadConfig(path: string): SetupConfig {
   } catch {
     throw new ConfigError("config_not_json");
   }
-  return parseConfig(raw);
+  return { config: parseConfig(raw), checkout: checkoutFromConfig(raw) };
+}
+
+export function loadConfig(path: string): SetupConfig {
+  return loadConfigWithCheckout(path).config;
 }
 
 /**
