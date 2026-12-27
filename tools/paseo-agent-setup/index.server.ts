@@ -86,11 +86,10 @@ export default function contribute(server: PluginServerContext) {
 
   // 本请求是否本应由插件装配：受信配置的 base 开关可能为 false 而保存设置开启，
   // 甚至受信 MCP 列表为空也可保存公开 MCP，所以只按受信配置可证明「永不装配」的边界排除：
-  // 历史、受信名单外、后台。
-  const expectsManaged = (request: { purpose?: string; provider: string; background?: boolean }) => {
+  // 历史会话与受信名单外；后台隐藏会话与前台新建同为 interactive，正常参与装配。
+  const expectsManaged = (request: { purpose?: string; provider: string }) => {
     if (request.purpose === "history") return false;
     if (!base.providers.includes(request.provider)) return false;
-    if (request.background) return false;
     return true;
   };
   // 未命中受管范围的请求不等待初始化；首次装配前等待初读完成，无有效快照时明确失败。

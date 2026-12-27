@@ -199,16 +199,17 @@ test("首次会话装配前等待已保存设置初始化，初读失败或非�
     const exclusions = await Promise.race([
       Promise.all([
         hook({ request: { ...request(), purpose: "history" } }),
-        hook({ request: { ...request(), background: true } }),
         hook({ request: { ...request(), provider: "other-provider" } }),
       ]),
       new Promise((resolve) => setImmediate(() => resolve("pending"))),
     ]);
-    assert.deepEqual(exclusions, [undefined, undefined, undefined]);
+    assert.deepEqual(exclusions, [undefined, undefined]);
     readState = { status: "ready", revision: "r1", values: { servers: [{ id: "plain", enabled: false }] } };
     releaseRead();
     const out = await pending;
     assert.equal(out, undefined, "保存为关闭后不再注入默认 MCP");
+    const hidden = await hook({ request: { ...request(), background: true } });
+    assert.equal(hidden, undefined, "后台隐藏会话也等待设置生效，不绕过保存值");
 
     const meta = await handlers.get("setup-metadata")({});
     assert.equal(meta.settings.servers[0].enabled, false);

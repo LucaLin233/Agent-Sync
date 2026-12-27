@@ -6,10 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadSettings } from "./support/settings-harness.mjs";
+import { missingSettingsStoreReason, resolveSettingsStore } from "./support/settings-store.mjs";
 
 import "./support/ts-resolve.mjs";
 
-const STORE = process.env.PASEO_SERVER_SETTINGS_STORE;
+const STORE = resolveSettingsStore();
 const contribute = (await import("../index.server.ts")).default;
 const { agentSetupSettings } = await import("../shared/settings.ts");
 
@@ -45,7 +46,7 @@ async function pressSave(act, renderer, registered) {
   await act(async () => { assert.equal(await result, true); });
 }
 
-test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效", { skip: STORE ? false : "需要 PASEO_SERVER_SETTINGS_STORE" }, async () => {
+test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效", { skip: STORE ? false : missingSettingsStoreReason() }, async () => {
   const { PluginSettingsStore } = await import(pathToFileURL(STORE).href);
   const root = await mkdtemp(join(tmpdir(), "paseo-persist-ui-"));
   const home = join(root, "home");
@@ -164,7 +165,7 @@ test("UI 点击保存 MCP on→off/off→on，真实存储重读后 hook 生效"
   }
 });
 
-test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保留，不扩大到全集", { skip: STORE ? false : "需要 PASEO_SERVER_SETTINGS_STORE" }, async () => {
+test("UI 切换已有收窄条目的开关并重开重读，旧式 providers 保留，不扩大到全集", { skip: STORE ? false : missingSettingsStoreReason() }, async () => {
   const { PluginSettingsStore } = await import(pathToFileURL(STORE).href);
   const root = await mkdtemp(join(tmpdir(), "paseo-persist-narrow-"));
   const home = join(root, "home");
