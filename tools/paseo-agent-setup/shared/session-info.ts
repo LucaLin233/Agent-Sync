@@ -175,6 +175,7 @@ export const sessionInfoSchema = z.object({
   }),
   mcp: z.object({
     declared: z.object({
+      /** 受信配置存在且尚无有效设置快照时为 false；已有有效快照后更新失败仍为 true，error 保留固定诊断码。 */
       ok: z.boolean(),
       error: z.string().nullable(),
       servers: z.array(z.object({

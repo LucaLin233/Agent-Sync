@@ -54,7 +54,7 @@ Paseo「设置 → 插件 → Paseo 统一会话装配」只管理 MCP 服务：
 
 `providers`（旧顶层技能索引名单）、`sharedEnabled`、`skillsEnabled`、`includeSkillIndex`、`disabledSkills`、`sharedPrompt` 在读取时接受并由 schema transform 丢弃；保存与元数据不再包含这些字段。逐服务与公开服务里旧版收窄的 `providers` 绑定保留，避免已有 MCP 范围被扩大。没有受信配置时仍注册设置页，只返回空元数据，不装配 MCP。
 
-设置页首次打开用 `setup-metadata` 返回的有效值作初值。首次会话装配前等待已保存设置初始化；非法更新保留上一有效快照和固定诊断码；初读失败且无有效快照时，命中受信 provider 的新建会话（含后台隐藏会话）以 `settings_unavailable` 失败，历史会话与未命中 provider 的请求保持原行为。保存使用当前有效 revision，冲突要求重载；保存后只影响新会话，已运行会话保持原指令。
+设置页首次打开用 `setup-metadata` 返回的有效值作初值。首次会话装配前等待已保存设置初始化；非法更新保留上一有效快照和固定诊断码；初读失败且无有效快照时，命中受信 provider 的新建会话（含后台隐藏会话）以 `settings_unavailable` 失败，历史会话与未命中 provider 的请求保持原行为。保存使用当前有效 revision，冲突要求重载；保存后只影响新会话，已运行会话保持原指令。会话信息与元数据口径一致：有受信配置但尚无有效设置快照时，`mcp.declared` 为 `ok:false`、带固定诊断码且不把受信默认合并值显示为已启用；已有有效快照后后续更新失败时保留上一有效结果，`ok:true` 并带固定诊断码与「沿用上一有效设置」说明；没有受信配置时仍为正常空声明。
 
 展开「配置来源与范围」只显示 MCP 的 provider 范围、配置边界与各服务只读详情。
 

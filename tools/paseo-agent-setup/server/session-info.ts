@@ -35,6 +35,15 @@ export interface DeclaredMcp {
   url: string | null;
 }
 
+export interface SessionInfoSettingsContext {
+  /** 受信 agent-setup.json 是否存在；不存在时属于正常空声明。 */
+  configured: boolean;
+  /** 是否已有有效已保存设置快照（appliedRevision !== null）。 */
+  available: boolean;
+  /** 固定诊断码（如 settings_read_failed / settings_invalid / settings_rejected）。 */
+  error: string | null;
+}
+
 export interface SessionInfoContext {
   checkout: string;
   skills: {
@@ -45,6 +54,7 @@ export interface SessionInfoContext {
   } | null;
   mcpServers: DeclaredMcp[];
   tracker: ContributionTracker;
+  settings: SessionInfoSettingsContext;
 }
 
 export interface CapturedMcpServer {
@@ -915,21 +925,39 @@ export async function collectSessionInfo(
   }
 
   // MCP 声明 + 本插件注入捕获
+  const settingsState = context.settings;
+  const declared = !settingsState.configured
+    ? {
+        ok: true,
+        error: null,
+        servers: [],
+        note: "未配置受信 agent-setup.json；本插件不声明 MCP 服务。",
+      }
+    : !settingsState.available
+      ? {
+          ok: false,
+          error: settingsState.error ?? "settings_unavailable",
+          servers: [],
+          note: "尚未取得有效的已保存设置快照，暂无法确认本插件声明的 MCP 服务；不代表未配置。",
+        }
+      : {
+          ok: true,
+          error: settingsState.error,
+          servers: context.mcpServers.map((server) => ({
+            id: server.id,
+            name: server.name,
+            enabled: server.enabled,
+            transport: server.transport,
+            hasAuth: server.hasAuth,
+            providers: server.providers,
+            url: projectUrl(server.url),
+          })),
+          note: settingsState.error
+            ? "来自受信 agent-setup.json 与上一有效已保存设置（最近一次读取或更新未生效，沿用上一有效快照）；只表示本插件声明，0.22.4 公共 API 不证明提供方已接受并加载。"
+            : "来自受信 agent-setup.json 与已保存设置；只表示本插件声明，0.22.4 公共 API 不证明提供方已接受并加载。",
+        };
   const mcp = {
-    declared: {
-      ok: true,
-      error: null,
-      servers: context.mcpServers.map((server) => ({
-        id: server.id,
-        name: server.name,
-        enabled: server.enabled,
-        transport: server.transport,
-        hasAuth: server.hasAuth,
-        providers: server.providers,
-        url: projectUrl(server.url),
-      })),
-      note: "来自受信 agent-setup.json 与已保存设置；只表示本插件声明，0.22.4 公共 API 不证明提供方已接受并加载。",
-    },
+    declared,
     captured: captured && captured.contextMatches
       ? {
           status: "captured" as const,

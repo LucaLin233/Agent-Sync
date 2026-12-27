@@ -293,6 +293,7 @@ function buildAlerts(info: SessionInfo): Alert[] {
     add("warning", "角色配置：未找到对应配置", "未在当前提供方下找到该角色对应的角色配置。");
   }
   if (!info.daemon.ok) add("error", "基础配置：读取失败", "服务端配置暂未读取，附加提示词与工具策略无法确认。");
+  if (!info.mcp.declared.ok) add("warning", "MCP 服务：配置暂未确认", "尚未取得有效的设置快照，本插件 MCP 声明暂未验证。");
   if (!info.skills.declared.ok) add("error", "技能：目录读取失败", "技能目录声明暂未能读取。");
   if (!info.skills.live.ok) add("error", "技能：当前会话命令读取失败", "当前会话返回的技能命令暂未确认。");
   if (!info.provider.ok) add("error", "提供方：信息读取失败", "提供方目录暂未读取。");
@@ -539,7 +540,10 @@ function McpCard({
         theme={theme}
       />
       {!declared.ok ? (
-        <Note text="MCP 声明读取失败，暂未验证；可稍后刷新或展开更多信息查看诊断。" theme={theme} />
+        <Note text="MCP 配置暂未确认，暂未验证；可稍后刷新或展开更多信息查看诊断。" theme={theme} />
+      ) : null}
+      {declared.ok && declared.error ? (
+        <Note text="最近一次设置读取或更新未生效，当前仍沿用上一有效设置。" theme={theme} />
       ) : null}
       {captured.status === "unverified" ? (
         <Note text="本次会话的 MCP 注入尚未捕获，暂不能确认（不代表为空或未加载）。" theme={theme} />
@@ -897,7 +901,11 @@ function Details({ info, theme }: { info: SessionInfo; theme: Theme }) {
       </DetailSection>
 
       <DetailSection title="MCP 服务" theme={theme}>
-        <DetailRow label="声明状态" value={mcp.declared.ok ? "成功" : "失败" + (mcp.declared.error ? "：" + mcp.declared.error : "")} theme={theme} />
+        <DetailRow label="声明状态" value={mcp.declared.ok
+          ? (mcp.declared.error
+            ? "沿用上一有效设置（诊断：" + mcp.declared.error + "）"
+            : "成功")
+          : "未验证" + (mcp.declared.error ? "（诊断：" + mcp.declared.error + "）" : "")} theme={theme} />
         {mcp.declared.ok ? mcp.declared.servers.map((server) => (
           <DetailRow
             key={server.id}

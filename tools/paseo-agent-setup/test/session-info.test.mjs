@@ -140,6 +140,7 @@ function context(root = "", extra = {}) {
     skills: null,
     mcpServers: [],
     tracker: createContributionTracker(),
+    settings: { configured: true, available: true, error: null },
     ...extra,
   };
 }
@@ -357,6 +358,7 @@ test("SI-02 技能扫描复用受管/导入边界：缺目录、软链与占位�
   const base = fakePaseo();
   const ctx = {
     checkout: "", skills: { enabled: true, managedRoot, importedRoot, disabled: ["luno-ops"] }, mcpServers: [], tracker: createContributionTracker(),
+    settings: { configured: true, available: true, error: null },
   };
   let info = await collectSessionInfo(base, "agent_1", ctx);
   assert.equal(info.skills.declared.ok, true);
@@ -387,6 +389,52 @@ test("SI-02 技能扫描复用受管/导入边界：缺目录、软链与占位�
   await symlink(join(importedRoot, "ready", "SKILL.md"), join(fileLinkRoot, "ready", "SKILL.md"));
   info = await collectSessionInfo(base, "agent_1", { ...ctx, skills: { ...ctx.skills, importedRoot: fileLinkRoot } });
   assert.equal(info.skills.declared.importedError, "import_root_invalid");
+});
+
+test("PR-CFG-01 MCP 声明状态：无受信配置为空声明，首读失败未验证，已有有效快照后保留并带诊断", async () => {
+  const servers = [{
+    id: "plain", name: "mcp_env_plain", enabled: true, transport: "http",
+    hasAuth: false, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp",
+  }];
+  // 无受信配置：正常空声明，即使传入默认项也不冒用。
+  let info = await collectSessionInfo(fakePaseo(), "agent_1", context("", {
+    settings: { configured: false, available: false, error: null },
+    mcpServers: servers,
+  }));
+  assert.equal(info.mcp.declared.ok, true);
+  assert.equal(info.mcp.declared.error, null);
+  assert.deepEqual(info.mcp.declared.servers, []);
+
+  // 有受信配置但尚无有效设置快照：失败态，不把默认项当已生效声明。
+  info = await collectSessionInfo(fakePaseo(), "agent_1", context("", {
+    settings: { configured: true, available: false, error: "settings_read_failed" },
+    mcpServers: servers,
+  }));
+  assert.equal(info.mcp.declared.ok, false);
+  assert.equal(info.mcp.declared.error, "settings_read_failed");
+  assert.deepEqual(info.mcp.declared.servers, []);
+  assert.match(info.mcp.declared.note, /暂无法确认/);
+  assert.equal(sessionInfoSchema.safeParse(info).success, true);
+
+  // 有受信配置且尚无快照、诊断缺失时给固定兜底码而非 null。
+  info = await collectSessionInfo(fakePaseo(), "agent_1", context("", {
+    settings: { configured: true, available: false, error: null },
+    mcpServers: servers,
+  }));
+  assert.equal(info.mcp.declared.ok, false);
+  assert.equal(info.mcp.declared.error, "settings_unavailable");
+
+  // 已有有效快照后更新失败：保留上一有效结果，并带固定诊断与沿用说明。
+  info = await collectSessionInfo(fakePaseo(), "agent_1", context("", {
+    settings: { configured: true, available: true, error: "settings_rejected" },
+    mcpServers: servers,
+  }));
+  assert.equal(info.mcp.declared.ok, true);
+  assert.equal(info.mcp.declared.error, "settings_rejected");
+  assert.deepEqual(info.mcp.declared.servers.map((item) => item.id), ["plain"]);
+  assert.equal(info.mcp.declared.servers[0].enabled, true);
+  assert.match(info.mcp.declared.note, /上一有效快照/);
+  assert.equal(sessionInfoSchema.safeParse(info).success, true);
 });
 
 test("SI-05 工具策略与打开能力：paseoTools、五个能力字段与旧 mcp 兼容说明", async () => {

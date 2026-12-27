@@ -24,6 +24,7 @@ export default function contribute(server: PluginServerContext) {
     server.handle(setupMetadataRpc, () => emptyMetadata());
     server.handle(sessionInfoRpc, ({ agentId }, { paseo }) => collectSessionInfo(paseo, agentId, {
       checkout: "", skills: null, mcpServers: [], tracker,
+      settings: { configured: false, available: false, error: null },
     }));
     const removeHook = server.addHook("agent.open.before", async ({ request }) => {
       const before = snapshotRequestForCapture(request);
@@ -94,6 +95,11 @@ export default function contribute(server: PluginServerContext) {
         url: spec.url ?? null,
       })),
       tracker,
+      settings: {
+        configured: true,
+        available: appliedRevision !== null,
+        error: diagnostic,
+      },
     });
   });
   // 首次读取或手动重载期间，迟到的读回不能覆盖较新的订阅。

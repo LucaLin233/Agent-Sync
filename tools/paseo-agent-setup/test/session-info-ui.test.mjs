@@ -466,6 +466,51 @@ test("错误状态以安全诊断与重试呈现；重试成功恢复内容", as
   assert.ok(text.includes("会话基础"));
   });
 
+test("PR-CFG-01 MCP 配置未确认：首屏不暴露内部诊断码，显示未验证与自然中文提示，展开可见诊断", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const base = sampleInfo();
+  const pending = {
+    ...base,
+    mcp: {
+      declared: { ...base.mcp.declared, ok: false, error: "settings_read_failed", servers: [] },
+      captured: { status: "unverified", servers: [], total: null, truncated: false, note: "尚未捕获" },
+    },
+  };
+  let { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => pending);
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  let text = textOf(renderer.root);
+  assert.ok(text.includes("MCP 服务：配置暂未确认"), "异常置顶提示自然中文");
+  assert.ok(text.includes("暂未验证"));
+  assert.ok(text.includes("MCP 配置暂未确认"));
+  assert.equal(text.includes("settings_read_failed"), false, "默认首屏不暴露诊断码");
+  assert.equal(text.includes("未声明 MCP 服务"), false, "失败态不显示确定性空结论");
+  const openDetails = renderer.root.findAll((node) => node.type === "Pressable"
+    && node.props.accessibilityLabel === "展开更多信息与技术细节");
+  await act(async () => { await openDetails[0].props.onPress(); });
+  const expanded = textOf(renderer.root);
+  assert.ok(expanded.includes("settings_read_failed"), "展开后显示诊断码");
+
+  // 已有有效快照后更新失败：保留列表并显示沿用说明与诊断。
+  const stale = {
+    ...base,
+    mcp: {
+      declared: { ...base.mcp.declared, ok: true, error: "settings_rejected" },
+      captured: base.mcp.captured,
+    },
+  };
+  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => stale));
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  text = textOf(renderer.root);
+  assert.ok(text.includes("onlyboxes"));
+  assert.ok(text.includes("最近一次设置读取或更新未生效，当前仍沿用上一有效设置。"));
+  assert.equal(text.includes("settings_rejected"), false, "默认首屏不暴露诊断码");
+  const openDetails2 = renderer.root.findAll((node) => node.type === "Pressable"
+    && node.props.accessibilityLabel === "展开更多信息与技术细节");
+  await act(async () => { await openDetails2[0].props.onPress(); });
+  const expanded2 = textOf(renderer.root);
+  assert.ok(expanded2.includes("沿用上一有效设置（诊断：settings_rejected）"));
+});
+
 test("SI-11 展开技能列表：默认仅当前会话返回；可选目录声明分受管/导入两组（标明声明非注入）", async (t) => {
   const { module } = await loadModule(t, "client/session-info.tsx");
   const base = sampleInfo();
@@ -815,6 +860,7 @@ test("真实链路：官方 API 输入 → 采集器 → schema → UI（两种 
     tracker.capture(request, before, after, true);
     const info = await collectSessionInfo(paseoFor(provider), "agent_1", {
       checkout, skills: null, mcpServers: declaredMcp(servers), tracker,
+      settings: { configured: true, available: true, error: null },
     });
     const parsed = sessionInfoSchema.safeParse(info);
     assert.equal(parsed.success, true, JSON.stringify(parsed.error?.issues ?? []));
