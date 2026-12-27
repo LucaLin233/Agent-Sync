@@ -169,6 +169,13 @@ export interface GenerateOptions {
   deadlineAt?: number;
   /** Injectable clock for the bounded step budget; defaults to `Date.now`. */
   now?: () => number;
+  /**
+   * Instance validity check. The engine passes `() => !this.disposed` so a
+   * helper that outlived a switch-off stops after every async recover point
+   * and before each model turn; resources created before the stop are still
+   * archived in the finally block.
+   */
+  isActive?: () => boolean;
 }
 
 function fallbackFor(request: GenerationRequest): string {
@@ -365,31 +372,38 @@ async function runTitleModel(
   const now = options.now ?? (() => Date.now());
   const deadlineAt = options.deadlineAt ?? now() + (options.timeoutMs ?? 45_000) + 10_000;
   const remaining = () => deadlineAt - now();
+  const isActive = options.isActive ?? (() => true);
   let resolved: Awaited<ReturnType<typeof resolveTitleProvider>> | null = null;
   let workspace: PaseoWorkspaceHandle | null = null;
   let helper: PaseoAgentHandle | null = null;
   const messages: string[] = [];
   try {
-    resolved = await resolveTitleProvider(paseo, settings);
+    if (!isActive()) return { messages, errorCode: "model_failed" };
+    resolved = await resolveTitleProvider(paseo, settings, isActive);
+    if (!resolved || !isActive()) return { messages, errorCode: "model_failed" };
     if (remaining() <= 2_000) {
       return { messages, errorCode: "timeout", timeout: { source: "helper_start_deadline" } };
     }
     const directory = assertPluginPath(helperDirectory());
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    if (!isActive()) return { messages, errorCode: "model_failed" };
     const source = { kind: "directory" as const, path: directory, ...(input.projectId ? { projectId: input.projectId } : {}) };
     try {
+      if (!isActive()) return { messages, errorCode: "model_failed" };
       workspace = await paseo.workspaces.create({ title: HELPER_WORKSPACE_TITLE, background: true, source });
     } catch (error) {
       if (!input.projectId) throw error;
       // The project may have disappeared between the scan and this call. The
       // helper directory is excluded from project naming, so a standalone
       // helper project cannot recurse.
+      if (!isActive()) return { messages, errorCode: "model_failed" };
       workspace = await paseo.workspaces.create({
         title: HELPER_WORKSPACE_TITLE,
         background: true,
         source: { kind: "directory", path: directory },
       });
     }
+    if (!isActive()) return { messages, errorCode: "model_failed" };
     // Least privilege, in the selected provider's own option shape: Paseo
     // validates `options` strictly per provider, so each family gets only the
     // keys it accepts. Any other provider runs with no helper options.
@@ -408,6 +422,7 @@ async function runTitleModel(
       },
       background: true,
     });
+    if (!isActive()) return { messages, errorCode: "model_failed" };
     const steps: PromptStep[] = [...input.prompts];
     // The follow-up prompt depends on the answers, so it is resolved only after
     // the planned steps have run; it still shares the same deadline. At most one
@@ -454,6 +469,7 @@ async function runTitleModel(
       // `timeout` instead of an unbounded hook.
       const expired = Symbol("timeout");
       let timer: ReturnType<typeof setTimeout> | null = null;
+      if (!isActive()) return { messages, errorCode: "model_failed" };
       const running = helper.run(prompt, { timeoutMs: cap });
       running.catch(() => undefined);
       const stepStartedAt = now();

@@ -27,7 +27,7 @@ import {
   POPOVER_PADDING,
 } from "../../shared/monitor/layout.ts";
 import { DEFAULT_SETTINGS, monitorSettings } from "../../shared/monitor/settings.ts";
-import { bytesText, loadText, percentText, rateText, shortRate, timeText, uptimeText } from "./format.ts";
+import { bytesText, diskChartTitle, diskCurveBasis, loadText, percentText, rateText, shortRate, timeText, uptimeText } from "./format.ts";
 import { PanelHeader, QuietButton, SectionBar, Feedback } from "../ui/parts";
 import { TYPE, toolboxColors, type ToolboxPalette } from "../ui/toolbox";
 
@@ -250,7 +250,8 @@ export function HostMonitorItem({ theme, host, layout, openPopover }: PluginSide
   const cpu = percentText(value?.cpuPercent);
   const memory = percentText(value?.memoryPercent);
   const disk = percentText(value?.diskTotal?.percent ?? value?.disk?.percent);
-  const anomaly = shown === "stale" ? "旧样本" : shown === "failed" ? "读取失败" : null;
+  const diskStale = value?.diskStale === true;
+  const anomaly = diskStale ? "硬盘读数陈旧" : shown === "stale" ? "旧样本" : shown === "failed" ? "读取失败" : null;
   const { fontScale } = useWindowDimensions();
   const [width, setWidth] = useState<number | null>(null);
   const [textWidths, setTextWidths] = useState<(number | null)[]>([null, null, null]);
@@ -627,6 +628,7 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
 
   const diskTotal = value?.diskTotal ?? null;
   const disks = value?.disks ?? [];
+  const diskStale = value?.diskStale === true;
   // Share one unit across the pair so the note stays on a single line
   // ("已用 12.3 · 可用 25.6 GiB") instead of wrapping to a second line.
   const diskPair = (used: number, available: number) => {
@@ -759,6 +761,9 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
               {disks.length > 0 ? (
                 <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 16 }}>{disks.length} 个挂载点</Text>
               ) : null}
+              {diskStale ? (
+                <Text style={{ color: colors.statusWarning, fontSize: 12, lineHeight: 16 }}>磁盘读数陈旧 · 刷新失败，沿用上次读数</Text>
+              ) : null}
             </View>
           }
           colors={colors}
@@ -798,6 +803,7 @@ function Popover({ theme, host, layout, close }: PluginPopoverProps) {
         memoryBasis={value?.memoryBasis ?? null}
         memoryBreakdown={value?.memoryBreakdown ? `缓存 ${bytesText(value.memoryBreakdown.cachedBytes)}${value.memoryBreakdown.buffersBytes !== null ? `，缓冲 ${bytesText(value.memoryBreakdown.buffersBytes)}` : ""}` : null}
         diskScope={diskScopeText}
+        diskScopeKind={diskTotal?.scope ?? null}
         disks={value?.disks ?? []}
         cpuRuns={cpuRuns}
         memoryRuns={memoryRuns}
@@ -994,7 +1000,7 @@ function NetworkCard({ rx, tx, downPercent, upPercent, colors }: {
 }
 
 /** The three-minute trends, compact disk rows and every sampling-basis note, folded. */
-function HostDetails({ open, intervalSeconds, colors, isLinux, memoryWait, cpuSource, memoryBasis, memoryBreakdown, diskScope, disks, cpuRuns, memoryRuns, diskRuns, rxRuns, txRuns, networkPeak }: {
+function HostDetails({ open, intervalSeconds, colors, isLinux, memoryWait, cpuSource, memoryBasis, memoryBreakdown, diskScope, diskScopeKind, disks, cpuRuns, memoryRuns, diskRuns, rxRuns, txRuns, networkPeak }: {
   open: boolean;
   intervalSeconds: number;
   colors: ToolboxPalette;
@@ -1004,6 +1010,7 @@ function HostDetails({ open, intervalSeconds, colors, isLinux, memoryWait, cpuSo
   memoryBasis: "available" | "free" | null;
   memoryBreakdown: string | null;
   diskScope: string;
+  diskScopeKind: "local-disks" | "root-disk" | null;
   disks: NonNullable<HostResources["disks"]>;
   cpuRuns: readonly SeriesRun[];
   memoryRuns: readonly SeriesRun[];
@@ -1031,7 +1038,7 @@ function HostDetails({ open, intervalSeconds, colors, isLinux, memoryWait, cpuSo
   ].filter(Boolean);
   const lines = [
     `每 ${intervalSeconds} 秒采样一次；最近成功时间取本次样本的采样时刻。`,
-    "每块磁盘的趋势只在真实磁盘刷新（每 30 秒一次 statfs）时记录一个点；同一刷新周期内的 2 秒采样不重复计入，缺测的空档留白、不跨空档连线。",
+    diskCurveBasis(intervalSeconds, diskScopeKind),
     cpuSource === "proc" || (!cpuSource && isLinux)
       ? "CPU 取自宿主 /proc/stat 相邻两次计数；100% 代表全部逻辑核心满载。"
       : "CPU 取自宿主 os.cpus() 相邻两次计数；100% 代表全部逻辑核心满载。",
@@ -1082,7 +1089,7 @@ function HostDetails({ open, intervalSeconds, colors, isLinux, memoryWait, cpuSo
           colors={colors}
           height={26}
           tone={colors.seriesDisk}
-          title="硬盘（汇总）"
+          title={diskChartTitle(diskScopeKind)}
           showAxis={false}
           stats={diskStats}
         />

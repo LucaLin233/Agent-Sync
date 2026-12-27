@@ -36,6 +36,8 @@ const settingsView = z.object({
 
 /** 只读元数据：受信配置里可公开的部分，加上首次打开设置页所需的有效值。 */
 export const setupMetadataSchema = z.object({
+  /** 是否存在受信 agent-setup.json；false 表示未配置，不是可保存的空配置。 */
+  configured: z.boolean().optional(),
   providers: z.array(z.string()),
   /** 当前生效的完整设置值：设置页用它作首次表单值，避免表单从空对象起步。 */
   settings: settingsView,
@@ -56,14 +58,17 @@ export const setupMetadataSchema = z.object({
 
 export type SetupMetadata = z.infer<typeof setupMetadataSchema>;
 
-/** 没有受信配置时的空元数据：设置页可用，但没有任何可装配的服务。 */
+/** 没有受信配置时的只读空元数据：设置页仍可读取，但不能新增、保存或重置。 */
 export function emptyMetadata(): SetupMetadata {
   return {
+    configured: false,
     providers: [],
     settings: {
       mcpEnabled: false, servers: [], publicServers: [],
     },
     ignored: [],
+    settingsAvailable: false,
+    settingsRevision: null,
     mcp: { enabled: false, bridgeConfigured: false, servers: [] },
   };
 }

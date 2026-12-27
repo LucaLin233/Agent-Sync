@@ -46,6 +46,7 @@ function makePaseo(state) {
       ref: () => ({
         refresh: async () => ({ ...state.workspace }),
         setTitle: async (title) => {
+          state.workspaceWrites.push(title);
           state.workspace.title = title;
           return { title };
         },
@@ -110,46 +111,62 @@ async function harness(root, overrides = {}) {
     modelAnswers: [],
     modelPrompts: [],
     renames: [],
+    workspaceWrites: [],
     ...overrides,
   };
   if (state.agentTitle !== undefined) state.agent.title = state.agentTitle;
   // Seed the plugin's own state before the engine reads it in its constructor.
   if (state.legacyState) await writeState(root, state.legacyState);
+  if (state.seedState) await writeFullState(root, state.seedState);
   const settings = {
     read: async () => ({ status: "ready", values: settingsSchema.parse({ autoNameSessions: true }) }),
   };
-  const engine = new ChineseTitlesEngine(settings, {
-    renameAgent: async (_settings, agentId, title) => {
-      state.renames.push({ agentId, title });
-      state.agent.title = title;
-      return { ok: true };
-    },
-  });
+  const makeEngine = () => {
+    const next = new ChineseTitlesEngine(settings, {
+      renameAgent: async (_settings, agentId, title) => {
+        state.renames.push({ agentId, title });
+        state.agent.title = title;
+        state.onRename?.(agentId, title);
+        return { ok: true };
+      },
+    });
+    liveEngines.push(next);
+    return next;
+  };
+  const engine = makeEngine();
   const paseo = makePaseo(state);
-  liveEngines.push(engine);
-  return { engine, state, paseo, settings };
+  return { engine, state, paseo, settings, makeEngine };
 }
 
-/** Seeds the plugin's own persisted state for the synthetic daemon namespace. */
-async function writeState(root, agentEntry) {
+function stateFile(root) {
   const namespace = createHash("sha256").update(join(root, "paseo-home")).digest("hex").slice(0, 32);
-  const dir = join(root, ".paseo", "plugin-data", "paseo-chinese-titles", "daemons", namespace);
-  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-  await fs.writeFile(join(dir, "state.json"), JSON.stringify({
+  return join(root, ".paseo", "plugin-data", "paseo-chinese-titles", "daemons", namespace, "state.json");
+}
+
+async function writeFullState(root, seed) {
+  const file = stateFile(root);
+  await fs.mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
+  await fs.writeFile(file, JSON.stringify({
     version: 1,
     initialized: true,
     installedAt: "2026-11-20T00:00:00.000Z",
     projects: {},
+    workspaces: seed.workspaces ?? {},
+    agents: seed.agents ?? {},
+  }), { encoding: "utf8", mode: 0o600 });
+}
+
+/** Seeds the plugin's own persisted state for the synthetic daemon namespace. */
+async function writeState(root, agentEntry) {
+  await writeFullState(root, {
     workspaces: { w1: { status: "done", at: "2026-11-20T00:00:00.000Z", title: "已命名的工作区" } },
     agents: { a1: agentEntry },
-  }), { encoding: "utf8", mode: 0o600 });
+  });
 }
 
 /** Reads the plugin's own persisted state for the synthetic daemon namespace. */
 async function agentState(root) {
-  const namespace = createHash("sha256").update(join(root, "paseo-home")).digest("hex").slice(0, 32);
-  const file = join(root, ".paseo", "plugin-data", "paseo-chinese-titles", "daemons", namespace, "state.json");
-  const raw = await fs.readFile(file, "utf8").catch(() => null);
+  const raw = await fs.readFile(stateFile(root), "utf8").catch(() => null);
   if (!raw) return {};
   return JSON.parse(raw).agents?.a1 ?? {};
 }
@@ -486,5 +503,869 @@ test("a switch-off during generation writes no late title, and a fresh engine st
     state.modelAnswers = ["排查 Codex 长连接"];
     await revived.onTurnAfter("a1", "t2", paseo, true);
     assert.deepEqual(state.renames, [{ agentId: "a1", title: "排查 Codex 长连接" }]);
+  });
+});
+
+
+test("reconcile never names a session from running, failed or canceled text without a real turn id", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await harness(root);
+    state.agent.title = FIRST_PROMPT;
+    // A long streaming partial answer is visible while the turn is still running.
+    state.turns = [{
+      id: "t1",
+      question: FIRST_PROMPT,
+      answer: "我正在排查 Codex 与 daemon 之间的连接实现，当前已经确认客户端会保持长连接并持续推送事件。",
+    }];
+    state.modelAnswers = ["不该提前调用"];
+
+    await engine.onTurnBefore("a1", "t1", paseo);
+    await engine.reconcile(paseo);
+    assert.equal(state.modelPrompts.length, 0, "a running turn must not trigger the naming model");
+    assert.deepEqual(state.renames, []);
+    assert.equal((await agentState(root)).attempts, undefined, "no attempt is spent on a running turn");
+
+    // A failed or canceled turn leaves the same state, even after reconcile.
+    await engine.onTurnAfter("a1", "t1", paseo, false);
+    await engine.reconcile(paseo);
+    assert.equal(state.modelPrompts.length, 0);
+    assert.deepEqual(state.renames, []);
+    const saved = await agentState(root);
+    assert.equal(saved.attempts, undefined);
+    assert.equal(saved.status, "pending");
+  });
+});
+
+test("reconcile keeps workspace first-task naming while skipping session naming without a turn id", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "pending", at: "2026-11-24T00:00:00.000Z" } },
+        agents: { a1: { status: "pending", at: "2026-11-24T00:00:00.000Z" } },
+      },
+    });
+    state.workspace.title = FIRST_PROMPT;
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["排查工作区连接方式", "会话不该被提前命名"];
+
+    await engine.reconcile(paseo);
+    assert.equal(state.workspace.title, "排查工作区连接方式", "workspace first-task naming is preserved");
+    assert.equal(state.modelPrompts.length, 1, "only the workspace model was called");
+    assert.deepEqual(state.renames, [], "a reconcile scan has no real turn id and must not name the session");
+    assert.equal((await agentState(root)).attempts, undefined);
+    const saved = JSON.parse(await fs.readFile(stateFile(root), "utf8"));
+    assert.equal(saved.workspaces.w1.status, "done");
+  });
+});
+
+test("a completed event arriving during reconcile is not dropped and names the session once", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "pending", at: "2026-11-24T00:00:00.000Z" } },
+        agents: { a1: { status: "pending", at: "2026-11-24T00:00:00.000Z" } },
+      },
+    });
+    state.workspace.title = FIRST_PROMPT;
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["排查工作区连接方式", "排查 Codex 长连接"];
+
+    // Hold the workspace naming model call so reconcile still holds its agent
+    // claim when the real completed-turn event arrives.
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const originalCreate = paseo.workspaces.create;
+    let modelCalls = 0;
+    paseo.workspaces.create = async (...args) => {
+      modelCalls += 1;
+      if (modelCalls === 1) {
+        entered.resolve();
+        await release.promise;
+      }
+      return originalCreate(...args);
+    };
+
+    const scan = engine.reconcile(paseo);
+    await entered.promise;
+    const completed = engine.onTurnAfter("a1", "t1", paseo, true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release.resolve();
+    await Promise.all([scan, completed]);
+
+    assert.equal(state.workspace.title, "排查工作区连接方式");
+    assert.deepEqual(state.renames, [{ agentId: "a1", title: "排查 Codex 长连接" }]);
+    const saved = await agentState(root);
+    assert.equal(saved.status, "done");
+    assert.equal(saved.attempts, 1);
+    assert.equal(saved.lastTurnId, "t1", "the real completion is processed with its turn id");
+    assert.equal(state.modelPrompts.length, 2, "one workspace call and one session call, no duplicate");
+
+    // A duplicate completed event for the same turn adds no call and no attempt.
+    await engine.onTurnAfter("a1", "t1", paseo, true);
+    assert.equal(state.modelPrompts.length, 2);
+    assert.equal(state.renames.length, 1);
+    assert.equal((await agentState(root)).attempts, 1);
+  });
+});
+
+test("disposing while a settings read is blocked stops the old engine before any model call or save", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo, settings, makeEngine } = await harness(root);
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["新引擎会话标题", "旧引擎不该调用"];
+
+    const realRead = settings.read;
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    settings.read = async () => {
+      entered.resolve();
+      await release.promise;
+      return realRead();
+    };
+
+    const pending = engine.onTurnAfter("a1", "t1", paseo, true);
+    await entered.promise;
+    await engine.dispose();
+
+    // Immediate reopen: restore normal settings and let the fresh engine name.
+    settings.read = realRead;
+    const revived = makeEngine();
+    await revived.onTurnAfter("a1", "t1", paseo, true);
+    assert.deepEqual(state.renames, [{ agentId: "a1", title: "新引擎会话标题" }]);
+
+    // Release the old settings read: the disposed instance must stop there.
+    release.resolve();
+    await pending;
+    assert.equal(state.modelPrompts.length, 1, "the old engine calls no model after dispose");
+    assert.equal(state.renames.length, 1, "and writes no second title");
+    const saved = await agentState(root);
+    assert.equal(saved.status, "done");
+    assert.equal(saved.title, "新引擎会话标题");
+    assert.equal(saved.attempts, 1);
+  });
+});
+
+test("disposing while the workspace model call is blocked leaves the recovered fresh state intact", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo, makeEngine } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "pending", at: "2026-11-24T00:00:00.000Z" } },
+        agents: { a1: { status: "done", title: "已命名会话", workspaceId: "w1", at: "2026-11-24T00:00:00.000Z" } },
+      },
+    });
+    state.agent.title = "已命名会话";
+    state.workspace.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["新工作区标题", "旧工作区标题"];
+
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const originalCreate = paseo.workspaces.create;
+    let modelCalls = 0;
+    paseo.workspaces.create = async (...args) => {
+      const handle = await originalCreate(...args);
+      return {
+        ...handle,
+        agents: {
+          create: async (...inner) => {
+            const agent = await handle.agents.create(...inner);
+            return {
+              ...agent,
+              run: async (...runArgs) => {
+                modelCalls += 1;
+                if (modelCalls === 1) {
+                  entered.resolve();
+                  await release.promise;
+                }
+                return agent.run(...runArgs);
+              },
+            };
+          },
+        },
+      };
+    };
+
+    const pending = engine.onTurnAfter("a1", "t1", paseo, true);
+    await entered.promise;
+    const oldSaved = JSON.parse(await fs.readFile(stateFile(root), "utf8")).workspaces.w1;
+    assert.equal(oldSaved.status, "generating", "the old engine is mid-generation");
+    await engine.dispose();
+
+    const revived = makeEngine();
+    await revived.onTurnAfter("a1", "t1", paseo, true);
+    assert.equal(state.workspace.title, "新工作区标题", "the fresh engine recovers the generating workspace and names it");
+
+    release.resolve();
+    await pending;
+    assert.equal(state.modelPrompts.length, 2, "the old model call resolved, the fresh one was the only new call");
+    assert.equal(state.workspace.title, "新工作区标题", "the old engine writes no late title");
+    const saved = JSON.parse(await fs.readFile(stateFile(root), "utf8")).workspaces.w1;
+    assert.equal(saved.status, "done");
+    assert.equal(saved.title, "新工作区标题");
+  });
+});
+
+test("disposing while post-rename verification is blocked never overwrites the fresh engine state", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo, makeEngine } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "done", title: "已命名的工作区", at: "2026-11-24T00:00:00.000Z" } },
+        agents: { a1: { status: "pending", at: "2026-11-24T00:00:00.000Z", workspaceId: "w1" } },
+      },
+    });
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["旧引擎的标题", "新引擎标题"];
+
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let renamed = false;
+    let verificationBlocked = false;
+    state.onRename = () => { renamed = true; };
+    const originalRef = paseo.agents.ref;
+    paseo.agents.ref = (id) => {
+      const handle = originalRef(id);
+      return {
+        ...handle,
+        refresh: async () => {
+          if (renamed && !verificationBlocked) {
+            verificationBlocked = true;
+            entered.resolve();
+            await release.promise;
+          }
+          return handle.refresh();
+        },
+      };
+    };
+
+    const pending = engine.onTurnAfter("a1", "t1", paseo, true);
+    await entered.promise;
+    assert.equal(state.agent.title, "旧引擎的标题");
+    await engine.dispose();
+
+    const revived = makeEngine();
+    await revived.onTurnAfter("a1", "t1", paseo, true);
+    const afterRevive = await agentState(root);
+    assert.equal(afterRevive.status, "skipped", "the fresh engine sees the renamed live title");
+    assert.equal(state.renames.length, 1, "the fresh engine does not rename again");
+
+    release.resolve();
+    await pending;
+    assert.equal(state.renames.length, 1, "the old engine does not append a rename");
+    assert.equal(state.modelPrompts.length, 1, "the old engine does not append a model call");
+    const saved = await agentState(root);
+    assert.equal(saved.status, "skipped", "the old done snapshot never overwrites the fresh state");
+    assert.equal(saved.title, undefined);
+    assert.equal(state.agent.title, "旧引擎的标题");
+  });
+});
+
+test("a workspace left generating by a disposed engine is recoverable immediately after reopen", async () => {
+  await withSandbox(async (root) => {
+    const recent = new Date().toISOString();
+    const { engine, state, paseo } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "generating", at: recent, previousTitle: FIRST_PROMPT } },
+        agents: { a1: { status: "pending", at: recent, workspaceId: "w1" } },
+      },
+    });
+    state.agent.title = FIRST_PROMPT;
+    state.workspace.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["恢复后的工作区标题"];
+
+    await engine.reconcile(paseo);
+    assert.equal(state.workspace.title, "恢复后的工作区标题");
+    const saved = JSON.parse(await fs.readFile(stateFile(root), "utf8")).workspaces.w1;
+    assert.equal(saved.status, "done");
+    assert.equal(saved.title, "恢复后的工作区标题");
+  });
+});
+
+test("a disposed engine exception never saves an error snapshot over the fresh state", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo, makeEngine } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "done", title: "已命名的工作区", at: "2026-11-24T00:00:00.000Z" } },
+        agents: { a1: { status: "pending", at: "2026-11-24T00:00:00.000Z", workspaceId: "w1" } },
+      },
+    });
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["新引擎标题"];
+
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let blockedRefresh = false;
+    const originalRef = paseo.agents.ref;
+    paseo.agents.ref = (id) => {
+      const handle = originalRef(id);
+      return {
+        ...handle,
+        refresh: async () => {
+          if (!blockedRefresh) {
+            blockedRefresh = true;
+            entered.resolve();
+            await release.promise;
+            throw new Error("synthetic refresh failure");
+          }
+          return handle.refresh();
+        },
+      };
+    };
+
+    const pending = engine.onTurnAfter("a1", "t1", paseo, true);
+    await entered.promise;
+    await engine.dispose();
+
+    paseo.agents.ref = originalRef;
+    const revived = makeEngine();
+    await revived.onTurnAfter("a1", "t1", paseo, true);
+    assert.deepEqual(state.renames, [{ agentId: "a1", title: "新引擎标题" }]);
+
+    release.resolve();
+    await pending;
+    const saved = await agentState(root);
+    assert.equal(saved.status, "done");
+    assert.equal(saved.title, "新引擎标题");
+  });
+});
+
+
+test("a state snapshot queued by an old engine is dropped instead of overwriting fresh state", async () => {
+  await withSandbox(async (root) => {
+    const { saveState } = await import("../../server/titles/state.ts");
+    const file = stateFile(root);
+    const oldSnapshot = {
+      version: 1,
+      initialized: true,
+      installedAt: "2026-11-20T00:00:00.000Z",
+      projects: {},
+      workspaces: { w1: { status: "generating", at: "2026-11-24T00:00:00.000Z" } },
+      agents: {},
+    };
+    const freshSnapshot = {
+      ...oldSnapshot,
+      workspaces: { w1: { status: "done", at: "2026-11-24T00:00:01.000Z", title: "新引擎结果" } },
+    };
+
+    // A snapshot queued while the engine was alive, then disposed before the
+    // write starts, must not create or replace the state file.
+    let active = false;
+    await saveState(oldSnapshot, () => active);
+    await assert.rejects(fs.readFile(file), { code: "ENOENT" });
+
+    // Now block the old snapshot after its temp file is written and dispose
+    // the engine; the temp file must be removed and the fresh state kept.
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const realWriteFile = fs.writeFile.bind(fs);
+    let blocked = false;
+    fs.writeFile = async (path, data, ...rest) => {
+      if (!blocked) {
+        blocked = true;
+        entered.resolve();
+        await release.promise;
+      }
+      return realWriteFile(path, data, ...rest);
+    };
+    active = true;
+    let oldSave;
+    try {
+      oldSave = saveState(oldSnapshot, () => active);
+      await entered.promise;
+      active = false;
+    } finally {
+      fs.writeFile = realWriteFile;
+    }
+    release.resolve();
+    await oldSave;
+    // The dropped old snapshot must not have created or replaced state.json,
+    // and no temp file may be left behind. Only the fresh snapshot writes next.
+    await assert.rejects(fs.readFile(file), { code: "ENOENT" });
+    await saveState(freshSnapshot);
+
+    const saved = JSON.parse(await fs.readFile(file, "utf8"));
+    assert.equal(saved.workspaces.w1.status, "done", "the queued old snapshot never replaced fresh state");
+    assert.equal(saved.workspaces.w1.title, "新引擎结果");
+    const leftovers = (await fs.readdir(join(file, ".."))).filter((name) => name.endsWith(".tmp"));
+    assert.deepEqual(leftovers, [], "the dropped temp snapshot is removed");
+  });
+});
+
+
+test("disposing while the old engine's first state save is queued never reaches the model or overwrites the reopened result", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo, makeEngine } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "done", title: "已命名的工作区", at: "2026-11-24T00:00:00.000Z" } },
+        agents: { a1: { status: "pending", at: "2026-11-24T00:00:00.000Z", workspaceId: "w1" } },
+      },
+    });
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["新引擎标题", "不该提前调用"];
+
+    // Block the old engine's attempt-bookkeeping save (the first writeFile).
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const realWriteFile = fs.writeFile.bind(fs);
+    let blocked = false;
+    fs.writeFile = async (path, data, ...rest) => {
+      if (!blocked) {
+        blocked = true;
+        entered.resolve();
+        await release.promise;
+      }
+      return realWriteFile(path, data, ...rest);
+    };
+    let pending;
+    try {
+      pending = engine.onTurnAfter("a1", "t1", paseo, true);
+      await entered.promise;
+      await engine.dispose();
+    } finally {
+      fs.writeFile = realWriteFile;
+    }
+
+    release.resolve();
+    await pending;
+    assert.equal(state.modelPrompts.length, 0, "the disposed engine's queued save never reaches the model");
+    // The dropped save never wrote its attempts snapshot: the seeded state is
+    // still intact when the fresh engine reopens.
+    const beforeRevive = JSON.parse(await fs.readFile(stateFile(root), "utf8"));
+    assert.equal(beforeRevive.agents.a1.attempts, undefined, "the dropped save wrote nothing");
+    assert.equal(beforeRevive.agents.a1.status, "pending");
+
+    // Immediate reopen: the fresh engine names from its own state snapshot.
+    const revived = makeEngine();
+    await revived.onTurnAfter("a1", "t1", paseo, true);
+    assert.deepEqual(state.renames, [{ agentId: "a1", title: "新引擎标题" }]);
+    assert.equal(state.modelPrompts.length, 1, "only the fresh engine ran the model");
+    const saved = await agentState(root);
+    assert.equal(saved.status, "done");
+    assert.equal(saved.title, "新引擎标题");
+    const leftovers = (await fs.readdir(join(stateFile(root), ".."))).filter((name) => name.endsWith(".tmp"));
+    assert.deepEqual(leftovers, [], "no dropped temp snapshot remains");
+  });
+});
+
+test("disposing while helper workspace creation is blocked prevents the released request from calling the model", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo, makeEngine } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "done", title: "已命名的工作区", at: "2026-11-24T00:00:00.000Z" } },
+        agents: { a1: { status: "pending", at: "2026-11-24T00:00:00.000Z", workspaceId: "w1" } },
+      },
+    });
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [
+      { id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" },
+      { id: "t2", question: "继续", answer: "继续核对连接细节。" },
+    ];
+    state.modelAnswers = ["新引擎会话标题", "旧请求不该调用"];
+
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const originalCreate = paseo.workspaces.create;
+    let createCalls = 0;
+    let archived = 0;
+    paseo.workspaces.create = async (...args) => {
+      createCalls += 1;
+      entered.resolve();
+      await release.promise;
+      const handle = await originalCreate(...args);
+      return {
+        ...handle,
+        archive: async () => {
+          archived += 1;
+          return handle.archive();
+        },
+      };
+    };
+
+    const pending = engine.onTurnAfter("a1", "t1", paseo, true);
+    await entered.promise;
+    await engine.dispose();
+
+    // Immediate reopen while the old helper creation is still blocked.
+    paseo.workspaces.create = originalCreate;
+    const revived = makeEngine();
+    await revived.onTurnAfter("a1", "t2", paseo, true);
+    assert.deepEqual(state.renames, [{ agentId: "a1", title: "新引擎会话标题" }]);
+    assert.equal(state.modelPrompts.length, 1, "only the fresh engine ran the model");
+
+    release.resolve();
+    await pending;
+    assert.equal(createCalls, 1, "the old request created at most the workspace it had already started");
+    assert.equal(state.modelPrompts.length, 1, "the disposed helper never turned model calls 0 into 1");
+    assert.equal(archived, 1, "a helper workspace created before the stop is still archived");
+    assert.equal(state.renames.length, 1, "the old engine never writes a late title");
+  });
+});
+
+
+test("a CLI project query that outlives dispose never creates a bootstrap workspace", async () => {
+  await withSandbox(async (root) => {
+    const binDir = join(root, "bin");
+    await fs.mkdir(binDir, { recursive: true, mode: 0o700 });
+    const log = join(root, "paseo-cli.log");
+    const releaseFile = join(root, "release-cli");
+    const script = join(binDir, "paseo");
+    await fs.writeFile(script, `#!/bin/sh
+printf '%s\\n' "$*" >> ${JSON.stringify(log)}
+case "$*" in
+  *"project ls"*)
+    while [ ! -f ${JSON.stringify(releaseFile)} ]; do sleep 0.01; done
+    printf '[{"projectId":"p1","name":"P","path":"/synthetic/project"}]\\n'
+    exit 0
+    ;;
+esac
+printf '{}\\n'
+`, { mode: 0o755 });
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${binDir}:${previousPath ?? ""}`;
+    await writeFullState(root, { workspaces: {}, agents: {} });
+    try {
+      const { ChineseTitlesEngine } = await import("../../server/titles/engine.ts");
+      const settings = {
+        read: async () => ({ status: "ready", values: settingsSchema.parse({ autoNameProjects: true, autoNameSessions: false }) }),
+      };
+      const engine = new ChineseTitlesEngine(settings, { renameAgent: async () => ({ ok: false, failure: "unused" }) });
+      liveEngines.push(engine);
+      await engine.ready;
+      const settingsValues = (await settings.read()).values;
+      const pending = engine.bootstrapFromCliOnce(settingsValues);
+      // Wait until the blocking project query is running.
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        if (await fs.readFile(log, "utf8").catch(() => "")) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await engine.dispose();
+      await fs.writeFile(releaseFile, "go", { mode: 0o600 });
+      await pending;
+      const calls = (await fs.readFile(log, "utf8")).trim().split("\n").filter(Boolean);
+      assert.equal(calls.length, 1, "the disposed engine sends no workspace-create CLI call");
+      assert.ok(calls[0].includes("project ls"), calls[0]);
+      assert.equal(calls.some((line) => line.includes("workspace create")), false);
+      const bootstrapDir = join(root, ".paseo", "plugin-data", "paseo-chinese-titles", "daemons",
+        createHash("sha256").update(join(root, "paseo-home")).digest("hex").slice(0, 32), "helper", "bootstrap");
+      await assert.rejects(fs.stat(bootstrapDir), { code: "ENOENT" });
+    } finally {
+      process.env.PATH = previousPath;
+    }
+  });
+});
+
+
+test("disposing while the provider snapshot is blocked issues no config or model-list read", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo, makeEngine } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "done", title: "已命名的工作区", at: "2026-11-24T00:00:00.000Z" } },
+        agents: { a1: { status: "pending", at: "2026-11-24T00:00:00.000Z", workspaceId: "w1" } },
+      },
+    });
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["不该调用的标题"];
+
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let configReads = 0;
+    let modelLists = 0;
+    const originalSnapshot = paseo.providers.snapshot;
+    const originalConfigGet = paseo.config.get;
+    const originalListModels = paseo.providers.listModels;
+    paseo.providers.snapshot = async (...args) => {
+      entered.resolve();
+      await release.promise;
+      return originalSnapshot(...args);
+    };
+    paseo.config.get = async (...args) => {
+      configReads += 1;
+      return originalConfigGet(...args);
+    };
+    paseo.providers.listModels = async (...args) => {
+      modelLists += 1;
+      return originalListModels(...args);
+    };
+
+    const pending = engine.onTurnAfter("a1", "t1", paseo, true);
+    await entered.promise;
+    await engine.dispose();
+    const revived = makeEngine();
+    await revived.ready;
+    release.resolve();
+    await pending;
+
+    assert.equal(configReads, 0, "the released snapshot never issues the config read");
+    assert.equal(modelLists, 0, "the released snapshot never issues a model-list read");
+    assert.equal(state.modelPrompts.length, 0, "the disposed engine calls no model");
+    assert.deepEqual(state.renames, [], "the disposed engine writes no title");
+  });
+});
+
+test("disposing while reconcile projects are blocked issues no workspace or agent list", async () => {
+  await withSandbox(async (root) => {
+    const { engine, paseo, makeEngine } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "done", title: "已命名的工作区", at: "2026-11-24T00:00:00.000Z" } },
+        agents: { a1: { status: "done", title: "已命名", at: "2026-11-24T00:00:00.000Z", workspaceId: "w1" } },
+      },
+    });
+
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let workspaceLists = 0;
+    let agentLists = 0;
+    const originalProjects = paseo.projects.list;
+    const originalWorkspaces = paseo.workspaces.list;
+    const originalAgents = paseo.agents.list;
+    paseo.projects.list = async (...args) => {
+      entered.resolve();
+      await release.promise;
+      return originalProjects(...args);
+    };
+    paseo.workspaces.list = async (...args) => {
+      workspaceLists += 1;
+      return originalWorkspaces(...args);
+    };
+    paseo.agents.list = async (...args) => {
+      agentLists += 1;
+      return originalAgents(...args);
+    };
+
+    const pending = engine.reconcile(paseo);
+    await entered.promise;
+    await engine.dispose();
+    const revived = makeEngine();
+    await revived.ready;
+    release.resolve();
+    const summary = await pending;
+
+    assert.equal(summary.ok, false);
+    assert.equal(workspaceLists, 0, "the released project list never issues the workspace list");
+    assert.equal(agentLists, 0, "the released project list never issues the agent list");
+  });
+});
+
+test("disposing while the first naming-material read is blocked issues no tail read", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo, makeEngine } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "done", title: "已命名的工作区", at: "2026-11-24T00:00:00.000Z" } },
+        agents: { a1: { status: "pending", at: "2026-11-24T00:00:00.000Z", workspaceId: "w1" } },
+      },
+    });
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: null }];
+    state.modelAnswers = ["不该调用的标题"];
+
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let refetches = 0;
+    let tailRefetches = 0;
+    const originalRef = paseo.agents.ref;
+    paseo.agents.ref = (id) => {
+      const handle = originalRef(id);
+      return {
+        ...handle,
+        timeline: {
+          refetch: async (options = {}) => {
+            refetches += 1;
+            if (options.direction === "tail") tailRefetches += 1;
+            // The first read is readFirstPrompt; the second is the naming
+            // material's forward first page, which must not be followed by a
+            // tail read after the engine is disposed.
+            if (refetches === 2) {
+              entered.resolve();
+              await release.promise;
+            }
+            return handle.timeline.refetch(options);
+          },
+        },
+      };
+    };
+
+    const pending = engine.onTurnAfter("a1", "t1", paseo, true);
+    await entered.promise;
+    await engine.dispose();
+    const revived = makeEngine();
+    await revived.ready;
+    release.resolve();
+    await pending;
+
+    assert.equal(refetches, 2, "the blocked naming read is never followed by another read");
+    assert.equal(tailRefetches, 0, "no tail read is issued after dispose");
+    assert.equal(state.modelPrompts.length, 0, "the disposed engine calls no model");
+    assert.deepEqual(state.renames, [], "the disposed engine writes no title");
+  });
+});
+
+
+/** Adds a second session in the same workspace whose timeline resets. */
+function addLaterResetSession(paseo, state, laterAgent, laterTimeline) {
+  const originalRef = paseo.agents.ref;
+  paseo.agents.list = async () => ({
+    entries: [
+      { agent: { ...state.agent } },
+      { agent: { ...laterAgent } },
+    ],
+    pageInfo: { hasMore: false },
+  });
+  paseo.agents.ref = (id) => {
+    if (id !== laterAgent.id) return originalRef(id);
+    return {
+      refresh: async () => ({ agent: { ...laterAgent } }),
+      timeline: laterTimeline,
+    };
+  };
+}
+
+function laterSessionAgent() {
+  return {
+    id: "a2",
+    workspaceId: "w1",
+    title: "后续会话",
+    background: false,
+    cwd: "/synthetic/workspace",
+    labels: {},
+    metadata: {},
+    archivedAt: null,
+    lastUserMessageAt: "2026-11-24T00:01:00.000Z",
+    createdAt: "2026-11-24T00:01:00.000Z",
+    updatedAt: "2026-11-24T00:01:00.000Z",
+  };
+}
+
+function resetTimeline() {
+  return {
+    refetch: async () => ({
+      direction: "after",
+      projection: "projected",
+      hasOlder: false,
+      hasNewer: false,
+      startCursor: { epoch: "e1", seq: 1 },
+      endCursor: { epoch: "e1", seq: 1 },
+      entries: [{
+        provider: "codex",
+        item: { type: "user_message", text: "新会话首条", turnId: "t2" },
+        turnId: "t2",
+        timestamp: "2026-11-24T00:01:00.000Z",
+        seqStart: 1,
+        seqEnd: 1,
+        sourceSeqRanges: [],
+        collapsed: [],
+      }],
+      reset: true,
+      staleCursor: true,
+      gap: false,
+      error: null,
+    }),
+  };
+}
+
+test("a later session with a reset timeline never blocks onTurnBefore workspace naming", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "pending", at: "2026-11-24T00:00:00.000Z" } },
+        agents: {
+          a1: { status: "pending", at: "2026-11-24T00:00:00.000Z" },
+          a2: { status: "skipped", at: "2026-11-24T00:01:00.000Z" },
+        },
+      },
+    });
+    state.workspace.title = FIRST_PROMPT;
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["排查工作区连接方式"];
+    addLaterResetSession(paseo, state, laterSessionAgent(), resetTimeline());
+
+    await engine.onTurnBefore("a1", "t1", paseo);
+
+    assert.equal(state.modelPrompts.length, 1, "the normal first task still runs the workspace model once");
+    assert.equal(state.workspace.title, "排查工作区连接方式");
+    assert.deepEqual(state.workspaceWrites, ["排查工作区连接方式"]);
+    const saved = JSON.parse(await fs.readFile(stateFile(root), "utf8"));
+    assert.equal(saved.workspaces.w1.status, "done");
+  });
+});
+
+test("a later session with a reset timeline never blocks reconcile workspace naming", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "pending", at: "2026-11-24T00:00:00.000Z" } },
+        agents: {
+          a1: { status: "pending", at: "2026-11-24T00:00:00.000Z" },
+          a2: { status: "skipped", at: "2026-11-24T00:01:00.000Z" },
+        },
+      },
+    });
+    state.workspace.title = FIRST_PROMPT;
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["排查工作区连接方式"];
+    addLaterResetSession(paseo, state, laterSessionAgent(), resetTimeline());
+
+    const summary = await engine.reconcile(paseo);
+
+    assert.equal(summary.ok, true);
+    assert.equal(state.modelPrompts.length, 1, "reconcile still runs the workspace model once");
+    assert.equal(state.workspace.title, "排查工作区连接方式");
+    assert.deepEqual(state.workspaceWrites, ["排查工作区连接方式"]);
+    const saved = JSON.parse(await fs.readFile(stateFile(root), "utf8"));
+    assert.equal(saved.workspaces.w1.status, "done");
+  });
+});
+
+test("disposing while a later session's first prompt is blocked stops further reads", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo, makeEngine } = await harness(root, {
+      seedState: {
+        workspaces: { w1: { status: "pending", at: "2026-11-24T00:00:00.000Z" } },
+        agents: {
+          a1: { status: "pending", at: "2026-11-24T00:00:00.000Z" },
+          a2: { status: "skipped", at: "2026-11-24T00:01:00.000Z" },
+        },
+      },
+    });
+    state.workspace.title = FIRST_PROMPT;
+    state.agent.title = FIRST_PROMPT;
+    state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+    state.modelAnswers = ["不该调用的标题"];
+
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let laterReads = 0;
+    const blocking = resetTimeline();
+    const blockingTimeline = {
+      refetch: async () => {
+        laterReads += 1;
+        entered.resolve();
+        await release.promise;
+        return blocking.refetch();
+      },
+    };
+    addLaterResetSession(paseo, state, laterSessionAgent(), blockingTimeline);
+
+    const pending = engine.onTurnBefore("a1", "t1", paseo);
+    await entered.promise;
+    await engine.dispose();
+    const revived = makeEngine();
+    await revived.ready;
+    release.resolve();
+    await pending;
+
+    assert.equal(laterReads, 1, "the disposed engine reads no further timeline page");
+    assert.equal(state.modelPrompts.length, 0, "the disposed engine calls no model");
+    assert.deepEqual(state.workspaceWrites, [], "the disposed engine writes no title");
+    const saved = JSON.parse(await fs.readFile(stateFile(root), "utf8"));
+    assert.equal(saved.workspaces.w1.status, "pending");
   });
 });

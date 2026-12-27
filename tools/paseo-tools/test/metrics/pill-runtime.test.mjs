@@ -1053,3 +1053,40 @@ test("a late surface scope keeps the reading the panel already published", async
   await advance(t, 0);
   assert.equal(fake.pills.get("a").label, "96.2%");
 });
+
+test("over 200 members shows the limit and stops automatic reads", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const fake = fakeClient();
+  const runtime = startPillRuntime(fake.deps, createCumulativeHub());
+  t.after(() => runtime.dispose());
+  fake.enable();
+  const agents = Array.from({ length: 201 }, (_, index) => agent(`a${String(index).padStart(3, "0")}`));
+  fake.emitSnapshot(agents);
+  await advance(t, 60_000);
+  const pill = fake.pills.get("a000");
+  assert.equal(pill.label, "—");
+  assert.match(pill.title, /200/);
+  assert.match(pill.title, /201/);
+  assert.match(pill.title, /超限/);
+  assert.equal(fake.calls.filter((call) => call.type === "rpc").length, 0);
+  // A terminal transition may not restart an invalid over-limit chain.
+  fake.emitUpsert({ ...agent("a000"), status: "idle", updatedAt: "2026-11-28T00:05:00Z" });
+  await advance(t, 60_000);
+  assert.equal(fake.calls.filter((call) => call.type === "rpc").length, 0);
+});
+
+test("200 members still read once normally", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const fake = fakeClient();
+  const runtime = startPillRuntime(fake.deps, createCumulativeHub());
+  t.after(() => runtime.dispose());
+  fake.enable();
+  const agents = Array.from({ length: 200 }, (_, index) => agent(`a${String(index).padStart(3, "0")}`));
+  fake.emitSnapshot(agents);
+  await advance(t, 10_000);
+  assert.equal(fake.pending.length, 1);
+  assert.equal(fake.pending[0].input.agentIds.length, 200);
+  fake.pending.shift().resolve(reply(0.5, 500, 10_000));
+  await advance(t, 0);
+  assert.equal(fake.pills.get("a000").label, "50.0%");
+});

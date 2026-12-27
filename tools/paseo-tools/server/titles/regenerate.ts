@@ -660,12 +660,16 @@ export async function applyTitlePreview(options: ApplyPreviewOptions): Promise<R
   let reason: string | undefined;
   try {
     atStage("write_preflight");
-    if (wantsWorkspace) {
-      const current = await paseo.workspaces.ref(preview.workspaceId).refresh();
-      if (!current || current.archivingAt) return { status: "skipped", reason: "not_found", ...notWritten };
-      if (normalizedTitle(current.title) !== preview.workspaceOriginal) {
-        return { status: "skipped", reason: "manual_change", ...notWritten };
-      }
+    // Every scope owns its target(s), but an archived or missing workspace
+    // makes the whole preview stale, including a session-only apply: the
+    // workspace can be archived while the preview sits open. Check that first
+    // for all scopes; only a workspace write also compares the old title.
+    const currentWorkspace = await paseo.workspaces.ref(preview.workspaceId).refresh();
+    if (!currentWorkspace || currentWorkspace.archivingAt) {
+      return { status: "skipped", reason: "not_found", ...notWritten };
+    }
+    if (wantsWorkspace && normalizedTitle(currentWorkspace.title) !== preview.workspaceOriginal) {
+      return { status: "skipped", reason: "manual_change", ...notWritten };
     }
     if (wantsSession) {
       const refreshed = await paseo.agents.ref(preview.agentId).refresh();

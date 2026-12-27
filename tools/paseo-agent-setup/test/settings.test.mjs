@@ -176,10 +176,16 @@ test("只读元数据只给出变量名与配对目标，不含认证值", () =>
 });
 
 test("只读元数据契约与服务端输出一致", async () => {
-  const { setupMetadataSchema } = await import("../shared/metadata.ts");
+  const { emptyMetadata, setupMetadataSchema } = await import("../shared/metadata.ts");
   const base = parseConfig(CONFIG);
   const parsed = setupMetadataSchema.safeParse(setupMetadata(base));
   assert.equal(parsed.success, true, JSON.stringify(parsed.error?.issues ?? []));
+  assert.equal(setupMetadata(base).configured, true, "已配置的元数据带 configured:true");
+  const empty = emptyMetadata();
+  assert.equal(empty.configured, false, "未配置空元数据带 configured:false");
+  assert.equal(empty.settingsAvailable, false);
+  assert.equal(empty.settingsRevision, null);
+  assert.equal(setupMetadataSchema.safeParse(empty).success, true);
 });
 
 test("归一后同名的客户端服务被拒绝，不覆盖已存在项", () => {

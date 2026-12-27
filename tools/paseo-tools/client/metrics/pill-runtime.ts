@@ -1,4 +1,4 @@
-import type { CumulativeUsage } from "../../shared/metrics/cumulative.ts";
+import { cumulativeAgentLimitError, CUMULATIVE_AGENT_LIMIT, type CumulativeUsage } from "../../shared/metrics/cumulative.ts";
 import { pillTargetFor, projectDirectoryAgent, type AgentDirectoryEntry, type DirectoryAgent } from "../../shared/metrics/agents.ts";
 import {
   formatPillLabel,
@@ -141,6 +141,8 @@ export function startPillRuntime(
     if (scope.error) return { kind: "unavailable", reason: "累计设置错误：" + scope.error };
     if (!scope.enabled) return { kind: "unavailable", reason: "累计统计已关闭" };
     if (!inScope(workspaceId)) return { kind: "unavailable", reason: "不在本机累计名单" };
+    const limitError = cumulativeAgentLimitError(agentIdsFor(workspaceId));
+    if (limitError) return { kind: "unavailable", reason: limitError };
     // The shared hub also carries results the panel obtained, so either entry
     // point publishing a valid reading updates this label.
     const reading = hub.read(workspaceId);
@@ -219,6 +221,15 @@ export function startPillRuntime(
       reconcile();
       return;
     }
+    if (agentIds.length > CUMULATIVE_AGENT_LIMIT) {
+      // Over-limit workspaces never issue a read, batch, or retry chain.
+      clearRoutine(workspaceId);
+      clearFollowUps(workspaceId);
+      queued.delete(workspaceId);
+      hub.clear(workspaceId);
+      reconcile();
+      return;
+    }
     // A mounted composer pill owns this workspace's cumulative read through the
     // shared query key. Its own key already carries the member set, so routine
     // and member demands need no extra request; a terminal follow-up (or an
@@ -270,6 +281,10 @@ export function startPillRuntime(
   // Bounded, non-periodic: only a terminal transition starts this sequence.
   const scheduleFollowUp = (workspaceId: string) => {
     if (disposed) return;
+    if (agentIdsFor(workspaceId).length > CUMULATIVE_AGENT_LIMIT) {
+      clearFollowUps(workspaceId);
+      return;
+    }
     if (followUpTimers.has(workspaceId)) {
       // Another turn finished while the chain is still running. Keep the one
       // in-flight timer, but restore the budget so the newer turn's rollout
@@ -288,7 +303,7 @@ export function startPillRuntime(
         return;
       }
       followUpsLeft.set(workspaceId, left - 1);
-      if (!inScope(workspaceId)) {
+      if (!inScope(workspaceId) || agentIdsFor(workspaceId).length > CUMULATIVE_AGENT_LIMIT) {
         followUpsLeft.delete(workspaceId);
         return;
       }
@@ -326,6 +341,12 @@ export function startPillRuntime(
     }
     for (const workspaceId of workspaces) {
       if (only && !only.has(workspaceId)) continue;
+      if (agentIdsFor(workspaceId).length > CUMULATIVE_AGENT_LIMIT) {
+        clearRoutine(workspaceId);
+        clearFollowUps(workspaceId);
+        queued.delete(workspaceId);
+        continue;
+      }
       if (routineTimers.has(workspaceId)) continue;
       // A routine non-refresh read could return the server's short cache and
       // undo a fresher follow-up, so the chain owns the workspace meanwhile.
@@ -413,8 +434,7 @@ export function startPillRuntime(
     next: DirectoryAgent,
   ) => {
     if (!workspaceId || next.status === null || !TERMINAL_STATUSES.has(next.status)) return;
-    // Only a visible, in-scope conversation can contribute to the label.
-    if (!inScope(workspaceId) || pillTargetFor(next) === null) return;
+    if (pillTargetFor(next) === null) return;
     if (previous === undefined) return;
     const leftRunning = previous.status === "running";
     const terminalRefresh = previous.status !== null &&
@@ -422,7 +442,12 @@ export function startPillRuntime(
       previous.updatedAt !== null &&
       next.updatedAt !== null &&
       previous.updatedAt !== next.updatedAt;
-    if (leftRunning || terminalRefresh) scheduleFollowUp(workspaceId);
+    if (!leftRunning && !terminalRefresh) return;
+    // The recent query refreshes once per finished turn, independent of the
+    // cumulative switch or follow-up chain. Cumulative gets its own bounded
+    // delayed follow-ups only when it is enabled, in scope, and not over limit.
+    shared.bumpRecent(workspaceId);
+    if (inScope(workspaceId)) scheduleFollowUp(workspaceId);
   };
 
   const upsert = (source: AgentDirectoryEntry) => {

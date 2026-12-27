@@ -1,6 +1,6 @@
 import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { Text } from "../fonts/text";
 import { CHINESE_TITLES_SETTINGS, type ChineseTitlesSettings } from "../../shared/titles/settings";
@@ -22,6 +22,25 @@ interface Catalog {
   providers: CatalogProvider[];
 }
 
+function describeSaveFailure(saveError: string | null): string {
+  if (!saveError) return "保存失败；设置可能已被其他客户端更新，请重试。";
+  if (/revision|conflict|mismatch|stale|冲突/i.test(saveError)) {
+    return `保存冲突：版本已被其他客户端更新（${saveError}），请重载后重试。`;
+  }
+  return `保存失败：${saveError}`;
+}
+
+/** The settings document is flat; compare every field so a remote edit is never ignored. */
+function sameDocument(a: ChineseTitlesSettings, b: ChineseTitlesSettings): boolean {
+  const left = a as unknown as Record<string, unknown>;
+  const right = b as unknown as Record<string, unknown>;
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  for (const key of keys) {
+    if (!Object.is(left[key], right[key])) return false;
+  }
+  return true;
+}
+
 export function ChineseTitlesSettingsScreen({ theme }: PluginSurfaceProps) {
   const settings = useSettings(CHINESE_TITLES_SETTINGS);
   const loadCatalog = useRpc(titleCatalogRpc);
@@ -29,8 +48,30 @@ export function ChineseTitlesSettingsScreen({ theme }: PluginSurfaceProps) {
   const [catalogState, setCatalogState] = useState<"loading" | "ready" | "error">("loading");
   const [draft, setDraft] = useState<{ values: ChineseTitlesSettings; revision: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const latestRevision = useRef<string | null>(null);
+  const latestValues = useRef<ChineseTitlesSettings | null>(null);
+  const latestSaveError = useRef<string | null>(null);
+  const pendingSwitchRevision = useRef<{ baseRevision: string; expected: ChineseTitlesSettings } | null>(null);
+  if (settings.status === "ready") {
+    latestRevision.current = settings.revision;
+    latestValues.current = settings.values;
+    latestSaveError.current = settings.saveError;
+  }
+  const ready = settings.status === "ready";
+  const enabled = ready ? settings.values.enabled : null;
+  const committedRevision = ready ? settings.revision : null;
+  const committedValues = ready ? settings.values : null;
 
+  // Reload the provider catalog whenever the module is turned on, including
+  // entering the page while it is off and enabling it afterwards, or turning it
+  // off and on again. The previous mount-only load left a stale empty catalog.
   useEffect(() => {
+    if (!ready) return;
+    if (!enabled) {
+      setCatalog(null);
+      setCatalogState("ready");
+      return;
+    }
     let alive = true;
     setCatalogState("loading");
     void loadCatalog({}).then(
@@ -45,7 +86,28 @@ export function ChineseTitlesSettingsScreen({ theme }: PluginSurfaceProps) {
       },
     );
     return () => { alive = false; };
-  }, [loadCatalog]);
+  }, [loadCatalog, ready, enabled]);
+
+  // A successful master-switch save advances the document revision without
+  // committing the rest of the draft. Move the open draft's base revision
+  // forward by exactly that committed save, so "保存设置" does not report a
+  // false conflict later; an unrelated remote save must still conflict.
+  useEffect(() => {
+    if (!ready) return;
+    const pending = pendingSwitchRevision.current;
+    if (!pending) return;
+    if (settings.revision === pending.baseRevision) return;
+    pendingSwitchRevision.current = null;
+    // Only the exact switch-only document we submitted allows the draft base
+    // to move forward; a later revision with any other field changed is a
+    // remote edit and must keep the draft's old revision so saving conflicts.
+    if (!sameDocument(settings.values, pending.expected)) return;
+    setDraft((current) => (
+      current && current.revision === pending.baseRevision
+        ? { ...current, revision: settings.revision }
+        : current
+    ));
+  }, [ready, committedRevision, committedValues]);
 
   if (settings.status === "loading") {
     return <Text style={{ color: theme.colors.foregroundMuted }}>正在读取设置…</Text>;
@@ -54,23 +116,65 @@ export function ChineseTitlesSettingsScreen({ theme }: PluginSurfaceProps) {
     return <Text style={{ color: theme.colors.statusDanger }}>{settings.error}</Text>;
   }
 
-  const values = draft?.values ?? settings.values;
+  // The master switch applies immediately and is never part of the draft; the
+  // naming controls below keep the draft-and-save behaviour.
+  const values: ChineseTitlesSettings = draft
+    ? { ...draft.values, enabled: settings.values.enabled }
+    : settings.values;
   const update = (patch: Partial<ChineseTitlesSettings>) => {
     setError(null);
     setDraft((current) => ({
-      values: { ...(current?.values ?? settings.values), ...patch },
+      values: { ...(current?.values ?? settings.values), ...patch, enabled: settings.values.enabled },
       revision: current?.revision ?? settings.revision,
     }));
   };
   const save = () => {
     if (!draft || settings.saving) return;
     setError(null);
-    const { values: next, revision: baseRevision } = draft;
+    const next = { ...draft.values, enabled: settings.values.enabled };
+    const baseRevision = draft.revision;
     void settings.save(next, baseRevision).then((ok) => {
-      if (ok) setDraft(null);
-      else setError("保存失败；设置可能已被其他客户端更新，请重试。");
+      if (ok) {
+        setDraft(null);
+        setError(null);
+      } else {
+        setError(describeSaveFailure(latestSaveError.current));
+      }
     });
   };
+  const toggleEnabled = (nextEnabled: boolean) => {
+    if (settings.saving) return;
+    setError(null);
+    const baseRevision = settings.revision;
+    const expected: ChineseTitlesSettings = { ...settings.values, enabled: nextEnabled };
+    void settings.save(expected, baseRevision).then((ok) => {
+      if (!ok) {
+        setError(describeSaveFailure(latestSaveError.current));
+        return;
+      }
+      setError(null);
+      // Only an already-open draft has a base revision to advance. A switch
+      // with no draft simply saves the master switch.
+      if (!draft) return;
+      const revision = latestRevision.current;
+      const committed = latestValues.current;
+      if (revision && revision !== baseRevision) {
+        // Advance only when the settled document is exactly the switch-only
+        // document we submitted; a remote edit at a later revision must leave
+        // the draft's old base so the next save reports a conflict.
+        if (committed && sameDocument(committed, expected)) {
+          setDraft((current) => (
+            current && current.revision === baseRevision ? { ...current, revision } : current
+          ));
+        }
+        return;
+      }
+      pendingSwitchRevision.current = { baseRevision, expected };
+    });
+  };
+  // The SDK publishes saveError in a following render; prefer it over the
+  // generic message stored when save() resolved false.
+  const saveFailure = settings.saveError ? describeSaveFailure(settings.saveError) : error;
 
   const providerOptions = [
     { value: "", label: "自动选择就绪的 provider" },
@@ -113,14 +217,9 @@ export function ChineseTitlesSettingsScreen({ theme }: PluginSurfaceProps) {
           <SettingsSwitch
             label="启用中文标题"
             hint="总开关。关闭后移除标题面板与标题按钮，停止对账和自动命名；已生成的中文标题保留。"
-            value={values.enabled}
+            value={settings.values.enabled}
             disabled={settings.saving}
-            onValueChange={(enabled) => {
-              // The master switch takes effect at once; the naming controls
-              // below keep the draft-and-save behaviour.
-              setDraft(null);
-              void settings.save({ ...settings.values, enabled }, settings.revision);
-            }}
+            onValueChange={toggleEnabled}
           />
           <SettingsSwitch
             label="新项目侧栏名称"
@@ -175,7 +274,7 @@ export function ChineseTitlesSettingsScreen({ theme }: PluginSurfaceProps) {
       </SettingsSection>
       {draft ? <SettingsAction label="保存设置" hint="修改会保留在本页，点击后按当前 revision 写入。" actionLabel="保存" onPress={save} disabled={settings.saving} /> : null}
       {settings.saving ? <Text style={{ color: theme.colors.foregroundMuted }}>正在保存…</Text> : null}
-      {error ? <Text style={{ color: theme.colors.statusDanger }}>{error}</Text> : null}
+      {saveFailure ? <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>{saveFailure}</Text> : null}
     </View>
   );
 }

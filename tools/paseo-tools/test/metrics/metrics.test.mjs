@@ -4,6 +4,9 @@ import {
   cacheReadingFor,
   carryUsageRead,
   formatCacheRate,
+  formatCoverage,
+  formatSpeedSampleCount,
+  formatSpeedSampleDuration,
   formatTokenPair,
   missingCacheReason,
   latestCacheSample,
@@ -258,4 +261,21 @@ test("an active and a closed session explain a missing sample differently", () =
   for (const status of ["closed", "running", "error", "idle", undefined]) {
     assert.doesNotMatch(missingCacheReason(status), /rolled|last_token_usage|下一轮|下一次|结束后会有|历史/);
   }
+});
+
+test("zero cumulative coverage is not drawn as 0 / 0 and a real zero hit stays 0.0%", () => {
+  assert.equal(formatCacheRate(0), "0.0%");
+  assert.equal(formatCoverage(0, 0), "—");
+  assert.equal(formatCoverage(0, 3), "—");
+  assert.equal(formatCoverage(null, 3), "—");
+  assert.equal(formatCoverage(2, 3), "覆盖 2 / 3");
+});
+
+test("cumulative duration and output are speed-sample values only", () => {
+  assert.equal(formatSpeedSampleDuration(0, 0), "—");
+  assert.equal(formatSpeedSampleCount(0, 0), "—");
+  assert.equal(formatSpeedSampleDuration(null, 1), "—");
+  assert.equal(formatSpeedSampleCount(null, 1), "—");
+  assert.equal(formatSpeedSampleDuration(10_000, 1), "10 秒");
+  assert.equal(formatSpeedSampleCount(600, 1), "600");
 });

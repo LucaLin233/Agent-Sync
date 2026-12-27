@@ -18,7 +18,7 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import { setupMetadataRpc, type SetupMetadata } from "../shared/metadata";
 import { agentSetupSettings, type AgentSetupSettings } from "../shared/settings";
-import { prepareSave, publicUrlError } from "./save";
+import { ignoredReason, prepareSave, publicUrlError, serviceCanEnable, unadoptedAfterSave } from "./save";
 
 type Ready = Extract<SettingsState<typeof agentSetupSettings.schema>, { status: "ready" }>;
 
@@ -42,16 +42,52 @@ function formValues(settings: SetupMetadata["settings"]): AgentSetupSettings {
 
 export function AgentSetupSettings({ theme }: PluginSurfaceProps) {
   const settings = useSettings(agentSetupSettings);
+  const metadata = useRpc(setupMetadataRpc);
   const style = useMemo(() => ({ color: theme.colors.foreground }), [theme]);
+  // invalid 状态必须在明确有受信配置（configured === true）时才允许恢复；读取失败或未配置都不能
+  // 用重置去覆盖/改写原设置文档。这里独立读取元数据，不等待 ready 页面挂载。
+  const [configured, setConfigured] = useState<boolean | null>(null);
+  const [metaError, setMetaError] = useState<string | null>(null);
+  const invalid = settings.status === "invalid";
+  const invalidRevision = settings.status === "invalid" ? settings.revision : null;
+  useEffect(() => {
+    if (!invalid) return;
+    let cancelled = false;
+    setConfigured(null);
+    setMetaError(null);
+    metadata({}).then((value) => {
+      if (!cancelled) setConfigured(value.configured === true);
+    }).catch((failure: unknown) => {
+      if (cancelled) return;
+      setConfigured(false);
+      setMetaError("受信配置状态读取失败："
+        + (failure instanceof Error ? failure.message : String(failure)));
+    });
+    return () => { cancelled = true; };
+  }, [invalid, invalidRevision, metadata]);
   if (settings.status === "loading") return <Text style={style}>正在读取设置…</Text>;
   if (settings.status !== "ready") {
+    const blocked = settings.status === "invalid" && configured !== true;
+    const reason = metaError !== null
+      ? metaError
+      : configured === null
+        ? "正在读取受信配置状态…"
+        : "尚未配置受信 agent-setup.json；未配置时不能重置，原设置文档不会被改动。";
     return (
       <SettingsSection title="读取设置">
         <SettingsCard>
           <ErrorText text={settings.error} style={style} />
           <SettingsAction label="重新读取" actionLabel="重试" onPress={settings.reload} />
           {settings.status === "invalid" ? (
-            <SettingsAction label="恢复受信配置" actionLabel="重置" onPress={settings.reset} />
+            <>
+              <SettingsAction
+                label="恢复受信配置"
+                actionLabel="重置"
+                disabled={blocked}
+                onPress={() => { if (!blocked) void settings.reset(); }}
+              />
+              {blocked ? <SettingsRow label="重置不可用" hint={reason} /> : null}
+            </>
           ) : null}
         </SettingsCard>
       </SettingsSection>
@@ -81,6 +117,7 @@ function ReadySettings({
   const [showSource, setShowSource] = useState(false);
   const [showPublic, setShowPublic] = useState(false);
   const [saveBusy, setSaveBusy] = useState(false);
+  const [unadopted, setUnadopted] = useState<Array<{ id: string; kind: string; reason: string }>>([]);
   // 只有「用户已开始编辑且尚未保存」时才阻止外部快照覆盖表单。
   const dirty = useRef(false);
   const loadedRevision = useRef<string | null>(null);
@@ -90,6 +127,8 @@ function ReadySettings({
   const currentRevision = useRef(settings.revision);
   const metaRequest = useRef(0);
   const revisionWaiters = useRef<Array<() => void>>([]);
+  // 最近一次与当前 revision 对齐并被表单采用的元数据；保存后核对采用结果时复用同一快照。
+  const adoptedMeta = useRef<SetupMetadata | null>(null);
   currentRevision.current = settings.revision;
 
   const loadMeta = useCallback(async (reload = false): Promise<boolean> => {
@@ -113,14 +152,22 @@ function ReadySettings({
         }
         if (!value.settingsError && value.settingsAvailable !== false
           && value.settingsRevision !== undefined && value.settingsRevision !== revision) {
-          return false;
+          // 服务端元数据仍是旧 revision：有界重试，等待设置快照追上；耗尽后给出可重试错误，
+          // 不能留下 draft===null 的永久“正在读取”状态。
+          if (attempt === 9) {
+            setMetaError("受信配置版本尚未与当前设置同步。请点重试；在此之前不会显示服务列表。");
+            return false;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          continue;
         }
         // 表单与草稿起始 revision 在同一批更新里采用，不能先用新 revision
         // 配旧表单，否则下一次保存会静默覆盖别人的选择。
         setDraft(formValues(value.settings));
+        adoptedMeta.current = value;
         baseRevision.current = revision;
         loadedRevision.current = revision;
-        return !value.settingsError && value.settingsAvailable !== false;
+        return !value.settingsError && value.settingsAvailable !== false && value.configured !== false;
       } catch (failure: unknown) {
         if (request !== metaRequest.current) return false;
         setMeta(null);
@@ -129,6 +176,9 @@ function ReadySettings({
           + "。请点重试；在此之前不会显示服务列表。");
         return false;
       }
+    }
+    if (request === metaRequest.current) {
+      setMetaError("受信配置读取未在有限次重试内完成。请点重试；在此之前不会显示服务列表。");
     }
     return false;
   }, [metadata]);
@@ -192,7 +242,19 @@ function ReadySettings({
     }));
   }, [edit]);
 
+  // 无受信配置或尚无有效快照时，都不允许把表单写回设置文档。
+  const persistenceBlocked = meta?.configured === false || meta?.settingsAvailable === false;
+  const blockedReason = meta?.configured === false
+    ? "尚未配置受信 agent-setup.json；请先由管理员配置，未配置时不能新增、保存或重置。"
+    : meta?.settingsAvailable === false
+      ? "尚无有效设置快照；当前仅显示受信配置，请重载或恢复受信配置后再操作。"
+      : null;
+
   const addPublic = useCallback(() => {
+    if (persistenceBlocked) {
+      setError(blockedReason ?? "当前不能修改设置");
+      return;
+    }
     const id = newId.trim();
     if (!/^[a-z0-9][a-z0-9_-]*$/.test(id)) {
       setError("服务 ID 只能用小写字母、数字、下划线和连字符");
@@ -212,21 +274,25 @@ function ReadySettings({
       setError(urlError);
       return;
     }
+    // 新加入的公开服务按当前 provider 可用性初始化开关；没有接收方时保持关闭，
+    // 不能先以 enabled:true 落进表单再靠保存报错。
+    const canEnable = meta !== null && serviceCanEnable(undefined, meta.providers, meta.providers);
     edit((current) => ({
       ...current,
       publicServers: [...(current.publicServers ?? []), {
-        id, enabled: true, url: newUrl.trim(),
+        id, enabled: canEnable, url: newUrl.trim(),
       }],
     }));
     setNewId("");
     setNewUrl("");
-    setError(null);
-  }, [draft?.publicServers, edit, meta?.mcp.servers, newId, newUrl]);
+    setError(canEnable ? null : "新增服务没有可接收的 provider，已保持关闭；保存后会指出未采用");
+  }, [blockedReason, draft?.publicServers, edit, meta, meta?.mcp.servers, newId, newUrl, persistenceBlocked]);
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (draft === null || meta === null || meta.settingsAvailable === false) return false;
+    if (draft === null || meta === null || meta.configured === false || meta.settingsAvailable === false) return false;
     setError(null);
     setNotice(null);
+    setUnadopted([]);
     setSaveBusy(true);
     try {
       const prepared = prepareSave({ draft, meta });
@@ -248,11 +314,24 @@ function ReadySettings({
       // 否则会把新 revision 配到旧表单上，下一次保存静默覆盖别人的选择。
       await waitForRevision(sentRevision);
       if (!(await loadMeta()) || loadedRevision.current !== currentRevision.current) {
-        setError("设置已写入，但新会话生效未确认。请修正设置或重载核对。");
+        setError("设置已写入，但生效未确认。请修正设置或重载核对。");
         return false;
       }
-      setNotice("已保存并重读；新会话生效，正在运行的会话不受影响。");
-      toast.show("设置已保存，新会话生效", { variant: "success" });
+      // 保存后按服务 ID 核对服务端实际采用的 provider 集合与启停，未采用的项逐条指出。
+      const effectiveMeta = adoptedMeta.current;
+      const unadoptedNow = effectiveMeta === null
+        ? [{ id: "", kind: "meta", reason: "无法重读有效设置以核对保存结果" }]
+        : unadoptedAfterSave({ payload: prepared.payload, meta: effectiveMeta });
+      if (unadoptedNow.length > 0) {
+        setUnadopted(unadoptedNow);
+        setError("已保存，但以下服务未按保存值采用："
+          + unadoptedNow.map((item) => (item.id ? item.id + "（" + item.reason + "）" : item.reason)).join("；"));
+        toast.show("设置已保存，但有未采用项", { variant: "warning" });
+        return false;
+      }
+      setUnadopted([]);
+      setNotice("已保存并重读；不中断当前正在运行的会话，新设置将在下一次交互式打开会话时装配（旧会话重开也可能采用；历史打开不注入）。");
+      toast.show("设置已保存，将在下次交互式打开时装配", { variant: "success" });
       return true;
     } catch (failure) {
       setError("保存失败：" + (failure instanceof Error ? failure.message : String(failure)));
@@ -267,12 +346,17 @@ function ReadySettings({
     dirty.current = false;
     setError(null);
     setNotice(null);
+    setUnadopted([]);
     void settings.reload()
       .then(() => waitForRevision(previous))
       .then(() => loadMeta(true));
   }, [loadMeta, settings, waitForRevision]);
 
   const reset = useCallback(async () => {
+    if (meta?.configured === false) {
+      setError("尚未配置受信 agent-setup.json；未配置时不能重置。");
+      return;
+    }
     const previous = currentRevision.current;
     setError(null);
     setSaveBusy(true);
@@ -286,7 +370,7 @@ function ReadySettings({
     } finally {
       setSaveBusy(false);
     }
-  }, [loadMeta, settings, waitForRevision]);
+  }, [loadMeta, meta?.configured, settings, waitForRevision]);
 
   if (metaError !== null) {
     return (
@@ -301,7 +385,8 @@ function ReadySettings({
   if (meta === null || draft === null) return <Text style={style}>正在读取受信配置…</Text>;
 
   const trusted = meta.mcp.servers;
-  const saveDisabled = settings.saving || saveBusy || meta.settingsAvailable === false;
+  const saveDisabled = settings.saving || saveBusy || persistenceBlocked;
+  const editDisabled = settings.saving || saveBusy || persistenceBlocked;
   const serverValue = (id: string) => (draft.servers ?? []).find((entry) => entry.id === id)?.enabled ?? false;
   const publicServers = draft.publicServers ?? [];
 
@@ -312,26 +397,56 @@ function ReadySettings({
           {trusted.length === 0 && publicServers.length === 0
             ? <SettingsRow label="还没有可用的 MCP 服务" />
             : null}
-          {trusted.map((server) => (
-            <SettingsSwitch
-              key={server.id}
-              label={server.id}
-              hint={server.auth ? "认证服务 · 目标与变量由宿主配置" : server.url ?? server.command ?? "无认证服务"}
-              value={serverValue(server.id)}
-              disabled={settings.saving || saveBusy}
-              onValueChange={(enabled) => changeServer(server.id, enabled)}
-            />
-          ))}
-          {publicServers.map((server) => (
-            <SettingsSwitch
-              key={server.id}
-              label={server.id}
-              hint={"无认证 · " + server.url}
-              value={server.enabled}
-              disabled={settings.saving || saveBusy}
-              onValueChange={(enabled) => changePublic(server.id, { enabled })}
-            />
-          ))}
+          {trusted.map((server) => {
+            const entry = (draft.servers ?? []).find((item) => item.id === server.id);
+            const canEnable = serviceCanEnable(entry?.providers, server.allowedProviders, meta.providers);
+            const requested = serverValue(server.id);
+            // 空绑定/无交集时既不能开启，也不应把「已开」误显示为可用；关闭动作仍保留。
+            const enableBlocked = !canEnable;
+            const current = canEnable ? requested : false;
+            const baseHint = server.auth
+              ? "认证服务 · 目标与变量由宿主配置"
+              : server.url ?? server.command ?? "无认证服务";
+            return (
+              <SettingsSwitch
+                key={server.id}
+                label={server.id}
+                hint={baseHint + (enableBlocked ? " · 绑定为空或与许可范围无交集，不能开启" : "")}
+                value={current}
+                disabled={editDisabled || enableBlocked}
+                onValueChange={(enabled) => {
+                  if (enabled && !canEnable) {
+                    setError("服务 " + server.id + " 的绑定为空或与许可范围无交集，不能开启");
+                    return;
+                  }
+                  changeServer(server.id, enabled);
+                }}
+              />
+            );
+          })}
+          {publicServers.map((server) => {
+            const canEnable = serviceCanEnable(server.providers, meta.providers, meta.providers);
+            // 没有接收方时既有条目也不能强开；按有效值显示为关闭。
+            const enableBlocked = !canEnable;
+            const current = canEnable ? server.enabled : false;
+            return (
+              <SettingsSwitch
+                key={server.id}
+                label={server.id}
+                hint={"无认证 · " + server.url
+                  + (enableBlocked ? " · 没有可接收的 provider，不能开启" : "")}
+                value={current}
+                disabled={editDisabled || enableBlocked}
+                onValueChange={(enabled) => {
+                  if (enabled && !canEnable) {
+                    setError("服务 " + server.id + " 没有可接收的 provider，不能开启");
+                    return;
+                  }
+                  changePublic(server.id, { enabled });
+                }}
+              />
+            );
+          })}
         </SettingsCard>
       </SettingsSection>
 
@@ -343,6 +458,11 @@ function ReadySettings({
               ? "保存设置更新失败（" + meta.settingsError + "），当前沿用上一有效快照；可修正后重试或重载。"
               : "尚无有效设置快照（" + meta.settingsError + "），当前仅显示受信配置；请重载或恢复受信配置。"}
           />
+        )}
+        {blockedReason && <SettingsRow label="设置不可写" hint={blockedReason} />}
+        {unadopted.length > 0 && (
+          <SettingsRow label="未采用的服务" hint={unadopted.map((item) =>
+            (item.id ? item.id + "：" : "") + item.reason).join("；")} />
         )}
         {error && <SettingsRow label="保存失败" hint={error} />}
         {notice && <SettingsRow label={notice} />}
@@ -356,9 +476,10 @@ function ReadySettings({
           disabled={settings.saving || saveBusy} onPress={reload} />
         {meta.settingsAvailable === false && (
           <SettingsAction label="恢复受信配置" actionLabel="重置"
-            disabled={settings.saving || saveBusy} onPress={() => { void reset(); }} />
+            disabled={settings.saving || saveBusy || meta.configured === false}
+            onPress={() => { void reset(); }} />
         )}
-        <SettingsRow label="保存后只影响新会话" hint="正在运行的会话保持原指令。" />
+        <SettingsRow label="下次交互式打开时装配" hint="不中断正在运行的会话；旧会话重开也可能采用，切换提供方后重开按目标范围装配；历史打开不注入。" />
       </SettingsCard>
 
       <SettingsSection title="详情">
@@ -411,7 +532,7 @@ function ReadySettings({
                 initialValue={newId}
                 onChangeText={setNewId}
                 placeholder="public-tools"
-                disabled={settings.saving || saveBusy}
+                disabled={editDisabled}
               />
               <SettingsInput
                 label="HTTPS 地址"
@@ -419,21 +540,21 @@ function ReadySettings({
                 initialValue={newUrl}
                 onChangeText={setNewUrl}
                 placeholder="https://example.com/mcp"
-                disabled={settings.saving || saveBusy}
+                disabled={editDisabled}
               />
-              <SettingsAction label="加入列表" actionLabel="加入" disabled={settings.saving || saveBusy} onPress={addPublic} />
+              <SettingsAction label="加入列表" actionLabel="加入" disabled={editDisabled} onPress={addPublic} />
               {publicServers.map((server) => (
                 <View key={server.id} style={{ gap: 8 }}>
                   <SettingsInput
                     label={server.id + " 的地址"}
                     initialValue={server.url}
                     onChangeText={(value) => changePublic(server.id, { url: value })}
-                    disabled={settings.saving || saveBusy}
+                    disabled={editDisabled}
                   />
                   <SettingsAction
                     label={"移除 " + server.id}
                     actionLabel="移除"
-                    disabled={settings.saving || saveBusy}
+                    disabled={editDisabled}
                     onPress={() => edit((current) => ({
                       ...current,
                       publicServers: (current.publicServers ?? []).filter((entry) => entry.id !== server.id),
@@ -450,7 +571,7 @@ function ReadySettings({
         <SettingsCard>
           <SettingsRow label="服务端未接受的条目" />
           {meta.ignored.map((entry) => (
-            <SettingsRow key={entry.id + entry.reason} label={entry.id} hint={entry.reason} />
+            <SettingsRow key={entry.id + entry.reason} label={entry.id} hint={ignoredReason(entry.reason)} />
           ))}
         </SettingsCard>
       )}

@@ -1348,3 +1348,74 @@ test("a concurrent claim makes the apply busy without writing", async () => {
   assert.equal(result.status, "busy");
   assert.equal(state.writes.length, 0);
 });
+
+for (const scope of ["both", "workspace", "session"]) {
+  test(`an archived workspace blocks a ${scope} preview apply before any write`, async () => {
+    const state = makeState();
+    state.agents = [makeAgent()];
+    const preview = {
+      workspaceId: "w1",
+      agentId: "a1",
+      scope,
+      workspaceOriginal: scope === "session" ? null : "Extend workspace usage plugin",
+      sessionOriginal: scope === "workspace" ? null : "Extend workspace usage plugin",
+      proposed: "修复登录问题",
+      maxChars: 40,
+    };
+    // The preview was built while the workspace was live; it is archived
+    // before the user confirms, so no scope may write anything.
+    state.workspace.archivingAt = "2026-12-28T00:00:00.000Z";
+    let renames = 0;
+    const result = await applyTitlePreview({
+      paseo: makePaseo(state),
+      settings: settingsSchema.parse({}),
+      preview,
+      title: "修复登录问题",
+      claims: new Set(),
+      agentClaims: new Set(),
+      renameSession: async () => {
+        renames += 1;
+        return { ok: true };
+      },
+    });
+    assert.equal(result.status, "skipped");
+    assert.equal(result.reason, "not_found");
+    assert.equal(result.workspaceUpdated, false);
+    assert.equal(result.sessionUpdated, false);
+    assert.deepEqual(state.writes, []);
+    assert.deepEqual(state.sessionWrites, []);
+    assert.equal(renames, 0);
+  });
+}
+
+test("a session-only preview still writes the session when only the workspace title changed", async () => {
+  const state = makeState();
+  state.agents = [makeAgent()];
+  state.workspace.title = "工作区被手动改名";
+  const result = await applyTitlePreview({
+    paseo: makePaseo(state),
+    settings: settingsSchema.parse({}),
+    preview: {
+      workspaceId: "w1",
+      agentId: "a1",
+      scope: "session",
+      workspaceOriginal: "Extend workspace usage plugin",
+      sessionOriginal: "Extend workspace usage plugin",
+      proposed: "修复登录问题",
+      maxChars: 40,
+    },
+    title: "修复登录问题",
+    claims: new Set(),
+    agentClaims: new Set(),
+    renameSession: async (agentId, title) => {
+      state.sessionWrites.push(title);
+      state.agents.find((entry) => entry.id === agentId).title = title;
+      return { ok: true };
+    },
+  });
+  assert.equal(result.status, "done");
+  assert.equal(result.workspaceUpdated, false);
+  assert.equal(result.sessionUpdated, true);
+  assert.deepEqual(state.writes, []);
+  assert.deepEqual(state.sessionWrites, ["修复登录问题"]);
+});

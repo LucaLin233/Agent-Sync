@@ -217,9 +217,10 @@ test("host popover hierarchy: shared header, no repeated strip, cards, process c
   assert.match(process, /platform !== null && platform !== "linux"/);
   // Trends: five titled tracks (four aggregate + per-disk), a network legend,
   // and one shared axis instead of one per track.
-  for (const title of ['title="CPU"', 'title="内存"', 'title="硬盘（汇总）"', 'title="网络"']) {
+  for (const title of ['title="CPU"', 'title="内存"', 'title="网络"']) {
     assert.ok(source.includes(title), title);
   }
+  assert.match(source, /title=\{diskChartTitle\(diskScopeKind\)\}/);
   assert.match(source, /legend=\{\[\{ label: "下行", color: colors\.seriesRx \}, \{ label: "上行", color: colors\.seriesTx \}\]\}/);
   assert.ok((source.match(/showAxis=\{false\}/g) ?? []).length >= 4);
   assert.match(source, /磁盘明细/);
@@ -280,8 +281,8 @@ test("disk details are compact rows: one current share, no per-disk chart", () =
   assert.match(details, /entry\.percent === null \? "使用率未读到" : percentText\(entry\.percent\)/);
   // Used / total / available stay, with a missing share called out in place.
   assert.match(details, /已用 \$\{bytesText\(entry\.usedBytes\)\} \/ 总量 \$\{bytesText\(entry\.totalBytes\)\} · 可用 \$\{bytesText\(entry\.availableBytes\)\}/);
-  // The aggregate trend and its real stats remain.
-  assert.match(details, /title="硬盘（汇总）"/);
+  // The trend title follows the actual disk scope (local aggregate vs root fallback).
+  assert.match(details, /title=\{diskChartTitle\(diskScopeKind\)\}/);
 });
 
 test("compact keeps one title, symmetric insets and an accessible close", () => {
@@ -297,4 +298,25 @@ test("compact keeps one title, symmetric insets and an accessible close", () => 
   assert.match(popover, /padding: POPOVER_PADDING/);
   assert.match(popover, /maxWidth: layout\.compact \? undefined : 400/);
   assert.equal((popover.match(/<ScrollView/g) ?? []).length, 1);
+});
+
+
+test("stale disk refreshes are labelled while keeping the last aggregate reading", () => {
+  const popover = source.slice(source.indexOf("function Popover"), source.indexOf("function ProcessCard"));
+  assert.match(source, /const diskStale = value\?\.diskStale === true;/);
+  assert.match(popover, /\{diskStale \? \(/);
+  assert.match(popover, /磁盘读数陈旧 · 刷新失败，沿用上次读数/);
+  const footer = source.slice(source.indexOf("export function HostMonitorItem"), source.indexOf("const CHART_BUCKETS"));
+  assert.match(footer, /diskStale \? "硬盘读数陈旧"/);
+});
+
+test("the sampling basis uses the live cadence and current disk scope", () => {
+  const details = source.slice(source.indexOf("function HostDetails"));
+  assert.match(details, /diskCurveBasis\(intervalSeconds, diskScopeKind\)/);
+  assert.match(details, /title=\{diskChartTitle\(diskScopeKind\)\}/);
+  assert.match(details, /diskScopeKind: "local-disks" \| "root-disk" \| null/);
+  assert.doesNotMatch(details, /中间 2 秒采样/);
+  assert.doesNotMatch(details, /硬盘曲线为本地磁盘汇总/);
+  const hostDetailsCall = source.slice(source.indexOf("<HostDetails"), source.indexOf("function ProcessCard"));
+  assert.match(hostDetailsCall, /diskScopeKind=\{diskTotal\?\.scope \?\? null\}/);
 });

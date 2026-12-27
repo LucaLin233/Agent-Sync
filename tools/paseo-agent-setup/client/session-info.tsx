@@ -484,6 +484,9 @@ function profileAttentionNote(prompt: SessionInfo["prompt"], palette: Palette, s
   if (!prompt.ok || !prompt.roleName) return null;
   if (prompt.profilesError) return <Note text="角色配置暂未验证。" tone="warning" palette={palette} sizes={sizes} />;
   if (!prompt.profile) return <Note text="未找到对应的角色配置。" tone="warning" palette={palette} sizes={sizes} />;
+  if (prompt.profile.match === "missing") {
+    return <Note text="角色配置缺少完整提示词。" tone="warning" palette={palette} sizes={sizes} />;
+  }
   if (prompt.profile.match === "mismatch") {
     return <Note text="角色配置与当前部署不一致。" tone="danger" palette={palette} sizes={sizes} />;
   }
@@ -921,18 +924,22 @@ function serviceDisplay(server: { id: string; name: string }, palette: Palette) 
 function McpCard({
   mcp,
   provider,
+  opening,
   palette,
   sizes,
 }: {
   mcp: SessionInfo["mcp"];
   provider: string | null;
+  opening: SessionInfo["daemon"]["openingCapabilities"];
   palette: Palette;
   sizes: Sizes;
 }) {
   const { declared, captured } = mcp;
   const applicable = applicableMcpServers(mcp, provider);
   const applicableKnown = declared.ok && provider !== null && applicable.length > 0;
-  const badge = applicableKnown && captured.status === "captured" && !captured.truncated
+  // 明确 mcpServers=false 的本次打开不贡献 MCP；未知/未捕获不能当 false。
+  const capturedOff = opening.status === "captured" && opening.mcpServers === false;
+  const badge = applicableKnown && !capturedOff && captured.status === "captured" && !captured.truncated
     ? `${applicable.filter((server) => server.enabled).length}/${applicable.length} 已启用`
     : undefined;
   let note: string | null = null;
@@ -945,6 +952,9 @@ function McpCard({
       noteTone = "warning";
     } else if (applicable.length === 0) {
       note = "当前会话没有适用的 MCP 服务。";
+    } else if (capturedOff) {
+      note = "当前打开不支持 MCP，本插件未注入服务。";
+      noteTone = "warning";
     } else if (captured.status !== "captured") {
       note = "本次会话注入尚未确认。";
     } else if (captured.truncated) {
@@ -1048,15 +1058,16 @@ function ToolsCard({
   const globalDisabled = daemon.tools.enabled === false;
   const policyOff = policy.declared && policy.enabled === false;
   const openingOff = opening.status === "captured" && opening.tools === false;
+  const openingKnown = opening.status === "captured" && (opening.tools === true || opening.tools === false);
   const off = globalDisabled || policyOff || openingOff;
   const knownOn = daemon.tools.enabled === true
     || (policy.declared && policy.enabled === true)
     || (opening.status === "captured" && opening.tools === true);
-  const confirmed = daemon.tools.enabled !== null || policy.declared || opening.status === "captured";
+  const confirmed = openingKnown;
   const groups = daemon.ok ? sortedToolGroups(daemon.tools.groups) : [];
   const restricted = off || policyDisabled.length > 0 || openingDisabled.length > 0;
   const anyUnknown = groups.some(([, raw]) => raw && !off && !knownOn);
-  const badge = daemon.ok && groups.length > 0 && !restricted && opening.status === "captured" && !anyUnknown
+  const badge = daemon.ok && groups.length > 0 && !restricted && openingKnown && !anyUnknown
     ? `${groups.filter(([, raw]) => raw && !off && knownOn).length}/${groups.length} 已启用`
     : undefined;
 
@@ -1078,7 +1089,9 @@ function ToolsCard({
       const shown = names.slice(0, 5).join("、");
       note = "已停用工具：" + shown + (names.length > 5 ? " 等 " + String(names.length) + " 个" : "") + "。";
     } else if (opening.status !== "captured" || !confirmed) {
-      note = "当前会话的工具能力尚未确认。";
+      note = opening.status === "captured"
+        ? "已捕获本次打开，但工具支持状态未确认；以下按配置声明展示。"
+        : "当前会话的工具能力尚未确认。";
       noteTone = "warning";
     }
   }
@@ -1187,7 +1200,7 @@ function SessionInfoBody({
             flexBasis: wide ? 0 : undefined,
           }}
         >
-          <McpCard mcp={info.mcp} provider={provider} palette={palette} sizes={sizes} />
+          <McpCard mcp={info.mcp} provider={provider} opening={info.daemon.openingCapabilities} palette={palette} sizes={sizes} />
           <ToolsCard info={info} palette={palette} sizes={sizes} />
         </View>
       </View>

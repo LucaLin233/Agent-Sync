@@ -19,6 +19,9 @@ import {
   type CacheReading,
   type CacheSample,
   formatCacheRate,
+  formatCoverage,
+  formatSpeedSampleCount,
+  formatSpeedSampleDuration,
   formatDurationMs,
   formatTokenCount,
   formatTokenPair,
@@ -28,11 +31,14 @@ import {
   tokensPerSecond,
   weightedTurnSpeed,
 } from "../../shared/metrics/metrics";
+import { cumulativeAgentLimitError, CUMULATIVE_AGENT_LIMIT } from "../../shared/metrics/cumulative";
 import { scopeQueryKey, workspaceSettingsSubscription, type WorkspaceScope } from "../../shared/metrics/scope";
 import { cumulativeReadEnabled, useCumulativeUsage } from "./use-cumulative";
 import { useCumulativeHub } from "./cumulative-hub-context.tsx";
 import {
   publishPanelScope,
+  useManualRevision,
+  useRecentRevision,
   useSharedRevision,
   useSharedScope,
   useWorkspaceRevision,
@@ -397,7 +403,6 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
     where: (agent) => agent.workspaceId === workspaceId && !agent.background,
     orderBy: ["createdAt", "desc"],
   });
-  const query = useWorkspaceUsage(host.id, workspaceId, refs);
   const queryClient = useQueryClient();
   // The panel's own settings stream is what its turn details and gating follow.
   const shared = useSharedStore();
@@ -414,6 +419,10 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
   // composer pill also observes instead of only this panel's query.
   const settingsRevision = useSharedRevision(shared);
   const refreshRevision = useWorkspaceRevision(shared, workspaceId);
+  const recentRevision = useRecentRevision(shared, workspaceId);
+  const manualRevision = useManualRevision(shared, workspaceId);
+  const query = useWorkspaceUsage(host.id, workspaceId, refs, recentRevision);
+  useEffect(() => shared.claimSurface(workspaceId), [shared, workspaceId]);
   // A rejected or closed subscription is never replayed by the host, so each
   // close opens a new one on the same backoff schedule as the composer pill.
   const [scopeAttempt, setScopeAttempt] = useState(0);
@@ -518,7 +527,8 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
   // genuinely narrow panel or a large system font stacks them.
   const [cacheWidth, setCacheWidth] = useState(0);
   const cacheStacked = cacheWidth > 0 && cacheWidth - (12 * 2 + 1) < 260 * fontScale;
-  const recentPending = refs.length > 0 && query.isPending;
+  const overLimit = refs.length > CUMULATIVE_AGENT_LIMIT;
+  const recentPending = refs.length > 0 && !overLimit && query.isPending;
   const recentPartial = !recentPending && refs.length > 0 && totals.covered < refs.length;
   const scopePending = scope === null && scopeSubscription.status === "connecting";
   const scopeRequestFailed = scope === null &&
@@ -530,8 +540,12 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
       : scope && !scope.enabled
         ? "累计统计已关闭。可在插件设置中开启。"
         : "累计未启用：本机允许列表不含此工作区，未读取。";
-  const cumulativePending = cumulativeEnabled && refs.length > 0 && cumulative.isPending;
-  const cumulativeError = cumulativeEnabled && cumulative.error ? "RPC 读取失败" : cumulative.data?.error ?? null;
+  const overLimitError = overLimit
+    ? cumulativeAgentLimitError(refs.map(({ id }) => id))
+    : null;
+  const cumulativePending = cumulativeEnabled && refs.length > 0 && !overLimitError && cumulative.isPending;
+  const cumulativeError = overLimitError
+    ?? (cumulativeEnabled && cumulative.error ? "RPC 读取失败" : cumulative.data?.error ?? null);
   const hasCumulative = cumulativeEnabled && Boolean(cumulative.data) && !cumulativeError;
   const refreshing = query.isFetching || (cumulativeEnabled && cumulative.isFetching);
   const recentTurn = cumulative.data?.recentTurn ?? null;
@@ -560,13 +574,15 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
         : hasCumulative
           ? "尚无有效的当前 provider 会话快照，未按 0 计入"
           : "当前 provider 会话数据尚未返回");
-  const recentStatusNote = recentPending
-    ? "正在读取最近缓存样本…"
-    : refs.length === 0
-      ? "当前工作区暂无可见会话"
-      : totals.covered === 0
-        ? "尚无有效最近缓存样本"
-        : "取当前工作区内各可用会话的最近一次用量。";
+  const recentStatusNote = overLimitError
+    ? overLimitError + "，最近样本同步停读。"
+    : recentPending
+      ? "正在读取最近缓存样本…"
+      : refs.length === 0
+        ? "当前工作区暂无可见会话"
+        : totals.covered === 0
+          ? "尚无有效最近缓存样本"
+          : "取当前工作区内各可用会话的最近一次用量。";
   const recentCount = (value: number) =>
     !recentPending && totals.covered > 0 ? formatTokenCount(value) : "—";
   // Secondary speed figures drop the unit entirely when there is no reading.
@@ -588,7 +604,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
             ? "累计已关闭"
             : "累计未覆盖本工作区"
       : cumulativeError
-        ? "累计读取失败"
+        ? "累计读取失败：" + cumulativeError
         : null;
   const recentCompletedNote = hasCumulative && !cumulativePending && recentTurn
     ? "完成于 " + monthDay(recentTurn.completedAt)
@@ -609,7 +625,8 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
     // Only this workspace's shared revision moves, so the pill and the panel
     // for this workspace refetch once while other workspaces keep their data.
     shared.bumpWorkspace(workspaceId, true);
-    void query.refetch();
+    shared.bumpRecent(workspaceId);
+    shared.bumpManual(workspaceId);
   };
 
   const styles = useMemo(() => {
@@ -728,11 +745,11 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
             <PairFigure
               label="缓存读取 / 总输入"
               pair={formatTokenPair(cumulative.data?.cachedInputTokens ?? null, cumulative.data?.inputTokens ?? null)}
-              hidden={!hasCumulative || cumulativePending}
+              hidden={!hasCumulative || cumulativePending || !cumulative.data?.covered}
               muted={cumulativeLabel.color}
             />
           </View>
-          <Figure label="会话覆盖" value={"覆盖 " + cumulative.data?.covered + " / " + cumulative.data?.eligible} muted={cumulativeLabel.color} />
+          <Figure label="会话覆盖" value={formatCoverage(cumulative.data?.covered ?? null, cumulative.data?.eligible ?? null)} muted={cumulativeLabel.color} />
         </View>
       ) : null}
       {hasCumulative && ((cumulative.data?.missing ?? 0) > 0 || (cumulative.data?.unavailable ?? 0) > 0) && (
@@ -846,8 +863,8 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
   ];
   const cumulativeCells = [
     { label: "平均首 Token", value: detail(formatDurationMs(cumulativeFirstToken)), unit: "" },
-    { label: "当前 provider 整轮耗时", value: detail(formatDurationMs(turns?.elapsedMs ?? null)), unit: "" },
-    { label: "当前 provider 输出 Token", value: detail(formatTokenCount(turns?.outputTokens ?? null)), unit: "" },
+    { label: "当前 provider 整轮耗时（仅速率样本）", value: detail(formatSpeedSampleDuration(turns?.elapsedMs ?? null, turns?.speedSamples ?? null)), unit: "" },
+    { label: "当前 provider 输出 Token（仅速率样本）", value: detail(formatSpeedSampleCount(turns?.outputTokens ?? null, turns?.speedSamples ?? null)), unit: "" },
     { label: "加权输出速率", value: cumulativeSpeedParts.value, unit: rateUnit(cumulativeSpeed) },
   ];
   const recentNote = cumulativeEnabled && hasCumulative && recentTurn && recentSpeed === null
@@ -867,6 +884,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
   // partial or stale coverage each get their own label.
   const recentPill = (() => {
     if (refs.length === 0) return { label: "暂无会话", tone: colors.foregroundMuted };
+    if (overLimit) return { label: "会话超限", tone: colors.statusDanger };
     if (recentPending || (cumulativeEnabled && cumulativePending)) return { label: "读取中", tone: colors.statusWarning };
     if (totals.covered === 0) return { label: "0 份有效样本", tone: colors.statusDanger };
     // Only a complete pass says 覆盖; anything short says 部分读到 n/m.
@@ -971,10 +989,10 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
               first={index === 0}
               agentRef={agentRef}
               workspaceId={workspaceId}
-              cumulativeEnabled={cumulativeEnabled}
+              cumulativeEnabled={cumulativeEnabled && !overLimit}
               scopeKey={scopeKey}
               scopeRevision={scopeRevision}
-              refreshRevision={refreshRevision}
+              refreshRevision={manualRevision}
               open={selectedId === agentRef.id}
               toggle={() => setSelectedId((current) => current === agentRef.id ? null : agentRef.id)}
               snapshot={query.data?.get(agentRef.id)}

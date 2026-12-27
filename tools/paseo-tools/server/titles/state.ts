@@ -112,9 +112,15 @@ let tempSequence = 0;
  * snapshot instead of staying rejected forever, and the temp file this write
  * created is removed before its real error is rethrown.
  */
-export function saveState(state: ChineseTitlesState): Promise<void> {
+export function saveState(
+  state: ChineseTitlesState,
+  isActive: () => boolean = () => true,
+): Promise<void> {
   const snapshot = JSON.stringify(state, null, 2);
   const run = writeChain.then(async () => {
+    // A disposed engine may have queued a save before its owner stopped. The
+    // snapshot must never overwrite the state a fresh engine has since loaded.
+    if (!isActive()) return;
     const dir = pluginDataDir();
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     const file = safePluginPath("state.json");
@@ -122,6 +128,12 @@ export function saveState(state: ChineseTitlesState): Promise<void> {
     const temp = safePluginPath(`.state-${process.pid}-${Date.now()}-${tempSequence}.tmp`);
     try {
       await fs.writeFile(temp, snapshot, { encoding: "utf8", mode: 0o600 });
+      // The engine can be disposed while the write itself is blocked. Check
+      // again immediately before the atomic replace and drop the temp file.
+      if (!isActive()) {
+        await fs.rm(temp, { force: true }).catch(() => undefined);
+        return;
+      }
       await fs.rename(temp, file);
     } catch (error) {
       await fs.rm(temp, { force: true }).catch(() => undefined);

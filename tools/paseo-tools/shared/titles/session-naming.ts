@@ -43,9 +43,9 @@ export interface SessionNamingInput {
   prompt: string;
   /** True only when this hook observed a completed turn with a substantive answer. */
   hasAnswer: boolean;
-  /** The turn this hook belongs to; null on a reconcile scan without a turn. */
+  /** The turn this hook belongs to; null or empty on a reconcile scan without a turn. */
   turnId: string | null;
-  /** False on `agent.turn.before` and on a reconcile scan. */
+  /** False on `agent.turn.before`, failed/canceled turns and on a reconcile scan. */
   completed: boolean;
   maxAttempts: number;
   /** True when the current title is still Paseo's provisional first-prompt text. */
@@ -91,12 +91,19 @@ function isRepairCandidate(input: SessionNamingInput): boolean {
 export function planSessionNaming(input: SessionNamingInput): SessionNamingAction {
   const { state, maxAttempts } = input;
   if (state?.status === "legacy") return { kind: "blocked", reason: "legacy" };
+  // A reconcile scan has no real turn id and no outcome. Even a substantive
+  // answer is not evidence that a turn finished, so it can never start or
+  // retry naming; only a real completed turn may generate a title.
+  const realTurnId = typeof input.turnId === "string" && input.turnId.trim().length > 0
+    ? input.turnId.trim()
+    : null;
 
   if (isRepairCandidate(input)) {
     // The repair is the same one chance as any other attempt: it needs a real
-    // answer from a turn that actually completed. A failed or canceled turn may
-    // still have partially streamed assistant text, and that must not spend the
-    // single repair.
+    // turn id, a real answer and a turn that actually completed. A failed or
+    // canceled turn may still have partially streamed assistant text, and that
+    // must not spend the single repair.
+    if (realTurnId === null) return { kind: "wait", reason: "no_new_turn" };
     if (!input.completed || !input.hasAnswer) return { kind: "wait", reason: "awaiting_answer" };
     return { kind: "generate", attempt: (state?.attempts ?? 1) + 1, repair: true };
   }
@@ -113,20 +120,17 @@ export function planSessionNaming(input: SessionNamingInput): SessionNamingActio
   const attempts = state?.attempts ?? 0;
   if (attempts >= maxAttempts) return { kind: "blocked", reason: "exhausted" };
 
+  // A real turn id is mandatory: a reconcile scan without one can never infer
+  // a successful outcome from long text, even for the first attempt.
+  if (realTurnId === null) return { kind: "wait", reason: "no_new_turn" };
+
   // A non-completed hook, a failed or canceled turn, or a turn that only ran
   // tools never spends an attempt.
   if (!input.completed || !input.hasAnswer) return { kind: "wait", reason: "awaiting_answer" };
 
-  // A reconcile scan carries no turn id. It may only make the first attempt;
-  // after that a retry must come from a provably different completed turn.
-  if (input.turnId === null) {
-    if (attempts > 0) return { kind: "wait", reason: "no_new_turn" };
-    return { kind: "generate", attempt: 1, repair: false };
-  }
-
   // The same turn redelivered (duplicate event, restart, retry of the hook)
   // must not spend a second attempt.
-  if (state?.lastTurnId && state.lastTurnId === input.turnId) {
+  if (state?.lastTurnId && state.lastTurnId === realTurnId) {
     return { kind: "wait", reason: "duplicate_turn" };
   }
   return { kind: "generate", attempt: attempts + 1, repair: false };
@@ -138,7 +142,7 @@ export function planSessionNaming(input: SessionNamingInput): SessionNamingActio
 export function afterSessionSuccess(input: {
   title: string;
   attempt: number;
-  turnId: string | null;
+  turnId: string;
   repair: boolean;
   at: string;
 }): SessionNamingState {
@@ -167,7 +171,7 @@ export function afterSessionFailure(input: {
   errorCode: string;
   attempt: number;
   maxAttempts: number;
-  turnId: string | null;
+  turnId: string;
   repair: boolean;
   at: string;
 }): SessionNamingState {

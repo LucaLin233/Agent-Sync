@@ -51,6 +51,14 @@ export interface SharedStore {
   revision(): number;
   /** One workspace's refresh revision; other workspaces keep their own key. */
   workspaceRevision(workspaceId: string): number;
+  /** One workspace's recent-query revision, bumped once per terminal turn. */
+  recentRevision(workspaceId: string): number;
+  /** Starts exactly one fresh recent read for this workspace. */
+  bumpRecent(workspaceId: string): void;
+  /** One workspace's manual-refresh revision for turn details, independent of terminal follow-ups. */
+  manualRevision(workspaceId: string): number;
+  /** Starts one manual detail read; terminal follow-ups do not move it. */
+  bumpManual(workspaceId: string): void;
   /**
    * Starts a fresh read of one workspace; `refresh` also bypasses the server's
    * short cache. Only that workspace's surfaces move key, so a refresh or a
@@ -77,6 +85,8 @@ export function createSharedStore(): SharedStore {
   // One refresh revision per workspace: a refresh or a finished turn in one
   // workspace moves that workspace's key and nothing else's.
   const workspaceRevisions = new Map<string, number>();
+  const recentRevisions = new Map<string, number>();
+  const manualRevisions = new Map<string, number>();
   const bypassAt = new Map<string, number>();
   const surfaces = new Map<string, number>();
   const listeners = new Set<() => void>();
@@ -113,6 +123,16 @@ export function createSharedStore(): SharedStore {
     },
     revision: () => revision,
     workspaceRevision: (workspaceId) => workspaceRevisions.get(workspaceId) ?? 0,
+    recentRevision: (workspaceId) => recentRevisions.get(workspaceId) ?? 0,
+    bumpRecent(workspaceId) {
+      recentRevisions.set(workspaceId, (recentRevisions.get(workspaceId) ?? 0) + 1);
+      notify();
+    },
+    manualRevision: (workspaceId) => manualRevisions.get(workspaceId) ?? 0,
+    bumpManual(workspaceId) {
+      manualRevisions.set(workspaceId, (manualRevisions.get(workspaceId) ?? 0) + 1);
+      notify();
+    },
     bumpWorkspace(workspaceId, bypass = false) {
       const next = (workspaceRevisions.get(workspaceId) ?? 0) + 1;
       workspaceRevisions.set(workspaceId, next);
@@ -190,6 +210,24 @@ export function useSharedScopeStatus(store: SharedStore): SharedScopeStatus {
 /** The settings generation, part of every surface's cumulative query key. */
 export function useSharedRevision(store: SharedStore): number {
   return useSyncExternalStore(store.subscribe, store.revision, store.revision);
+}
+
+/** One workspace's recent-query revision; cumulative follow-ups do not move it. */
+export function useRecentRevision(store: SharedStore, workspaceId: string): number {
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.recentRevision(workspaceId),
+    () => store.recentRevision(workspaceId),
+  );
+}
+
+/** One workspace's manual detail-read revision; terminal follow-ups leave it alone. */
+export function useManualRevision(store: SharedStore, workspaceId: string): number {
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.manualRevision(workspaceId),
+    () => store.manualRevision(workspaceId),
+  );
 }
 
 /** One workspace's refresh revision; a refresh of A leaves B untouched. */

@@ -61,3 +61,21 @@ export function loadText(load: { one: number; five: number; fifteen: number } | 
   const part = (value: number) => value.toFixed(2);
   return `${part(load.one)} / ${part(load.five)} / ${part(load.fifteen)}`;
 }
+
+export type DiskScopeKind = "local-disks" | "root-disk" | null;
+
+/** The aggregate trend title follows the scope actually being read. */
+export function diskChartTitle(scope: DiskScopeKind): string {
+  return scope === "root-disk" ? "硬盘（系统盘）" : "硬盘（汇总）";
+}
+
+/** Explain the disk curve with the live polling cadence and the current disk scope. */
+export function diskCurveBasis(intervalSeconds: number, scope: DiskScopeKind): string {
+  const scopeText =
+    scope === "root-disk"
+      ? "硬盘曲线为系统盘回退读数（仅能读取系统硬盘，按系统盘口径）"
+      : scope === "local-disks"
+        ? "硬盘曲线为本地磁盘汇总（本地挂载点去重求和，df 口径）"
+        : "硬盘曲线范围暂不可用";
+  return `${scopeText}；约每 30 秒刷新一次 statfs，中间 ${intervalSeconds} 秒采样沿用最近一次读数；刷新失败时标记读数陈旧、沿用旧数，历史缺测的空档留白、不跨空档连线。`;
+}

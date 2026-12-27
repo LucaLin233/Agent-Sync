@@ -79,6 +79,11 @@ export const hostResourcesRpc = defineRpc({
         percent: z.number().min(0).max(100).nullable(),
       })
       .nullable(),
+    /**
+     * True when the last 30 s disk refresh failed and the disk figures above
+     * are reused from the previous successful pass. A later success clears it.
+     */
+    diskStale: z.boolean(),
     /** Reclaimable page cache and buffers, when the platform reports them. */
     memoryBreakdown: z
       .object({ cachedBytes: z.number().nonnegative().nullable(), buffersBytes: z.number().nonnegative().nullable() })

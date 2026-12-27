@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { mock } from "node:test";
 
 import { hostResourcesRpc } from "../../shared/monitor/contract.ts";
+import { buildSeries } from "../../shared/monitor/history.ts";
 
 // The official RPC layer validates a handler's return value against the
 // declared output schema. A payload that only looks right in TypeScript is
@@ -302,4 +303,168 @@ test("tick itself refuses to commit when its generation predicate turns false", 
   const value = await __test.tick(() => false);
   assert.equal(value, null);
   assert.deepEqual(__test.state(), before, "no latest, history, disk or baseline from a stale tick");
+});
+
+
+const DISK_BASE = Date.UTC(2030, 0, 1);
+const diskEntry = (used, available) => [{
+  mountPoint: "/",
+  source: "/dev/sda1",
+  fstype: "ext4",
+  totalBytes: used + available,
+  usedBytes: used,
+  availableBytes: available,
+  percent: (100 * used) / (used + available),
+}];
+const systemDisk = (used, available) => ({
+  blocks: used + available,
+  bfree: available,
+  bavail: available,
+  bsize: 1,
+});
+
+test("disk refresh runs every 30 s, reuses its reading between passes and records a step curve", async () => {
+  mock.timers.enable({ apis: ["Date"], now: DISK_BASE });
+  const { __test, stopSampler } = await import("../../server/monitor/sample.ts");
+  stopSampler();
+  let mono = 10_000;
+  __test.setClock(() => mono);
+  let localCalls = 0;
+  let rootCalls = 0;
+  let used = 25;
+  __test.setDiskReaders({
+    readLocalDisks: async () => {
+      localCalls += 1;
+      return diskEntry(used, 100 - used);
+    },
+    readSystemDisk: async () => {
+      rootCalls += 1;
+      return systemDisk(used, 100 - used);
+    },
+  });
+  try {
+    const first = await __test.tick();
+    assert.ok(first, "the first tick produced a sample");
+    assert.equal(first.diskTotal?.percent, 25);
+    assert.equal(first.diskStale, false);
+    assert.equal(first.history.samples.at(-1).diskPercent, 25);
+    assert.equal(localCalls, 1);
+    assert.equal(rootCalls, 1);
+
+    used = 40;
+    mono += 2_000;
+    mock.timers.tick(2_000);
+    const carried = await __test.tick();
+    assert.ok(carried);
+    assert.equal(localCalls, 1, "the 2 s pass must not repeat local statfs");
+    assert.equal(rootCalls, 1, "the 2 s pass must not repeat the root statfs");
+    assert.equal(carried.diskTotal?.percent, 25, "the last disk reading is carried between refreshes");
+    assert.equal(carried.diskStale, false);
+    assert.equal(carried.history.samples.at(-1).diskPercent, 25, "the carried value stays a step curve in history");
+
+    mono += 28_000;
+    mock.timers.tick(28_000);
+    const refreshed = await __test.tick();
+    assert.ok(refreshed);
+    assert.equal(localCalls, 2, "the next 30 s pass refreshes disks");
+    assert.equal(rootCalls, 2);
+    assert.equal(refreshed.diskTotal?.percent, 40);
+    assert.equal(refreshed.diskStale, false);
+    assert.equal(refreshed.history.samples.at(-1).diskPercent, 40);
+    assert.equal(hostResourcesRpc.output.safeParse(refreshed).success, true);
+
+    const withoutFlag = { ...refreshed };
+    delete withoutFlag.diskStale;
+    assert.equal(hostResourcesRpc.output.safeParse(withoutFlag).success, false, "diskStale is part of the output contract");
+    assert.equal(hostResourcesRpc.output.safeParse({ ...refreshed, diskStale: "yes" }).success, false);
+  } finally {
+    stopSampler();
+    __test.setDiskReaders(null);
+    __test.setClock(null);
+    mock.timers.reset();
+  }
+});
+
+test("a failed disk refresh marks reused figures stale, breaks history, and recovers on a later pass", async () => {
+  mock.timers.enable({ apis: ["Date"], now: DISK_BASE });
+  const { __test, stopSampler } = await import("../../server/monitor/sample.ts");
+  stopSampler();
+  let mono = 20_000;
+  __test.setClock(() => mono);
+  let localCalls = 0;
+  let rootCalls = 0;
+  let failing = false;
+  let used = 25;
+  __test.setDiskReaders({
+    readLocalDisks: async () => {
+      localCalls += 1;
+      if (failing) throw new Error("local disk read failed");
+      return diskEntry(used, 100 - used);
+    },
+    readSystemDisk: async () => {
+      rootCalls += 1;
+      if (failing) throw new Error("system disk read failed");
+      return systemDisk(used, 100 - used);
+    },
+  });
+  try {
+    const first = await __test.tick();
+    assert.ok(first);
+    assert.equal(first.diskTotal?.percent, 25);
+    assert.equal(first.diskStale, false);
+
+    failing = true;
+    mono += 30_000;
+    mock.timers.tick(30_000);
+    const failed = await __test.tick();
+    assert.ok(failed);
+    assert.equal(localCalls, 2);
+    assert.equal(rootCalls, 2);
+    assert.equal(failed.diskTotal?.percent, 25, "the last good disk figures are kept");
+    assert.equal(failed.diskStale, true, "kept figures are marked stale");
+    assert.equal(failed.history.samples.at(-1).diskPercent, null, "a failed refresh is a gap in disk history");
+    assert.equal(hostResourcesRpc.output.safeParse(failed).success, true);
+
+    mono += 2_000;
+    mock.timers.tick(2_000);
+    const stillStale = await __test.tick();
+    assert.ok(stillStale);
+    assert.equal(localCalls, 2, "a carried stale pass does not probe disks again");
+    assert.equal(rootCalls, 2);
+    assert.equal(stillStale.diskTotal?.percent, 25);
+    assert.equal(stillStale.diskStale, true);
+    assert.equal(stillStale.history.samples.at(-1).diskPercent, null);
+
+    mono += 28_000;
+    mock.timers.tick(28_000);
+    const failedAgain = await __test.tick();
+    assert.ok(failedAgain);
+    assert.equal(localCalls, 3);
+    assert.equal(rootCalls, 3);
+    assert.equal(failedAgain.diskTotal?.percent, 25);
+    assert.equal(failedAgain.diskStale, true);
+    assert.equal(failedAgain.history.samples.at(-1).diskPercent, null);
+
+    failing = false;
+    used = 60;
+    mono += 30_000;
+    mock.timers.tick(30_000);
+    const recovered = await __test.tick();
+    assert.ok(recovered);
+    assert.equal(localCalls, 4);
+    assert.equal(rootCalls, 4);
+    assert.equal(recovered.diskTotal?.percent, 60);
+    assert.equal(recovered.diskStale, false);
+    assert.equal(recovered.history.samples.at(-1).diskPercent, 60);
+
+    const samples = recovered.history.samples;
+    assert.deepEqual(samples.slice(1, -1).map((point) => point.diskPercent), [null, null, null], "failed and carried passes stay missing");
+    const runs = buildSeries(samples, (point) => point.diskPercent, Date.parse(recovered.sampledAt), undefined, 45_000);
+    assert.deepEqual(runs.map((run) => run.map((point) => point.v)), [[25], [60]], "the disk curve breaks across the failed refresh and resumes after recovery");
+  } finally {
+    stopSampler();
+    __test.setDiskReaders(null);
+    __test.setClock(null);
+    mock.timers.reset();
+  }
 });

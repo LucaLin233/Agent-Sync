@@ -1117,3 +1117,30 @@ test("SI-13 会话概览字段：createdAt、上下文占用仅取公开快照�
   const partialInfo = await collectSessionInfo(partial, "agent_1", context(""));
   assert.deepEqual(partialInfo.agent.contextUsage, { usedTokens: 4096, maxTokens: null });
 });
+
+test("SI-A06 Profile 先按 ID 与 provider 唯一定位，再判正文缺失，区别于未找到配置", async (t) => {
+  const root = await tempDir(t, "session-info-profile-missing-");
+  await writeRoleSource(root, "implement", BODY);
+  const base = fakePaseo();
+  const make = async (profiles) => collectSessionInfo({
+    ...base,
+    config: { get: async () => ({ requestId: "r", config: { daemon: { agentProfiles: profiles } } }) },
+  }, "agent_1", context(root));
+
+  for (const [systemPrompt, expectedLength] of [[null, null], ["", 0], ["   \n\t ", 6]]) {
+    const profiles = [systemPrompt === null
+      ? { id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access" }
+      : { id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt }];
+    const info = await make(profiles);
+    assert.equal(info.prompt.profile?.id, "cchp-implement", "定位到 Profile");
+    assert.equal(info.prompt.profile?.match, "missing", "正文缺失不等同于未找到配置");
+    assert.equal(info.prompt.profile?.systemPromptLength, expectedLength);
+    assert.equal(sessionInfoSchema.safeParse(info).success, true);
+  }
+
+  // 找不到对应 ID/provider 时仍为 null。
+  let info = await make([{ id: "cchp-write", name: "文稿撰写", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
+  assert.equal(info.prompt.profile, null);
+  info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cch", model: "m", modeId: "full-access", systemPrompt: BODY }]);
+  assert.equal(info.prompt.profile, null);
+});

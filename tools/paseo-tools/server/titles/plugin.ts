@@ -33,12 +33,15 @@ export function createChineseTitles(server: PluginServerContext) {
     // official CLI when possible; otherwise the first hook/RPC does it.
     void (async () => {
       const state = await settings.read();
-      if (state.status !== "ready") return;
+      // A stop or immediate restart while the settings read was pending must
+      // not launch the three CLI baseline queries for the old instance.
+      if (engine !== current || state.status !== "ready") return;
       const [projects, workspaces, agents] = await Promise.all([
         listProjectIdsViaCli(state.values),
         listWorkspaceIdsViaCli(state.values),
         listAgentIdsViaCli(state.values),
       ]);
+      if (engine !== current) return;
       if (projects && workspaces && agents) {
         await current.initializeFromCli(projects, workspaces, agents);
       }
@@ -94,8 +97,14 @@ export function createChineseTitles(server: PluginServerContext) {
   });
   server.handle(regenerationStatusRpc, async (input) =>
     engine ? engine.regenerationStatus(input) : { status: "unknown" as const });
-  server.handle(titleCatalogRpc, async (_input, { paseo }) =>
-    engine ? listTitleProviderOptions(paseo) : { providers: [] });
+  // The catalog is a read-only view of the daemon's providers. When the module
+  // is off it returns an empty list without querying providers; when it is on
+  // it can answer even before the engine has finished starting.
+  server.handle(titleCatalogRpc, async (_input, { paseo }) => {
+    const state = await settings.read();
+    if (state.status !== "ready" || state.values.enabled !== true) return { providers: [] };
+    return listTitleProviderOptions(paseo);
+  });
 
   titlesSwitch.watch((enabled) => (enabled ? start() : stop()));
 
