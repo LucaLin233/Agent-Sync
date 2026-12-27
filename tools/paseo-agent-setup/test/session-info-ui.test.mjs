@@ -20,7 +20,7 @@ export const View = host("View");
 export const Text = host("Text");
 export const Pressable = host("Pressable");
 export const ScrollView = host("ScrollView");
-export function useWindowDimensions() { return { width: 390, height: 844 }; }
+export function useWindowDimensions() { return { width: globalThis.__SESSION_INFO_UI__?.width ?? 960, height: 844 }; }
 `;
 
 const CLIENT_STUB = `
@@ -36,6 +36,7 @@ export const ComposerPill = (props) => React.createElement(Pressable, {
   accessibilityRole: "button", accessibilityLabel: props.title ?? props.label,
   icon: props.icon, label: props.label, onPress: props.onPress,
 });
+export const Icon = (props) => React.createElement("Icon", props);
 export const ScrollView = (props) => React.createElement("ScrollView", props, props.children);
 export const SettingsSection = (props) => React.createElement("SettingsSection", props, props.children);
 export const SettingsCard = (props) => React.createElement("SettingsCard", props, props.children);
@@ -192,11 +193,11 @@ function sampleInfo(overrides = {}) {
   };
 }
 
-async function mountPanel(Component, props, rpcImpl) {
+async function mountPanel(Component, props, rpcImpl, width = 960) {
   const React = await import("react");
   const { create, act } = await import("react-test-renderer");
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  globalThis.__SESSION_INFO_UI__ = { rpcs: { "session-info": rpcImpl } };
+  globalThis.__SESSION_INFO_UI__ = { rpcs: { "session-info": rpcImpl }, width };
   let renderer;
   await act(async () => {
     renderer = create(React.createElement(Component, props));
@@ -225,13 +226,42 @@ function localStamp(iso) {
     + " " + pad(date.getHours()) + ":" + pad(date.getMinutes());
 }
 
-function chipsOf(root, testID) {
+function cardOf(root, testID) {
   const card = root.findAll((node) => node.type === "View" && node.props.testID === testID)[0];
   assert.ok(card, "缺少卡片：" + testID);
-  return card.findAll((node) => node.type === "Text").map((node) => {
+  return card;
+}
+
+function byTestID(root, testID) {
+  const node = root.findAll((item) => item.props.testID === testID)[0];
+  assert.ok(node, "缺少元素：" + testID);
+  return node;
+}
+
+function rowOf(root, prefix, index) {
+  return byTestID(root, prefix + String(index));
+}
+
+function rowTexts(row) {
+  return row.findAll((node) => node.type === "Text").map((node) => {
     const flat = (value) => typeof value === "string" ? value : Array.isArray(value) ? value.map(flat).join("") : "";
     return flat(node.props.children);
   });
+}
+
+function rowStatus(row) {
+  const texts = rowTexts(row);
+  return texts[texts.length - 1];
+}
+
+function rowStatusColor(row, label) {
+  const node = row.findAll((node) => node.type === "Text" && node.props.children === label)[0];
+  assert.ok(node, "缺少状态文字：" + label);
+  return node.props.style?.color;
+}
+
+function rowHasIcon(row, name) {
+  return row.findAll((node) => node.type === "Icon" && node.props.name === name).length > 0;
 }
 
 const DEFAULT_PROPS = {
@@ -299,7 +329,8 @@ test("原生独立标签页从 params.agentId 读取会话、无关闭按钮，r
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   assert.equal(calls, 1);
   const text = textOf(renderer.root);
-  assert.ok(text.includes("会话概览"));
+  assert.ok(text.includes("当前会话信息"));
+  assert.ok(renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-overview").length === 1);
   assert.equal(renderer.root.findAll((node) => node.type === "Pressable"
     && node.props.accessibilityLabel === "关闭会话信息").length, 0, "原生标签页不显示 popover 关闭按钮");
   await act(async () => {
@@ -313,7 +344,7 @@ test("原生独立标签页从 params.agentId 读取会话、无关闭按钮，r
   assert.equal(calls, 2, "宿主 reveal 递增 revision 时重新读取");
 });
 
-test("四区首屏：概览、技能名、MCP 停用项、原生工具分组；无详情入口与模型/思考档", async (t) => {
+test("Prism 首屏：横向概览、蓝青上下文条、双列技能、双配置卡；无模型与重复徽标", async (t) => {
   const { module } = await loadModule(t, "client/session-info.tsx");
   const base = sampleInfo();
   const info = {
@@ -337,65 +368,203 @@ test("四区首屏：概览、技能名、MCP 停用项、原生工具分组；�
       tools: { enabled: true, groups: { orchestration: true, schedules: false, browser: true } },
     },
   };
-  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info);
+  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info, 960);
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   const text = textOf(renderer.root);
   for (const expected of [
-    "当前会话信息", "会话概览", "当前角色", "编码实施", "已匹配",
-    "会话状态", "运行中", "工作目录", "/tmp/work", "创建时间", localStamp("2026-12-27T10:30:00.000Z"),
-    "上下文占用", "已用 12,000 / 128,000 Token（9%）",
-    "技能 · 1 个", "luno-core",
-    "MCP 服务 · 配置", "onlyboxes · 已启用", "exa · 已停用",
-    "原生工具 · 配置", "会话派发 · 已启用", "定时任务与心跳 · 已停用", "浏览器 · 已启用",
+    "当前会话信息", "编码实施", "已匹配", "运行中", "/tmp/work",
+    localStamp("2026-12-27T10:30:00.000Z"), "上下文", "12,000 / 128,000 Token", "9%",
+    "技能", "luno-core", "MCP", "配置", "OnlyBoxes", "已启用", "Exa", "已停用",
+    "原生工具", "会话派发", "定时任务与心跳", "浏览器",
   ]) {
     assert.ok(text.includes(expected), "缺少：" + expected + "\n" + text);
   }
   for (const hidden of [
-    "展开高级详情", "收起高级详情", "诊断与细节", "模型", "思考档", "deepseek-flash", "high",
-    "服务商", "提供方", "内部", "sha256", "cchp-implement", "claude-only", "claude-cchp",
-    "角色提示词", "会话摘要", "展开技能列表", "技能数量", "部分停用", "仅表示配置启停",
-    "以上为配置启停", "目录声明", "已发现", "编排", "变更请求",
+    "展开高级详情", "诊断与细节", "模型", "思考档", "deepseek-flash", "high",
+    "服务商", "提供方", "sha256", "cchp-implement", "claude-only", "claude-cchp",
+    "目录声明", "已发现", "编排", "变更请求", "旧版本", "已启用徽标",
   ]) {
     assert.equal(text.includes(hidden), false, "首屏不应出现：" + hidden + "\n" + text);
   }
-  const cardOrder = renderer.root
-    .findAll((node) => node.type === "View" && typeof node.props.testID === "string" && node.props.testID.startsWith("card-"))
-    .map((node) => node.props.testID);
-  assert.deepEqual(cardOrder, ["card-overview", "card-grid", "card-skills", "card-mcp", "card-tools"]);
-  const scroll = renderer.root.findAll((node) => node.type === "ScrollView");
-  assert.equal(scroll.length, 1);
-  assert.equal(scroll[0].props.style.backgroundColor, DARK.colors.surface0);
-  assert.equal(scroll[0].props.contentContainerStyle.padding, 16);
+  assert.equal(text.split("已匹配").length - 1, 1, "匹配徽标只出现一次");
+  const summary = cardOf(renderer.root, "card-overview");
+  assert.equal(summary.findAll((node) => node.type === "View" && node.props.testID === "session-info-content").length, 0);
+  const fields = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "overview-fields")[0];
+  assert.equal(fields.props.style.flexDirection, "row", "宽屏概览横向排列");
+  assert.equal(fields.findAll((node) => node.type === "Icon").length >= 4, true, "概览字段带线性图标");
+  const progress = byTestID(renderer.root, "context-progress");
+  assert.equal(progress.props.style.height, 10);
+  const progressFill = byTestID(renderer.root, "context-progress-fill");
+  assert.equal(progressFill.props.style.width, "9%", "进度比例按实际占用");
+  assert.equal(progressFill.props.style.backgroundColor, "#3587ff", "Web 渐变保留基础底色");
+  assert.equal(progressFill.props.style.backgroundImage, "linear-gradient(90deg, #3587ff, #50dcd9)", "Web 使用连续蓝青线性渐变");
+  assert.equal(progressFill.props.style.borderRadius, 999);
+  assert.equal(renderer.root.findAll((node) => String(node.props.testID ?? "").startsWith("context-progress-step-")).length, 0, "Web 不再渲染分段节点");
+  const percent = byTestID(renderer.root, "context-percent");
+  assert.equal(textOf(percent), "9%");
+  assert.equal(percent.props.style.fontSize, 40, "宽屏百分比醒目");
+  const grid = cardOf(renderer.root, "card-grid");
+  assert.equal(grid.props.style.flexDirection, "row", "宽屏技能与右侧配置并排");
+  const skills = cardOf(renderer.root, "card-skills");
+  assert.equal(skills.props.style.flexGrow, 3);
+  const config = cardOf(renderer.root, "config-column");
+  assert.equal(config.props.style.flexGrow, 2);
+  assert.deepEqual(
+    config.findAll((node) => node.type === "View" && (node.props.testID === "card-mcp" || node.props.testID === "card-tools"))
+      .map((node) => node.props.testID),
+    ["card-mcp", "card-tools"],
+    "右侧两张配置卡顺序叠放",
+  );
+  const mcpRow = rowOf(renderer.root, "mcp-row-", 0);
+  assert.ok(rowHasIcon(mcpRow, "Box"), "OnlyBoxes 使用服务差异图标");
+  assert.equal(rowStatusColor(mcpRow, "已启用"), DARK.colors.statusSuccess);
+  const disabledRow = rowOf(renderer.root, "mcp-row-", 1);
+  assert.ok(rowHasIcon(disabledRow, "Search"), "Exa 使用检索图标");
+  assert.equal(rowStatusColor(disabledRow, "已停用"), DARK.colors.foregroundMuted, "正常停用不标黄");
+  const toolRow = rowOf(renderer.root, "tool-row-", 0);
+  assert.equal(rowStatus(toolRow), "已启用");
+  assert.equal(rowStatusColor(toolRow, "已启用"), DARK.colors.statusSuccess);
   for (const node of renderer.root.findAll((item) => item.type === "Text")) {
     assert.ok(node.props.style?.color, "Text 缺少颜色");
   }
-  const grid = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-grid")[0];
-  assert.equal(grid.props.style.flexWrap, "wrap");
-  assert.equal(grid.props.style.flexDirection, "row");
-  assert.equal(grid.props.style.alignItems, "flex-start", "卡片顶部对齐，17 个技能不撑高其它卡片");
-  for (const testID of ["card-skills", "card-mcp", "card-tools"]) {
-    const card = renderer.root.findAll((node) => node.type === "View" && node.props.testID === testID)[0];
-    assert.equal(card.props.style.flexBasis, 300, "宽屏等分横向空间：" + testID);
-    assert.equal(card.props.style.flexShrink, 1, "窄于 300 时可缩：" + testID);
-    assert.equal(card.props.style.flexGrow, 1);
-    assert.equal(card.props.style.maxWidth, "100%");
-    assert.equal(card.props.style.minWidth, 0);
+  const scroll = renderer.root.findAll((node) => node.type === "ScrollView");
+  assert.equal(scroll.length, 1);
+  assert.equal(scroll[0].props.style.backgroundColor, DARK.colors.surface0);
+  assert.equal(scroll[0].props.contentContainerStyle.padding, 16, "非 compact 固定 16 内边距，避免跨阈值布局倒退");
+  assert.equal(scroll[0].props.contentContainerStyle.gap, undefined, "间距由内容容器维护");
+  const content = cardOf(renderer.root, "session-info-content");
+  assert.equal(content.props.style.maxWidth, 1254);
+  assert.equal(content.props.style.gap, 20);
+});
+
+test("390 宽单列：概览纵向、技能单列、配置卡纵向、手机字号与 18DP 内边距", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const info = {
+    ...sampleInfo(),
+    skills: {
+      ...sampleInfo().skills,
+      live: {
+        ...sampleInfo().skills.live,
+        total: 4,
+        skills: [{ name: "luno-core", description: "" }, { name: "paseo-plugin", description: "" },
+          { name: "paseo-help", description: "" }, { name: "luno-ops", description: "" }],
+      },
+    },
+  };
+  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info, 390);
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const fields = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "overview-fields")[0];
+  assert.equal(fields.props.style.flexDirection, "column", "手机概览改为单列");
+  const grid = cardOf(renderer.root, "card-grid");
+  assert.equal(grid.props.style.flexDirection, "column", "手机技能与配置单列");
+  const skills = cardOf(renderer.root, "card-skills");
+  assert.equal(skills.find((node) => node.type === "View" && node.props.testID === "skills-grid").findAll(
+    (node) => node.type === "View" && node.props.testID?.startsWith("skills-column-")
+  ).length, 1, "390 宽技能单列");
+  const percent = byTestID(renderer.root, "context-percent");
+  assert.equal(percent.props.style.fontSize, 34, "手机百分比适配");
+  const title = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "当前会话信息")[0];
+  assert.equal(title.props.style.fontSize, 22);
+  const roleLabel = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "角色")[0];
+  assert.equal(roleLabel.props.style.fontSize, 15);
+  const bodyText = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "运行中")[0];
+  assert.equal(bodyText.props.style.fontSize, 17, "状态字号 17");
+  const scroll = renderer.root.findAll((node) => node.type === "ScrollView")[0];
+  assert.equal(scroll.props.contentContainerStyle.padding, 16, "手机常规内边距 16");
+  const compact = await mountPanel(module.SessionInfoPanel, {
+    ...DEFAULT_PROPS, layout: { compact: true, platform: "ios" },
+  }, async () => info, 390);
+  await compact.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(compact.renderer.root.findAll((node) => node.type === "ScrollView")[0].props.contentContainerStyle.padding, 12);
+});
+
+test("744/756 非 compact 布局：外层内边距按稳定窗口宽度取值，onLayout 反馈不循环", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  for (const windowWidth of [744, 756]) {
+    const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => sampleInfo(), windowWidth);
+    await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    const content = cardOf(renderer.root, "session-info-content");
+    assert.equal(typeof content.props.onLayout, "function");
+    const scroll = () => renderer.root.findAll((node) => node.type === "ScrollView")[0];
+    assert.equal(scroll().props.contentContainerStyle.padding, 16, String(windowWidth) + " 窄桌面内边距 16");
+    for (const measured of [724, 700, 724, 700]) {
+      await act(async () => {
+        content.props.onLayout({ nativeEvent: { layout: { width: measured, height: 500 } } });
+        await new Promise((resolve) => setImmediate(resolve));
+      });
+      assert.equal(scroll().props.contentContainerStyle.padding, 16, String(windowWidth) + " 实测宽度 " + measured + " 不得反向改变内边距");
+    }
+    const fields = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "overview-fields")[0];
+    assert.equal(fields.props.style.flexDirection, "column", "中等宽度概览改为两列/纵向稳定布局");
+    const grid = cardOf(renderer.root, "card-grid");
+    assert.equal(grid.props.style.flexDirection, "column", "中等宽度技能与配置纵向排列");
   }
 });
 
-test("上下文占用缺失时省略行；创建时间缺失时显示未提供；不展示模型与思考档", async (t) => {
+test("930–960 非 compact 宽度递增：内边距固定 16，内容宽度与布局不降级", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  let previousContent = 0;
+  let wideGridSeen = false;
+  let wideOverviewSeen = false;
+  for (let windowWidth = 930; windowWidth <= 960; windowWidth += 1) {
+    const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => sampleInfo(), windowWidth);
+    await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    const scroll = renderer.root.findAll((node) => node.type === "ScrollView")[0];
+    assert.equal(scroll.props.contentContainerStyle.padding, 16, String(windowWidth) + " 非 compact 内边距固定 16");
+    const content = cardOf(renderer.root, "session-info-content");
+    const measured = windowWidth - 32;
+    await act(async () => {
+      content.props.onLayout({ nativeEvent: { layout: { width: measured, height: 500 } } });
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    const gridDirection = cardOf(renderer.root, "card-grid").props.style.flexDirection;
+    const overviewDirection = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "overview-fields")[0].props.style.flexDirection;
+    assert.ok(measured > previousContent, String(windowWidth) + " 内容宽度递增");
+    if (wideGridSeen) assert.equal(gridDirection, "row", String(windowWidth) + " 加宽不得由双栏退回单栏");
+    if (wideOverviewSeen) assert.equal(overviewDirection, "row", String(windowWidth) + " 加宽不得由横向概览退回纵向");
+    if (gridDirection === "row") wideGridSeen = true;
+    if (overviewDirection === "row") wideOverviewSeen = true;
+    previousContent = measured;
+  }
+  assert.equal(wideGridSeen, true, "930–960 内至少达到双栏");
+  assert.equal(wideOverviewSeen, true, "930–960 内至少达到横向概览");
+});
+
+test("非 Web 进度条使用基础底色与少量插值覆盖，不露底色暗缝", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const { renderer, act } = await mountPanel(module.SessionInfoPanel, {
+    ...DEFAULT_PROPS, layout: { compact: false, platform: "ios" },
+  }, async () => sampleInfo(), 960);
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const fill = byTestID(renderer.root, "context-progress-fill");
+  assert.equal(fill.props.style.width, "9%");
+  assert.equal(fill.props.style.backgroundColor, "#3587ff", "连续底色覆盖起点");
+  assert.equal(fill.props.style.backgroundImage, undefined, "非 Web 不依赖 CSS backgroundImage");
+  const steps = renderer.root.findAll((node) => node.type === "View" && String(node.props.testID ?? "").startsWith("context-progress-step-"));
+  assert.equal(steps.length, 4, "少量插值覆盖控制节点数");
+  const colors = steps.map((node) => node.props.style.backgroundColor);
+  assert.equal(new Set(colors).size, 4, "插值颜色连续变化");
+  assert.equal(steps[0].props.style.position, "absolute");
+  assert.equal(steps[0].props.style.left, "0%");
+  assert.equal(steps[0].props.style.width, "25%");
+  assert.equal(steps[3].props.style.left, "75%");
+  assert.equal(steps[3].props.style.backgroundColor, "rgb(80, 220, 217)", "末端到达青色");
+});
+
+test("上下文占用缺失时省略；创建时间缺失显示未提供；不展示模型与思考档", async (t) => {
   const { module } = await loadModule(t, "client/session-info.tsx");
   const base = sampleInfo();
   const info = {
     ...base,
     agent: { ...base.agent, createdAt: null, contextUsage: null, model: null, thinkingOptionId: null, provider: null },
   };
-  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info);
+  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info, 960);
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   const text = textOf(renderer.root);
   assert.ok(text.includes("创建时间\n未提供"));
-  assert.equal(text.includes("上下文占用"), false, "无可靠占用时省略而非显示 0");
+  assert.equal(text.includes("上下文"), false, "无可靠占用时省略而非显示 0");
   assert.equal(text.includes("模型"), false);
+  assert.equal(renderer.root.findAll((node) => node.props.testID === "context-progress").length, 0);
 });
 
 test("角色严格黄红：trimmed 绿、older 黄、mismatch 红，异常提示只在概览保留一次", async (t) => {
@@ -417,12 +586,11 @@ test("角色严格黄红：trimmed 绿、older 黄、mismatch 红，异常提示
         profile: { ...base.prompt.profile, match: variant.match === "trimmed" ? "exact" : variant.match },
       },
     };
-    const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info);
+    const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info, 960);
     await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
     const text = textOf(renderer.root);
-    const overview = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-overview")[0];
-    assert.equal(overview.findAll((node) => node.type === "Text" && node.props.children === variant.label)
-      .some((node) => node.props.style?.color === variant.color), true, variant.label + " 颜色不匹配");
+    const matchBox = cardOf(renderer.root, "role-match");
+    assert.equal(rowStatusColor(matchBox, variant.label), variant.color, variant.label + " 颜色不匹配");
     assert.equal(text.includes("需要留意"), variant.alert, variant.label + " 告警重复");
     if (variant.match === "mismatch") {
       assert.ok(text.includes("角色提示词与当前部署不一致。"), "错配短提示保留");
@@ -445,7 +613,7 @@ test("Profile 不一致与角色异常仍明示，未知角色/失败显示暂�
       profile: { ...base.prompt.profile, match: "mismatch" },
     },
   };
-  let { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => mixed);
+  let { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => mixed, 960);
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   let text = textOf(renderer.root);
   assert.ok(text.includes("角色配置与当前部署不一致。"));
@@ -456,7 +624,7 @@ test("Profile 不一致与角色异常仍明示，未知角色/失败显示暂�
     prompt: { ...base.prompt, ok: false, error: "config_read_failed", roleMatch: "unverified",
       profile: null, profilesError: "config_read_failed" },
   };
-  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => failed));
+  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => failed, 960));
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   text = textOf(renderer.root);
   assert.ok(text.includes("暂未验证"));
@@ -464,7 +632,7 @@ test("Profile 不一致与角色异常仍明示，未知角色/失败显示暂�
   assert.equal(text.includes("角色配置暂未验证。"), false, "角色整体失败不重复配置告警");
 });
 
-test("异常置顶且不折叠；失败不显示确定零，成功空态才显示 0 个/无", async (t) => {
+test("异常置顶且不折叠；失败不显示确定零，成功空态才显示 0", async (t) => {
   const { module } = await loadModule(t, "client/session-info.tsx");
   const base = sampleInfo();
   const failed = {
@@ -483,25 +651,22 @@ test("异常置顶且不折叠；失败不显示确定零，成功空态才显�
     provider: { ...base.provider, ok: false, error: "providers_read_failed", catalog: null },
     contributions: { ...base.contributions, status: "unverified", capturedAt: null, tools: [], totalTools: 0, mcpServers: [], totalMcpServers: 0, appendSystemPrompt: [], totalPrompt: 0, contextMatches: null },
   };
-  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => failed);
+  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => failed, 960);
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   let text = textOf(renderer.root);
   assert.ok(text.includes("需要留意"));
-  assert.ok(text.indexOf("需要留意") < text.indexOf("会话概览"), "异常应排在其它卡片前");
+  assert.ok(text.indexOf("需要留意") < text.indexOf("角色"), "异常置顶");
   for (const expected of [
     "会话基础：无法读取当前会话", "基础配置：读取失败", "MCP 服务：配置暂未确认",
     "技能：当前会话命令读取失败", "提供方：信息读取失败",
   ]) assert.ok(text.includes(expected), "缺少异常：" + expected);
   assert.equal(text.split("MCP 服务：配置暂未确认").length - 1, 1, "MCP 失败只告警一次");
-  assert.equal(text.includes("配置暂未确认。"), false, "卡片不重复失败提示");
   assert.equal(text.includes("技能暂未读取"), false, "技能失败不重复告警");
-  assert.equal(text.includes("0 个"), false, "失败不显示确定零");
+  assert.equal(text.includes("0"), false, "失败不显示确定零");
   assert.equal(text.includes("未配置 MCP 服务"), false);
-  assert.equal(text.includes("未声明 MCP 服务"), false);
   for (const code of ["agent_read_failed", "config_read_failed", "commands_read_failed", "mcp_unavailable"]) {
     assert.equal(text.includes(code), false, "首屏不暴露诊断码：" + code);
   }
-
   const empty = {
     ...base,
     skills: {
@@ -514,10 +679,10 @@ test("异常置顶且不折叠；失败不显示确定零，成功空态才显�
     },
     daemon: { ...base.daemon, tools: { enabled: true, groups: {} } },
   };
-  const mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => empty);
+  const mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => empty, 960);
   await mounted.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   text = textOf(mounted.renderer.root);
-  assert.ok(text.includes("技能 · 0 个"));
+  assert.ok(textOf(cardOf(mounted.renderer.root, "card-skills")).includes("0"), "成功空态显示 0");
   assert.ok(text.includes("暂无技能。"));
   assert.ok(text.includes("未配置 MCP 服务。"));
   assert.ok(text.includes("未声明工具分类。"));
@@ -540,42 +705,35 @@ test("MCP 不串 provider、停用项可见、未知 provider 不猜名、长列
       },
     },
   };
-  let { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => codex);
+  let { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => codex, 960);
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   let text = textOf(renderer.root);
-  assert.ok(text.includes("MCP 服务 · 配置"));
-  assert.ok(text.includes("onlyboxes · 已启用"));
-  assert.ok(text.includes("exa · 已停用"));
+  assert.ok(text.includes("OnlyBoxes"));
+  assert.ok(text.includes("Exa"));
   assert.equal(text.includes("claude-only"), false, "不得串入其它 provider 专属服务");
-  assert.equal(text.includes("以下仅列当前会话适用的服务"), false, "正常不重复说明");
-  assert.equal(text.includes("仅表示配置启停"), false, "正常不重复技术说明");
   assert.equal(text.includes("部分停用"), false, "正常停用项不重复徽标或告警");
-  const mcpCard = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-mcp")[0];
-  assert.ok(mcpCard.findAll((node) => node.props.style?.flexWrap === "wrap").length > 0, "MCP 标签应换行");
+  const mcpCard = cardOf(renderer.root, "card-mcp");
+  assert.equal(rowStatus(rowOf(mcpCard, "mcp-row-", 0)), "已启用");
+  assert.equal(rowStatus(rowOf(mcpCard, "mcp-row-", 1)), "已停用");
 
   const claude = {
     ...codex,
     agent: { ...codex.agent, provider: "claude-cchp" },
     mcp: { ...codex.mcp, captured: { status: "captured", servers: [{ id: "claude-only", name: "mcp_env_claude_only", provider: "claude-cchp", providers: ["claude-cchp"] }], total: 1, truncated: false, note: "" } },
   };
-  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => claude));
+  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => claude, 960));
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   text = textOf(renderer.root);
-  assert.ok(text.includes("claude-only · 已启用"));
-  assert.equal(text.includes("onlyboxes"), false, "切换 provider 后不得串入旧服务");
-  assert.equal(text.includes("exa"), false);
+  assert.ok(text.includes("claude-only"));
+  assert.equal(text.includes("OnlyBoxes"), false, "切换 provider 后不得串入旧服务");
+  assert.equal(text.includes("Exa"), false);
 
-  const unknown = {
-    ...codex,
-    agent: { ...codex.agent, provider: null },
-  };
-  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => unknown));
+  const unknown = { ...codex, agent: { ...codex.agent, provider: null } };
+  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => unknown, 960));
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   text = textOf(renderer.root);
-  assert.ok(text.includes("MCP 服务 · 配置"));
   assert.ok(text.includes("提供方未确认，暂不列出服务名。"));
-  assert.equal(text.includes("已启用 1 个"), false, "未知提供方不重复计数");
-  assert.equal(text.includes("onlyboxes"), false, "未知提供方不猜服务名");
+  assert.equal(text.includes("OnlyBoxes"), false, "未知提供方不猜服务名");
 
   const failed = {
     ...codex,
@@ -584,7 +742,7 @@ test("MCP 不串 provider、停用项可见、未知 provider 不猜名、长列
       captured: { status: "unverified", servers: [], total: null, truncated: false, note: "" },
     },
   };
-  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => failed));
+  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => failed, 960));
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   text = textOf(renderer.root);
   assert.ok(text.includes("MCP 服务：配置暂未确认"));
@@ -604,33 +762,28 @@ test("MCP 截断与未捕获以短提示可见，不误称已加载", async (t) 
       captured: { status: "captured", servers: base.mcp.captured.servers, total: 33, truncated: true, note: "" },
     },
   };
-  let { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => truncated);
+  let { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => truncated, 960);
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   assert.ok(textOf(renderer.root).includes("本次会话注入清单已截断。"));
   const uncaptured = {
     ...base,
     mcp: { ...base.mcp, captured: { status: "unverified", servers: [], total: null, truncated: false, note: "" } },
   };
-  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => uncaptured));
+  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => uncaptured, 960));
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   assert.ok(textOf(renderer.root).includes("本次会话注入尚未确认。"));
 });
 
-test("原生工具日常分类：正常不重复徽标；总开关/策略/打开限制时分类灰显并说明", async (t) => {
+test("原生工具日常分类：等宽状态框；总开关/策略/打开限制时灰显并说明", async (t) => {
   const { module } = await loadModule(t, "client/session-info.tsx");
   const base = sampleInfo();
   const mount = async (daemon) => {
     const info = { ...base, daemon: { ...base.daemon, ...daemon } };
-    const mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info);
+    const mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info, 960);
     await mounted.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
     return mounted.renderer.root;
   };
-  const chipColor = (root, label) => {
-    const card = root.findAll((node) => node.type === "View" && node.props.testID === "card-tools")[0];
-    const textNode = card.findAll((node) => node.type === "Text" && node.props.children === label)[0];
-    assert.ok(textNode, "缺少工具标签：" + label);
-    return textNode.props.style?.color;
-  };
+  const statusColor = (root, index, label) => rowStatusColor(rowOf(cardOf(root, "card-tools"), "tool-row-", index), label);
 
   const normal = await mount({
     tools: { enabled: true, groups: { orchestration: true, schedules: false, changeRequests: true, browser: true } },
@@ -638,16 +791,20 @@ test("原生工具日常分类：正常不重复徽标；总开关/策略/打开
     openingCapabilities: { ...base.daemon.openingCapabilities, tools: true, disabledTools: [] },
   });
   let text = textOf(normal);
-  assert.ok(text.includes("原生工具 · 配置"));
-  for (const label of ["会话派发 · 已启用", "定时任务与心跳 · 已停用", "PR 跟踪 · 已启用", "浏览器 · 已启用"]) {
-    assert.ok(text.includes(label), "缺少工具标签：" + label);
+  assert.ok(text.includes("原生工具"));
+  for (const [index, label] of [[0, "会话派发"], [1, "定时任务与心跳"], [2, "PR 跟踪"], [3, "浏览器"]]) {
+    const row = rowOf(cardOf(normal, "card-tools"), "tool-row-", index);
+    assert.ok(rowTexts(row).includes(label), "缺少工具分类：" + label);
   }
-  assert.equal(text.includes("配置总开关"), false, "正常不重复总开关行");
-  assert.equal(text.includes("以上为配置启停"), false, "正常不重复技术说明");
-  assert.equal(chipColor(normal, "会话派发 · 已启用"), DARK.colors.statusSuccess);
-  assert.equal(chipColor(normal, "定时任务与心跳 · 已停用"), DARK.colors.foregroundMuted);
-  assert.equal(normal.findAll((node) => node.type === "Text" && node.props.children === "已启用").length, 0,
-    "正常不显示独立已启用徽标");
+  assert.equal(rowStatus(rowOf(cardOf(normal, "card-tools"), "tool-row-", 0)), "已启用");
+  assert.equal(rowStatus(rowOf(cardOf(normal, "card-tools"), "tool-row-", 1)), "已停用");
+  assert.equal(statusColor(normal, 0, "已启用"), DARK.colors.statusSuccess);
+  assert.equal(statusColor(normal, 1, "已停用"), DARK.colors.foregroundMuted);
+  assert.equal(text.includes("配置总开关"), false);
+  assert.equal(text.includes("以上为配置启停"), false);
+  for (const row of cardOf(normal, "card-tools").findAll((node) => node.type === "View" && node.props.testID?.startsWith("tool-row-"))) {
+    assert.equal(row.findAll((node) => node.type === "Text" && node.props.children === "已启用").length <= 1, true);
+  }
 
   const globalOff = await mount({
     tools: { enabled: false, groups: { orchestration: true, schedules: true } },
@@ -656,10 +813,9 @@ test("原生工具日常分类：正常不重复徽标；总开关/策略/打开
   });
   text = textOf(globalOff);
   assert.ok(text.includes("受配置总开关限制，以下分类未启用。"));
-  assert.ok(text.includes("会话派发 · 已停用"));
-  assert.ok(text.includes("定时任务与心跳 · 已停用"));
-  assert.equal(text.includes("会话派发 · 已启用"), false);
-  assert.equal(chipColor(globalOff, "会话派发 · 已停用"), DARK.colors.foregroundMuted);
+  assert.equal(rowStatus(rowOf(cardOf(globalOff, "card-tools"), "tool-row-", 0)), "已停用");
+  assert.equal(rowStatus(rowOf(cardOf(globalOff, "card-tools"), "tool-row-", 1)), "已停用");
+  assert.equal(statusColor(globalOff, 0, "已停用"), DARK.colors.foregroundMuted);
 
   const policyOff = await mount({
     tools: { enabled: true, groups: { orchestration: true } },
@@ -668,55 +824,49 @@ test("原生工具日常分类：正常不重复徽标；总开关/策略/打开
   });
   text = textOf(policyOff);
   assert.ok(text.includes("受提供方策略限制，以下分类未启用。"));
-  assert.ok(text.includes("会话派发 · 已停用"));
-  assert.equal(text.includes("会话派发 · 已启用"), false);
-  assert.equal(chipColor(policyOff, "会话派发 · 已停用"), DARK.colors.foregroundMuted);
+  assert.equal(rowStatus(rowOf(cardOf(policyOff, "card-tools"), "tool-row-", 0)), "已停用");
+  assert.equal(statusColor(policyOff, 0, "已停用"), DARK.colors.foregroundMuted);
 
   const bothOff = await mount({
     tools: { enabled: false, groups: { orchestration: true } },
     providerToolPolicy: { provider: "codex-cchp", declared: true, enabled: false, disabledTools: ["shell"], note: "" },
     openingCapabilities: { ...base.daemon.openingCapabilities, tools: true, disabledTools: [] },
   });
-  text = textOf(bothOff);
-  assert.ok(text.includes("受总开关和提供方策略限制，以下分类未启用。"));
-  assert.ok(text.includes("会话派发 · 已停用"));
+  assert.ok(textOf(bothOff).includes("受总开关和提供方策略限制，以下分类未启用。"));
 
   const openingOff = await mount({
     tools: { enabled: true, groups: { orchestration: true, browser: true } },
     providerToolPolicy: { provider: "codex-cchp", declared: true, enabled: true, disabledTools: [], note: "" },
     openingCapabilities: { ...base.daemon.openingCapabilities, tools: false, disabledTools: [] },
   });
-  const openingCard = openingOff.findAll((node) => node.type === "View" && node.props.testID === "card-tools")[0];
+  const openingCard = cardOf(openingOff, "card-tools");
   text = textOf(openingCard);
   assert.ok(text.includes("当前打开不支持工具，以下分类未生效。"));
-  assert.ok(text.includes("会话派发 · 已停用"));
-  assert.ok(text.includes("浏览器 · 已停用"));
-  assert.equal(text.includes("· 已启用"), false, "打开明确不支持时不得称启用");
-  assert.equal(chipColor(openingOff, "浏览器 · 已停用"), DARK.colors.foregroundMuted);
+  assert.equal(rowStatus(rowOf(openingCard, "tool-row-", 0)), "已停用");
+  assert.equal(rowStatus(rowOf(openingCard, "tool-row-", 1)), "已停用");
+  assert.equal(text.includes("已启用"), false, "打开明确不支持时不得称启用");
+  assert.equal(statusColor(openingOff, 1, "已停用"), DARK.colors.foregroundMuted);
 
   const partial = await mount({
     tools: { enabled: true, groups: { orchestration: true, browser: true } },
     providerToolPolicy: { provider: "codex-cchp", declared: true, enabled: true, disabledTools: ["shell"], note: "" },
     openingCapabilities: { ...base.daemon.openingCapabilities, tools: true, disabledTools: ["tool_x"] },
   });
-  text = textOf(partial);
-  assert.ok(text.includes("已停用工具：shell、tool_x。"));
-  assert.equal(text.includes("配置总开关"), false);
+  assert.ok(textOf(partial).includes("已停用工具：shell、tool_x。"));
 
   const unknownTools = await mount({
     tools: { enabled: null, groups: { orchestration: true } },
     providerToolPolicy: { provider: "codex-cchp", declared: false, enabled: null, disabledTools: null, note: "" },
     openingCapabilities: { ...base.daemon.openingCapabilities, status: "unverified", tools: null, disabledTools: null },
   });
-  const unknownCard = unknownTools.findAll((node) => node.type === "View" && node.props.testID === "card-tools")[0];
+  const unknownCard = cardOf(unknownTools, "card-tools");
   text = textOf(unknownCard);
   assert.ok(text.includes("当前会话的工具能力尚未确认。"));
-  assert.equal(text.includes("· 已启用"), false, "未知不猜已启用");
-  assert.ok(text.includes("会话派发 · 未确认"), "未知分组标未确认");
-  assert.equal(chipColor(unknownTools, "会话派发 · 未确认"), DARK.colors.foregroundMuted);
+  assert.equal(rowStatus(rowOf(unknownCard, "tool-row-", 0)), "未确认");
+  assert.equal(rowStatusColor(rowOf(unknownCard, "tool-row-", 0), "未确认"), DARK.colors.foregroundMuted);
 });
 
-test("技能标题带数量、只列实时技能并紧凑换行；目录声明与已发现徽标不再出现", async (t) => {
+test("技能标题带数量、只列实时技能；双列方底序号与 390 单列不裁切", async (t) => {
   const { module } = await loadModule(t, "client/session-info.tsx");
   const base = sampleInfo();
   const many = {
@@ -734,20 +884,36 @@ test("技能标题带数量、只列实时技能并紧凑换行；目录声明�
       },
     },
   };
-  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => many);
+  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => many, 960);
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   const text = textOf(renderer.root);
   for (const name of ["luno-core", "paseo-plugin", "very-long-skill-name-for-wrap-check"]) {
     assert.ok(text.includes(name), "默认应展示技能名：" + name);
   }
-  assert.ok(text.includes("技能 · 3 个"));
-  assert.equal(text.includes("技能数量"), false, "数量只在标题出现一次");
-  assert.equal(text.includes("已发现"), false, "正常不显示已发现徽标");
-  assert.equal(text.includes("目录声明"), false, "正常不显示目录声明");
+  const skillsCard = cardOf(renderer.root, "card-skills");
+  assert.ok(textOf(skillsCard).includes("3"), "标题带数量");
+  assert.equal(text.includes("已发现"), false);
+  assert.equal(text.includes("目录声明"), false);
   assert.equal(text.includes("declared-skill"), false, "只列实时技能");
-  assert.equal(text.includes("imported-skill"), false, "只列实时技能");
-  const skillsCard = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-skills")[0];
-  assert.ok(skillsCard.findAll((node) => node.props.style?.flexWrap === "wrap").length > 0, "技能标签应换行");
+  const columns = skillsCard.findAll((node) => node.type === "View" && node.props.testID?.startsWith("skills-column-"));
+  assert.equal(columns.length, 2, "宽屏双列");
+  const firstRow = rowOf(skillsCard, "skill-row-", 1);
+  assert.deepEqual(rowTexts(firstRow), ["01", "luno-core"], "方底序号 01 与技能名");
+  const numberBox = firstRow.findAll((node) => node.type === "View" && node.props.style?.width === 32)[0];
+  assert.ok(numberBox, "方底序号框");
+  assert.equal(numberBox.props.style.width, 32);
+  assert.equal(numberBox.props.style.height, 32);
+  assert.equal(numberBox.props.style.borderRadius, 6);
+  assert.equal(rowOf(skillsCard, "skill-row-", 3).findAll((node) => node.type === "Text")[0].props.children, "03");
+
+  const { renderer: narrow, act: actNarrow } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => many, 390);
+  await actNarrow(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const narrowCard = cardOf(narrow.root, "card-skills");
+  assert.equal(narrowCard.findAll((node) => node.type === "View" && node.props.testID?.startsWith("skills-column-")).length, 1, "390 宽单列");
+  for (const row of narrowCard.findAll((node) => node.type === "View" && node.props.testID?.startsWith("skill-row-"))) {
+    assert.equal(row.props.style.minHeight, 42);
+    assert.equal(row.props.style.minWidth, 0);
+  }
 });
 
 test("创建时间按设备本地年月日时分显示，跨时区稳定", async (t) => {
@@ -755,12 +921,13 @@ test("创建时间按设备本地年月日时分显示，跨时区稳定", async
   const readCreated = async (tz) => {
     process.env.TZ = tz;
     const { module } = await loadModule(t, "client/session-info.tsx");
-    const mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => sampleInfo());
+    const mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => sampleInfo(), 960);
     await mounted.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
     const text = textOf(mounted.renderer.root);
-    const line = text.split("\n").findIndex((value) => value === "创建时间");
-    assert.ok(line >= 0, "缺少创建时间行");
-    return text.split("\n")[line + 1];
+    const lines = text.split("\n");
+    const index = lines.findIndex((value) => value === localStamp("2026-12-27T10:30:00.000Z"));
+    assert.ok(index >= 0, "缺少本地时间：" + localStamp("2026-12-27T10:30:00.000Z") + "\n" + text);
+    return lines[index];
   };
   try {
     assert.equal(await readCreated("Asia/Shanghai"), "2026-12-27 18:30");
@@ -772,7 +939,7 @@ test("创建时间按设备本地年月日时分显示，跨时区稳定", async
   }
 });
 
-test("17 个技能长列表在宽窄屏均可用：卡片可缩、顶部对齐、标签换行不溢出", async (t) => {
+test("17 个技能长列表：宽屏双列 9/8 且卡片可缩、窄屏单列，长行不裁切", async (t) => {
   const { module } = await loadModule(t, "client/session-info.tsx");
   const base = sampleInfo();
   const names = Array.from({ length: 17 }, (_, index) => "skill-" + String(index + 1) + (index === 0 ? "-very-long-name-for-narrow-width-check" : ""));
@@ -780,27 +947,26 @@ test("17 个技能长列表在宽窄屏均可用：卡片可缩、顶部对齐�
     ...base,
     skills: {
       ...base.skills,
-      live: {
-        ...base.skills.live,
-        total: 17,
-        skills: names.map((name) => ({ name, description: "" })),
-      },
+      live: { ...base.skills.live, total: 17, skills: names.map((name) => ({ name, description: "" })) },
     },
   };
-  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => many);
+  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => many, 960);
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   const text = textOf(renderer.root);
-  assert.ok(text.includes("技能 · 17 个"));
   for (const name of names) assert.ok(text.includes(name), "缺少技能：" + name);
-  const grid = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-grid")[0];
-  assert.equal(grid.props.style.alignItems, "flex-start");
-  for (const testID of ["card-skills", "card-mcp", "card-tools"]) {
-    const card = renderer.root.findAll((node) => node.type === "View" && node.props.testID === testID)[0];
-    assert.equal(card.props.style.flexShrink, 1);
-    assert.equal(card.props.style.maxWidth, "100%");
-  }
-  const skillsCard = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-skills")[0];
-  assert.ok(skillsCard.findAll((node) => node.props.style?.flexWrap === "wrap").length > 0, "17 个技能标签应换行");
+  const skillsCard = cardOf(renderer.root, "card-skills");
+  assert.equal(rowOf(skillsCard, "skill-row-", 9).findAll((node) => node.type === "Text")[1].props.children, names[8]);
+  assert.equal(rowOf(skillsCard, "skill-row-", 10).findAll((node) => node.type === "Text")[1].props.children, names[9]);
+  const skillsBox = skillsCard.props.style;
+  assert.equal(skillsBox.flexGrow, 3);
+  assert.equal(skillsBox.flexShrink, 1);
+  assert.equal(skillsBox.minWidth, 0);
+
+  const { renderer: narrow, act: actNarrow } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => many, 390);
+  await actNarrow(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const narrowCard = cardOf(narrow.root, "card-skills");
+  assert.equal(narrowCard.findAll((node) => node.type === "View" && node.props.testID?.startsWith("skills-column-")).length, 1);
+  assert.equal(rowOf(narrowCard, "skill-row-", 17).findAll((node) => node.type === "Text")[0].props.children, "17");
 });
 
 test("并发刷新旧 RPC 晚到不得覆盖新结果或错误；RPC 失败短提示并可重试", async (t) => {
@@ -843,7 +1009,7 @@ test("并发刷新旧 RPC 晚到不得覆盖新结果或错误；RPC 失败短�
   await retryMount.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   assert.equal(calls, 2);
   errText = textOf(retryMount.renderer.root);
-  assert.ok(errText.includes("会话概览"));
+  assert.ok(errText.includes("当前会话信息"));
 });
 
 test("紧凑窄屏 12DP 内边距与暗色主题保持；未捕获提示可见", async (t) => {
@@ -950,30 +1116,38 @@ test("真实链路：官方快照 → 采集器 → schema → 四区 UI；切�
   const codex = await collect("codex-cchp");
   assert.equal(codex.applied.mcp.length, 2);
   assert.equal(codex.applied.mcp.some((item) => item.id === "foo_bar"), false);
-  let mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => codex.info);
+  let mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => codex.info, 960);
   await mounted.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   let text = textOf(mounted.renderer.root);
   assert.ok(text.includes("已匹配"));
   assert.ok(text.includes(localStamp("2026-12-27T10:30:00.000Z")));
-  assert.ok(text.includes("已用 6,400 / 128,000 Token（5%）"));
+  assert.ok(text.includes("6,400 / 128,000 Token"));
+  assert.ok(text.includes("5%"));
   assert.ok(text.includes("luno-core"));
   assert.ok(text.includes("paseo-plugin"));
-  assert.ok(text.includes("foo-bar · 已启用"));
-  assert.ok(text.includes("shared · 已启用"));
+  const codexMcp = cardOf(mounted.renderer.root, "card-mcp");
+  assert.equal(rowStatus(rowOf(codexMcp, "mcp-row-", 0)), "已启用", "codex 首屏显示 foo-bar");
+  assert.equal(rowStatus(rowOf(codexMcp, "mcp-row-", 1)), "已启用", "codex 首屏显示 shared");
+  assert.deepEqual(rowTexts(rowOf(codexMcp, "mcp-row-", 0))[0], "foo-bar");
+  assert.deepEqual(rowTexts(rowOf(codexMcp, "mcp-row-", 1))[0], "shared");
   assert.equal(text.includes("foo_bar"), false, "codex 首屏不得出现 claude 专属服务");
-  assert.ok(text.includes("会话派发 · 已启用"));
-  assert.ok(text.includes("定时任务与心跳 · 已停用"));
+  const codexTools = cardOf(mounted.renderer.root, "card-tools");
+  assert.equal(rowStatus(rowOf(codexTools, "tool-row-", 0)), "已启用", "会话派发已启用");
+  assert.equal(rowStatus(rowOf(codexTools, "tool-row-", 1)), "已停用", "定时任务与心跳已停用");
   for (const hidden of ["NOT-IN-UI", "sha256", "cchp-implement", "deepseek-flash", "high"]) {
     assert.equal(text.includes(hidden), false, "首屏不应出现：" + hidden);
   }
 
   const claude = await collect("claude-cchp");
   assert.equal(claude.applied.mcp.length, 1, "claude 只追加启用中的 shared，停用的 foo_bar 不注入");
-  mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => claude.info);
+  mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => claude.info, 960);
   await mounted.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   text = textOf(mounted.renderer.root);
-  assert.ok(text.includes("foo_bar · 已停用"), "停用服务仍显示配置启停");
-  assert.ok(text.includes("shared · 已启用"));
+  const claudeMcp = cardOf(mounted.renderer.root, "card-mcp");
+  assert.equal(rowStatus(rowOf(claudeMcp, "mcp-row-", 0)), "已停用", "停用服务仍显示配置启停");
+  assert.equal(rowTexts(rowOf(claudeMcp, "mcp-row-", 0))[0], "foo_bar");
+  assert.equal(rowStatus(rowOf(claudeMcp, "mcp-row-", 1)), "已启用");
+  assert.equal(rowTexts(rowOf(claudeMcp, "mcp-row-", 1))[0], "shared");
   assert.equal(text.includes("foo-bar"), false, "切换 provider 后不得串入 codex 专属服务");
 });
 
