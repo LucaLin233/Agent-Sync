@@ -75,7 +75,7 @@ test("没有受信配置时仍注册设置页，但不装配会话", async (t) =
     assert.equal(handlers.has("skills.remove"), false);
     const request = { provider: "codex-cchp", mcpServers: {}, appendSystemPrompt: [] };
     const output = hooks.length ? await hooks[0][1]({ request }) : undefined;
-    assert.equal(output, undefined);
+    assert.deepEqual(output, request, "没有受信配置时 hook 不装配，原样保留请求");
   } finally {
     cleanup();
     delete process.env.PASEO_HOME;
@@ -196,14 +196,15 @@ test("首次会话装配前等待已保存设置初始化，初读失败或非�
       new Promise((resolve) => setTimeout(() => resolve("pending"), 20)),
     ]);
     assert.equal(race, "pending");
+    const excluded = [
+      { ...request(), purpose: "history" },
+      { ...request(), provider: "other-provider" },
+    ];
     const exclusions = await Promise.race([
-      Promise.all([
-        hook({ request: { ...request(), purpose: "history" } }),
-        hook({ request: { ...request(), provider: "other-provider" } }),
-      ]),
+      Promise.all(excluded.map((item) => hook({ request: item }))),
       new Promise((resolve) => setImmediate(() => resolve("pending"))),
     ]);
-    assert.deepEqual(exclusions, [undefined, undefined]);
+    assert.deepEqual(exclusions, excluded);
     readState = { status: "ready", revision: "r1", values: { servers: [{ id: "plain", enabled: false }] } };
     releaseRead();
     const out = await pending;
@@ -246,8 +247,10 @@ test("首次会话装配前等待已保存设置初始化，初读失败或非�
     assert.equal(metaFailed.settings.servers[0].enabled, true, "元数据仍按受信配置展示，未采用保存值");
     assert.equal(metaFailed.settingsError, "settings_read_failed");
     assert.equal(metaFailed.settingsAvailable, false);
-    assert.equal(await hooks2[0][1]({ request: { ...request(), provider: "other-provider" } }), undefined);
-    assert.equal(await hooks2[0][1]({ request: { ...request(), purpose: "history" } }), undefined);
+    const other = { ...request(), provider: "other-provider" };
+    assert.deepEqual(await hooks2[0][1]({ request: other }), other);
+    const history = { ...request(), purpose: "history" };
+    assert.deepEqual(await hooks2[0][1]({ request: history }), history);
     cleanup2();
     cleanup();
   } finally {
