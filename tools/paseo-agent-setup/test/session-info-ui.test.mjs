@@ -128,7 +128,7 @@ function sampleInfo(overrides = {}) {
       sourceFile: "/managed/subagents/IMPLEMENT.md", sourceLength: 30,
       profile: { id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "deepseek-flash",
         modeId: "full-access", match: "exact", systemPromptLength: 50 },
-      profilesError: null, note: "保存的角色提示词与当前部署全文一致。",
+      profilesError: null, note: "保存的角色提示词与当前部署逐字节一致。",
     },
     daemon: {
       ok: true, error: null,
@@ -286,6 +286,112 @@ test("默认首屏按优先级展示卡片，不堆底层字段与专业术语�
     assert.ok(node.props.style?.color, "Text 缺少颜色");
   }
   });
+
+test("仅首尾空白差异的正常 trimmed 匹配按成功色『已匹配』展示，无告警与冗余首屏说明，技术差分保留在详情", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const base = sampleInfo();
+  for (const variant of [
+    { label: "wrapped", sourceForm: "wrapped", roleMatchSource: "wrapped", profileMatch: "exact",
+      note: "保存的角色提示词与当前部署匹配（仅首尾空白不同，内部字节未改变）。" },
+    { label: "bare SDK 原文", sourceForm: "bare", roleMatchSource: "bare", profileMatch: "trimmed",
+      note: "保存的角色提示词与当前部署匹配（仅首尾空白不同，正式 SDK 纯角色正文，内部字节未改变）。" },
+    { label: "Profile 单独 trimmed", sourceForm: "wrapped", roleMatchSource: "wrapped", profileMatch: "trimmed",
+      note: "保存的角色提示词与当前部署逐字节一致。" },
+  ]) {
+    const info = {
+      ...base,
+      prompt: {
+        ...base.prompt,
+        roleMatch: "trimmed",
+        sourceForm: variant.sourceForm,
+        roleMatchSource: variant.roleMatchSource,
+        profile: { ...base.prompt.profile, match: variant.profileMatch },
+        note: variant.note,
+      },
+    };
+    const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info);
+    await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    let text = textOf(renderer.root);
+    assert.equal(text.includes("需要留意"), false, variant.label + " 正常 trimmed 不应告警");
+    assert.equal(text.includes("基本匹配"), false, variant.label + " 首屏不显示旧文案");
+    assert.equal(text.includes("基本一致"), false, variant.label + " 首屏不显示冗余说明");
+    assert.equal(text.includes("内部字节未改变"), false, variant.label + " 差分说明只在详情");
+    assert.ok(text.includes("已匹配"), variant.label + " 应显示已匹配");
+
+    const promptCard = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-prompt")[0];
+    const successBadge = promptCard.findAll((node) => node.type === "Text" && node.props.children === "已匹配")
+      .some((node) => node.props.style?.color === DARK.colors.statusSuccess);
+    assert.equal(successBadge, true, variant.label + " 匹配徽标应为成功色");
+    const warningBadge = promptCard.findAll((node) => node.type === "Text" && node.props.children === "已匹配")
+      .some((node) => node.props.style?.color === DARK.colors.statusWarning);
+    assert.equal(warningBadge, false, variant.label + " 匹配徽标不应为橙色");
+
+    const openDetails = renderer.root.findAll((node) => node.type === "Pressable"
+      && node.props.accessibilityLabel === "展开更多信息与技术细节");
+    await act(async () => { await openDetails[0].props.onPress(); });
+    text = textOf(renderer.root);
+    assert.ok(text.includes("trimmed（已匹配）"), variant.label + " 详情保留 trimmed");
+    if (variant.label !== "Profile 单独 trimmed") {
+      assert.ok(text.includes("内部字节未改变"), variant.label + " 详情保留技术差分说明");
+    }
+    assert.ok(text.includes("角色配置"), variant.label + " 详情保留角色配置匹配状态");
+
+    // 窄屏/移动端 12DP 同样按成功色展示，不溢出到异常分组。
+    const compact = await mountPanel(module.SessionInfoPanel, {
+      ...DEFAULT_PROPS,
+      layout: { compact: true, platform: "ios" },
+    }, async () => info);
+    await compact.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    const compactScroll = compact.renderer.root.findAll((node) => node.type === "ScrollView")[0];
+    assert.equal(compactScroll.props.contentContainerStyle.padding, 12);
+    assert.equal(textOf(compact.renderer.root).includes("需要留意"), false);
+    assert.ok(textOf(compact.renderer.root).includes("已匹配"));
+  }
+});
+
+test("trimmed 之外的异常仍告警：正文不一致、Profile 不一致、声明错配、缺失/不可读/歧义", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const base = sampleInfo();
+  const mismatch = {
+    ...base,
+    prompt: {
+      ...base.prompt,
+      roleMatch: "mismatch",
+      note: "保存的角色提示词与当前部署不一致。",
+      profile: { ...base.prompt.profile, match: "mismatch" },
+    },
+  };
+  let { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => mismatch);
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  let text = textOf(renderer.root);
+  assert.ok(text.includes("需要留意"));
+  assert.ok(text.includes("角色提示词：与当前部署不一致"));
+  assert.ok(text.includes("角色配置：与当前部署不一致"));
+  assert.ok(text.includes("不一致"));
+
+  const missing = {
+    ...base,
+    prompt: { ...base.prompt, ok: false, error: "role_sources_unavailable", roleMatch: "unverified",
+      roleName: null, profile: null, profilesError: null, note: "部署角色源不可读，无法确认是否使用受管角色。" },
+  };
+  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => missing));
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  text = textOf(renderer.root);
+  assert.ok(text.includes("角色提示词：无法确认"));
+  assert.equal(text.includes("基本匹配"), false);
+
+  const ambiguous = {
+    ...base,
+    prompt: { ...base.prompt, ok: true, roleMatch: "unverified", roleMatchSource: "ambiguous",
+      roleName: null, profile: null, profilesError: null, note: "多个角色正文相同或角色源不完整，无法唯一识别角色。" },
+  };
+  ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => ambiguous));
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  text = textOf(renderer.root);
+  assert.ok(text.includes("需要留意"));
+  assert.ok(text.includes("角色提示词：无法确认"));
+  assert.ok(text.includes("多个角色正文相同或角色源不完整"));
+});
 
 test("展开技能列表与更多信息后才显示哈希、路径、时间戳、环境变量键名与数据源说明", async (t) => {
   const { module } = await loadModule(t, "client/session-info.tsx");
@@ -884,7 +990,8 @@ test("真实链路：官方 API 输入 → 采集器 → schema → UI（两种 
   let text = textOf(mounted.renderer.root);
   let rows = rowTexts(mounted.renderer.root);
   assert.ok(text.includes("33 个已请求追加（列表仅显示 32 个）"));
-  assert.ok(text.includes("基本匹配"));
+  assert.ok(text.includes("已匹配"));
+  assert.equal(text.includes("基本匹配"), false);
   assert.ok(rows.includes("foo-bar\n已启用 · 已请求追加"), rows.join(" / "));
   assert.ok(rows.includes("foo_bar\n已启用 · 不适用于当前提供方"), rows.join(" / "));
   assert.ok(rows.includes("s31\n已启用 · 未确认（列表已截断）"), rows.join(" / "));

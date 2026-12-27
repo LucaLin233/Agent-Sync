@@ -569,16 +569,10 @@ export async function collectSessionInfo(
       roleMatchSource = roleMatch === "exact" || roleMatch === "trimmed" ? "wrapped" : "none";
       compareProfile(source);
       promptNote = roleMatch === "exact"
-        ? "保存的角色提示词与当前部署全文一致。"
+        ? "保存的角色提示词与当前部署逐字节一致。"
         : roleMatch === "trimmed"
-          ? "保存的角色提示词与当前部署基本一致（仅首尾空白不同）。"
+          ? "保存的角色提示词与当前部署匹配（仅首尾空白不同，内部字节未改变）。"
           : "保存的角色提示词与当前部署不一致。";
-      if (profileMatch) {
-        const p = profileMatch as NonNullable<SessionInfo["prompt"]["profile"]>;
-        promptNote += p.match === "exact"
-          ? " 角色配置正文一致。"
-          : p.match === "trimmed" ? " 角色配置正文基本一致。" : " 角色配置正文不一致。";
-      }
     }
   } else if (wrapper?.kind === "unknown") {
     promptOk = true;
@@ -632,14 +626,8 @@ export async function collectSessionInfo(
       roleMatchSource = "bare";
       compareProfile(source);
       promptNote = roleMatch === "exact"
-        ? "保存的角色提示词与当前部署全文一致（纯角色正文）。"
-        : "保存的角色提示词与当前部署基本一致（仅首尾空白不同，纯角色正文）。";
-      if (profileMatch) {
-        const p = profileMatch as NonNullable<SessionInfo["prompt"]["profile"]>;
-        promptNote += p.match === "exact"
-          ? " 角色配置正文一致。"
-          : p.match === "trimmed" ? " 角色配置正文基本一致。" : " 角色配置正文不一致。";
-      }
+        ? "保存的角色提示词与当前部署逐字节一致（正式 SDK 纯角色正文）。"
+        : "保存的角色提示词与当前部署匹配（仅首尾空白不同，正式 SDK 纯角色正文，内部字节未改变）。";
     }
   }
 

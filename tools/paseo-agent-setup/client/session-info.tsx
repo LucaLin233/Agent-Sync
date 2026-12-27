@@ -31,15 +31,14 @@ function toneColor(theme: Theme, tone: Tone): string {
 
 const MATCH_LABEL: Record<PromptMatch, string> = {
   exact: "已匹配",
-  trimmed: "基本匹配",
+  trimmed: "已匹配",
   mismatch: "不一致",
   missing: "未找到",
   unverified: "无法确认",
 };
 
 function matchTone(match: PromptMatch): Tone {
-  if (match === "exact") return "success";
-  if (match === "trimmed") return "warning";
+  if (match === "exact" || match === "trimmed") return "success";
   if (match === "mismatch") return "danger";
   if (match === "unverified") return "warning";
   return "muted";
@@ -287,8 +286,6 @@ function buildAlerts(info: SessionInfo): Alert[] {
   }
   if (info.prompt.profile && info.prompt.profile.match === "mismatch") {
     add("error", "角色配置：与当前部署不一致", "当前提供方对应的角色配置正文与部署不同。");
-  } else if (info.prompt.profile && info.prompt.profile.match === "trimmed") {
-    add("warning", "角色配置：仅基本匹配", "当前提供方对应的角色配置正文与部署仅有首尾空白差异。");
   } else if (info.prompt.roleName && info.prompt.ok && !info.prompt.profile && !info.prompt.profilesError) {
     add("warning", "角色配置：未找到对应配置", "未在当前提供方下找到该角色对应的角色配置。");
   }
@@ -357,7 +354,9 @@ function PromptCard({ info, theme }: { info: SessionInfo; theme: Theme }) {
       ) : (
         <InfoRow label="当前角色" value="暂未验证" theme={theme} />
       )}
-      {prompt.ok && prompt.note ? <Note text={prompt.note} theme={theme} /> : null}
+      {prompt.ok && prompt.roleMatch !== "exact" && prompt.roleMatch !== "trimmed"
+        ? <Note text={prompt.note} theme={theme} />
+        : null}
       {!prompt.ok ? (
         <Note text="角色提示词暂未验证，可稍后刷新或展开更多信息查看诊断。" theme={theme} />
       ) : null}

@@ -161,17 +161,48 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   assert.equal(info.prompt.roleMatchSource, "wrapped");
   assert.equal(info.prompt.declaredRole, "编码实施");
   assert.equal(info.prompt.profile?.match, "exact");
+  assert.equal(info.prompt.note, "保存的角色提示词与当前部署逐字节一致。");
   assert.equal(sessionInfoSchema.safeParse(info).success, true);
 
   originalAgent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${bodies.implement}\n`;
   info = await collectSessionInfo(base, "agent_1", context(root));
   assert.equal(info.prompt.roleMatch, "trimmed");
   assert.equal(info.prompt.roleMatchSource, "wrapped");
+  assert.equal(info.prompt.ok, true);
+  assert.equal(info.prompt.profile?.match, "exact");
+  assert.match(info.prompt.note, /匹配（仅首尾空白不同，内部字节未改变）/);
+  assert.equal(info.prompt.note.includes("基本"), false);
 
   originalAgent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${bodies.implement.replace("正文", "被改过")}`;
   info = await collectSessionInfo(base, "agent_1", context(root));
   assert.equal(info.prompt.roleMatch, "mismatch");
   assert.equal(info.prompt.roleMatchSource, "none");
+  assert.equal(info.prompt.note, "保存的角色提示词与当前部署不一致。");
+
+  // 声明错配、提示词缺失或正文被截断都不能落入 trimmed 匹配。
+  originalAgent.persistence.metadata.systemPrompt = `受管会话角色：未登记角色。\n\n${bodies.implement}`;
+  info = await collectSessionInfo(base, "agent_1", context(root));
+  assert.equal(info.prompt.roleMatch, "mismatch");
+  assert.equal(info.prompt.roleName, null);
+  assert.equal(info.prompt.declaredRole, null);
+  assert.equal(info.prompt.note, "已保存的角色声明不在已登记的六角色中。");
+
+  originalAgent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${bodies.implement.slice(0, 8)}`;
+  info = await collectSessionInfo(base, "agent_1", context(root));
+  assert.equal(info.prompt.roleMatch, "mismatch");
+  assert.equal(info.prompt.roleName, "编码实施");
+
+  originalAgent.persistence.metadata.systemPrompt = "";
+  info = await collectSessionInfo(base, "agent_1", context(root));
+  assert.equal(info.prompt.ok, true);
+  assert.equal(info.prompt.roleMatch, "missing");
+  assert.equal(info.prompt.note, "当前会话未保存角色提示词。");
+
+  originalAgent.persistence.metadata.systemPrompt = null;
+  info = await collectSessionInfo(base, "agent_1", context(root));
+  assert.equal(info.prompt.ok, true);
+  assert.equal(info.prompt.roleMatch, "missing");
+  assert.equal(info.prompt.note, "当前会话未保存角色提示词。");
 
   // 声明检测副本先去前导空白；全文仍保持原内容，仅判为 trimmed。
   originalAgent.persistence.metadata.systemPrompt = `\n  \n受管会话角色：编码实施。\n\n${bodies.implement}`;
@@ -197,6 +228,15 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   assert.equal(info.prompt.roleMatch, "trimmed");
   assert.equal(info.prompt.sourceForm, "bare");
   assert.equal(info.prompt.declaredRole, null);
+  assert.match(info.prompt.note, /匹配（仅首尾空白不同，正式 SDK 纯角色正文，内部字节未改变）/);
+  assert.equal(info.prompt.note.includes("基本"), false);
+
+  // 纯角色正文被截断或改动时不得按 trim 匹配放过（无声明且不匹配时按既有口径归为未找到）。
+  originalAgent.persistence.metadata.systemPrompt = bodies.implement.slice(0, -3);
+  info = await collectSessionInfo(base, "agent_1", context(root));
+  assert.equal(info.prompt.roleMatch, "missing");
+  assert.equal(info.prompt.sourceForm, "unknown");
+  assert.equal(info.prompt.note, "未找到受管角色匹配（可能是普通会话）。");
 
   // 纯正文带前导空白：仍按纯正文匹配，不产生声明角色。
   originalAgent.persistence.metadata.systemPrompt = "\n  " + bodies.implement;
@@ -308,6 +348,11 @@ test("SI-04 Profile 只按实际 provider 网关与精确 Profile ID 匹配；�
   // Same gateway, another role must not match.
   info = await make([{ id: "cchp-write", name: "文稿撰写", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
   assert.equal(info.prompt.profile, null);
+
+  // 仅首尾空白差异的 Profile 保留 trimmed 技术状态，不改变内部字节。
+  info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: ` 受管会话角色：编码实施。\n\n${BODY}\n` }]);
+  assert.equal(info.prompt.profile?.match, "trimmed");
+  assert.equal(info.prompt.profile?.systemPromptLength, ` 受管会话角色：编码实施。\n\n${BODY}\n`.length);
 
   // A mismatched profile is still reported as mismatch.
   info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: "different" }]);
