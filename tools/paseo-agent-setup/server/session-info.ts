@@ -291,18 +291,6 @@ export function createContributionTracker(): ContributionTracker {
   };
 }
 
-/** 受信 agent-setup.json 只取 shared.checkout 的非秘密路径；失败返回空串。 */
-export function readCheckoutFromFile(path: string): string {
-  try {
-    const raw = JSON.parse(readFileSync(path, "utf8")) as { shared?: { checkout?: unknown } };
-    const value = raw?.shared?.checkout;
-    if (typeof value !== "string" || !value.startsWith("/") || value.split("/").includes("..")) return "";
-    return value;
-  } catch {
-    return "";
-  }
-}
-
 interface RoleSource {
   key: RoleKey;
   name: string;

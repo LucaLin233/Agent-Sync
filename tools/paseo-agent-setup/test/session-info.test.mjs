@@ -13,12 +13,11 @@ const {
   createContributionTracker,
   snapshotRequestForCapture,
   snapshotResultForCapture,
-  readCheckoutFromFile,
 } = await import("../server/session-info.ts");
 let registerDispatch;
 try { ({ registerDispatch } = await import("../server/dispatch.ts")); } catch { registerDispatch = null; }
 const { buildAppliedMcp } = await import("../server/mcp.ts");
-const { serverName } = await import("../server/config.ts");
+const { parseConfig, serverName, checkoutFromConfig, loadConfig, loadConfigWithCheckout, ConfigError } = await import("../server/config.ts");
 const { applySetupDetailed } = await import("../server/context.ts");
 const { sessionInfoSchema, sessionInfoRpc } = await import("../shared/session-info.ts");
 
@@ -768,18 +767,68 @@ test("SI-05 工具状态组合：空策略、全局开但提供方关、无打�
   assert.deepEqual(info.daemon.openingCapabilities.disabledTools, []);
 });
 
-test("受信 checkout 读取只取 shared.checkout，非法或缺省返回空", async (t) => {
+const MINIMAL_CONFIG = {
+  version: 1,
+  providers: ["codex-cchp"],
+  mcp: { enabled: false, servers: {} },
+};
+
+test("受信 checkout 解析只取 shared.checkout，非法或缺省返回空", () => {
+  assert.equal(checkoutFromConfig({ shared: { checkout: "/managed/agent-sync" } }), "/managed/agent-sync");
+  assert.equal(checkoutFromConfig({ shared: { enabled: false, checkout: "/root/agent/.luno/agent-sync" } }), "/root/agent/.luno/agent-sync");
+  assert.equal(checkoutFromConfig({ shared: { checkout: "../escape" } }), "");
+  assert.equal(checkoutFromConfig({ shared: { checkout: "relative/path" } }), "");
+  assert.equal(checkoutFromConfig({ shared: { checkout: "/managed/../escape" } }), "");
+  assert.equal(checkoutFromConfig({ shared: {} }), "");
+  assert.equal(checkoutFromConfig({}), "");
+  assert.equal(checkoutFromConfig(null), "");
+  assert.equal(checkoutFromConfig([]), "");
+});
+
+test("loadConfigWithCheckout 单次读取同时返回 MCP 配置与 checkout；缺失/非 JSON 保持既有错误", async (t) => {
   const root = await tempDir(t, "session-info-checkout-");
   const good = join(root, "good.json");
-  await writeFile(good, JSON.stringify({ shared: { checkout: "/managed/agent-sync" } }));
-  assert.equal(readCheckoutFromFile(good), "/managed/agent-sync");
-  const bad = join(root, "bad.json");
-  await writeFile(bad, JSON.stringify({ shared: { checkout: "../escape" } }));
-  assert.equal(readCheckoutFromFile(bad), "");
-  const configTrue = join(root, "disabled-but-path.json");
-  await writeFile(configTrue, JSON.stringify({ shared: { enabled: false, checkout: "/root/agent/.luno/agent-sync" } }));
-  assert.equal(readCheckoutFromFile(configTrue), "/root/agent/.luno/agent-sync");
-  assert.equal(readCheckoutFromFile(join(root, "missing.json")), "");
+  const goodRaw = { ...MINIMAL_CONFIG, shared: { enabled: false, checkout: "/managed/agent-sync" } };
+  await writeFile(good, JSON.stringify(goodRaw));
+  assert.deepEqual(loadConfigWithCheckout(good), { config: parseConfig(goodRaw), checkout: "/managed/agent-sync" });
+  assert.deepEqual(loadConfig(good), parseConfig(goodRaw));
+
+  const badCheckout = join(root, "bad-checkout.json");
+  await writeFile(badCheckout, JSON.stringify({ ...MINIMAL_CONFIG, shared: { checkout: "/managed/../escape" } }));
+  assert.equal(loadConfigWithCheckout(badCheckout).checkout, "");
+  assert.equal(loadConfigWithCheckout(badCheckout).config.version, 1);
+
+  const missing = join(root, "missing.json");
+  assert.throws(() => loadConfigWithCheckout(missing), (error) => error instanceof ConfigError && error.code === "config_unreadable");
+  const notJson = join(root, "not-json.json");
+  await writeFile(notJson, "{not json");
+  assert.throws(() => loadConfigWithCheckout(notJson), (error) => error instanceof ConfigError && error.code === "config_not_json");
+});
+
+test("共享 checkout 解析与当前会话信息角色比对口径一致", async (t) => {
+  const root = await tempDir(t, "session-info-checkout-consistency-");
+  const checkout = join(root, "checkout");
+  const body = "你是编码实施，负责角色。\n正文\n";
+  await writeRoleSource(checkout, "implement", body);
+  const configPath = join(root, "agent-setup.json");
+  await writeFile(configPath, JSON.stringify({ ...MINIMAL_CONFIG, shared: { enabled: false, checkout } }));
+  const loaded = loadConfigWithCheckout(configPath);
+  const base = fakePaseo();
+  const agent = (await base.agents.ref().refresh()).agent;
+  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${body}`;
+  const info = await collectSessionInfo(base, "agent_1", context(loaded.checkout));
+  assert.equal(info.prompt.roleMatch, "exact");
+  assert.equal(info.prompt.declaredRole, "编码实施");
+  assert.equal(info.agent.persistedSystemPrompt.roleName, "编码实施");
+
+  // 非法 checkout 经同一解析入口得到空串，会话信息如实标为未验证而非误判普通会话。
+  const badPath = join(root, "bad-agent-setup.json");
+  await writeFile(badPath, JSON.stringify({ ...MINIMAL_CONFIG, shared: { checkout: "relative" } }));
+  const bad = loadConfigWithCheckout(badPath);
+  assert.equal(bad.checkout, "");
+  const unverified = await collectSessionInfo(base, "agent_1", context(bad.checkout));
+  assert.equal(unverified.prompt.roleMatch, "unverified");
+  assert.equal(unverified.prompt.error, "role_sources_unavailable");
 });
 
 test("RPC 输入契约只接受非空 agentId，输出契约与采集结果一致", async () => {

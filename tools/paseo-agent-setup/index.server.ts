@@ -2,11 +2,11 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_PATH_ENV, ConfigError, loadConfig, serverName, type SetupConfig } from "./server/config";
+import { CONFIG_PATH_ENV, ConfigError, loadConfigWithCheckout, serverName, type SetupConfig } from "./server/config";
 import { applySetupDetailed } from "./server/context";
 import { createBridgeSockets } from "./server/socket";
 import { resolveSettings, setupMetadata } from "./server/overlay";
-import { collectSessionInfo, createContributionTracker, readCheckoutFromFile, snapshotRequestForCapture, snapshotResultForCapture } from "./server/session-info";
+import { collectSessionInfo, createContributionTracker, snapshotRequestForCapture, snapshotResultForCapture } from "./server/session-info";
 import { emptyMetadata, setupMetadataRpc } from "./shared/metadata";
 import { sessionInfoRpc } from "./shared/session-info";
 import { agentSetupSettings, type AgentSetupSettings } from "./shared/settings";
@@ -33,7 +33,7 @@ export default function contribute(server: PluginServerContext) {
     return () => { removeHook(); };
   }
 
-  const base: SetupConfig = loadConfig(path);
+  const { config: base, checkout } = loadConfigWithCheckout(path);
   // 受信配置决定桥接脚本与所有认证目标；设置文档改不了它，所以桥接器只建一次。
   const bridges = createBridgeSockets(base.mcp.bridgeEntry);
 
@@ -78,7 +78,6 @@ export default function contribute(server: PluginServerContext) {
       settingsAvailable: appliedRevision !== null, settingsRevision: appliedRevision,
     };
   });
-  const checkout = readCheckoutFromFile(path);
   server.handle(sessionInfoRpc, async ({ agentId }, { paseo }) => {
     await initialized;
     const effective = config;

@@ -1,7 +1,7 @@
 // 入口装配：用假的 server 上下文跑真实 index.server.ts，核设置注册、元数据与 hook。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -318,4 +318,52 @@ test("订阅新快照后迟到的初读成功或失败都不覆写有效值与�
     delete process.env.PASEO_AGENT_SETUP_CONFIG;
     delete process.env.PASEO_HOME;
   }
+});
+
+test("合法 PASEO_AGENT_SETUP_CONFIG 替代路径的 shared.checkout 传入会话信息角色比对", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "paseo-session-info-entry-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const checkout = join(root, "checkout");
+  await mkdir(join(checkout, "subagents"), { recursive: true });
+  const body = "你是编码实施，负责角色。\n正文\n";
+  await writeFile(join(checkout, "subagents", "IMPLEMENT.md"), body);
+  const configPath = join(root, "alt-agent-setup.json");
+  await writeFile(configPath, JSON.stringify({
+    version: 1,
+    providers: ["codex-cchp"],
+    shared: { enabled: false, checkout },
+    mcp: { enabled: false, servers: {} },
+  }));
+  const previousConfig = process.env.PASEO_AGENT_SETUP_CONFIG;
+  const previousHome = process.env.PASEO_HOME;
+  process.env.PASEO_AGENT_SETUP_CONFIG = configPath;
+  process.env.PASEO_HOME = join(root, "empty-home");
+  t.after(() => {
+    if (previousConfig === undefined) delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    else process.env.PASEO_AGENT_SETUP_CONFIG = previousConfig;
+    if (previousHome === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = previousHome;
+  });
+
+  const { server, handlers } = fakeServer();
+  const cleanup = contribute(server);
+  t.after(cleanup);
+  const persisted = `受管会话角色：编码实施。\n\n${body}`;
+  const paseo = {
+    agents: { ref: () => ({
+      refresh: async () => ({ agent: {
+        id: "agent_1", title: "入口测试", provider: "codex-cchp", cwd: root,
+        workspaceId: "wks_1", status: "idle", capabilities: {},
+        persistence: { metadata: { systemPrompt: persisted } },
+      } }),
+      commands: async () => ({ agentId: "agent_1", error: null, commands: [] }),
+    }) },
+    config: { get: async () => ({ requestId: "r", config: { daemon: { agentProfiles: [] } } }) },
+    providers: { snapshot: async () => ({ entries: [] }) },
+  };
+  const info = await handlers.get("session-info")({ agentId: "agent_1" }, { paseo });
+  assert.equal(info.prompt.roleMatch, "exact");
+  assert.equal(info.prompt.declaredRole, "编码实施");
+  assert.equal(info.prompt.sourceForm, "wrapped");
+  assert.equal(info.prompt.error, null);
 });
