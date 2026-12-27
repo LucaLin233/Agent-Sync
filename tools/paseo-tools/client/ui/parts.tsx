@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Text } from "../fonts/text";
 import { TYPE, type ToolboxColors, withAlpha } from "./toolbox";
 
 /**

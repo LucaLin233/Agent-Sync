@@ -4,7 +4,8 @@ import {
   useWorkspace,
 } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
+import { Text, TextInput } from "../fonts/text";
 import {
   applyTitlePreviewRpc,
   listWorkspaceSessionsRpc,

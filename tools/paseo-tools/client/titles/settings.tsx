@@ -1,7 +1,8 @@
 import { useRpc, useSettings, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsAction, SettingsCard, SettingsSection, SettingsSelect, SettingsSwitch } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "../fonts/text";
 import { CHINESE_TITLES_SETTINGS, type ChineseTitlesSettings } from "../../shared/titles/settings";
 import { titleCatalogRpc } from "../../shared/titles/rpc";
 

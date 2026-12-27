@@ -84,6 +84,10 @@ Paseo 的插件设置按**插件 ID** 分目录存放（`plugin-settings/<插件
 
 宿主机资源：侧栏底部一行显示 daemon 所在主机的 CPU、内存、硬盘与网速，点击看采样详情。栏内用可见标签「CPU / 内存 / 硬盘」加百分比与短进度条；窄宽度先收进度条、再收标签，百分比始终保留，网速只在标签和进度条都放得下时出现。详情弹窗的硬盘卡仍用「系统盘」等明确术语。数据来自 daemon 本机的 `/proc`、`os` 与 `statfs`，不外传主机地址；无客户端请求约 30 秒后停止采样。
 
+### 字体
+
+工具箱自绘界面（设置页、用量面板、标题面板、宿主资源侧栏与详情）使用本地字体栈，只作用于本插件自绘文本，不覆盖宿主或其他插件；由宿主绘制的输入框旁用量胶囊文字（如 `button.label`）沿用宿主字体，插件只改自绘文本。英文字母限定为 `U+002D,U+002F,U+0041-005A,U+0061-007A`（数字不在此范围），JetBrains Mono 变量 woff2 以 base64 内嵌于 `client/fonts/jetbrains-mono-data.ts`（不再保留独立 `.woff2` 文件），完整 SIL OFL 1.1 见 `client/fonts/JETBRAINS-MONO-OFL.txt`；`@font-face` 与文本栈统一使用本插件私有家族名 `PaseoAgentToolsLatin`，不占用公开的 `JetBrains Mono` 家族名。中文回退到系统 `Microsoft YaHei`（不随包分发，缺失回退 Segoe UI / PingFang SC / 系统无衬线）；独立数字走无衬线字体，Web 通过默认 `fontVariant: ["tabular-nums"]` 呈等宽数字，调用方传入样式可覆盖。Web 仅在客户端入口挂载与卸载本插件自有的 `@font-face` 样式表（不注入远程链接、不改宿主全局字体）；原生端不使用该字体栈，样式原样透传并沿用系统字体。`client/web.ts` 原有的 Chat Polish 胶囊样式匹配保持不变。
+
 ## 兼容与自验
 
 - 目标与类型检查：Paseo **0.22.4**（`@getpaseo/client`、`@getpaseo/plugin`、`@getpaseo/protocol` 均为 0.22.4，`zod` 4.6.7）。运行下限仍由 manifest 保持 `>=0.17.3`，已在官方 0.17.3 与 0.22.4 daemon 上做真实入口回归：三项都用 `registerSettings`、`addHook`、`defineSubscription` 与原生设置组件。

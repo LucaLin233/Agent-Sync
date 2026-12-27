@@ -15,11 +15,15 @@ const SOURCE_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const RN_STUB = `
 import React from "react";
 const host = (name) => (props) => React.createElement(name, props, props.children);
+const flat = (style) => Array.isArray(style)
+  ? style.reduce((merged, item) => ({ ...merged, ...flat(item) }), {})
+  : (style ?? {});
 export const View = host("View");
-export const Text = host("Text");
+export const Text = (props) => React.createElement("Text", { ...props, style: flat(props.style) }, props.children);
 export const Pressable = host("Pressable");
-export const TextInput = host("TextInput");
+export const TextInput = (props) => React.createElement("TextInput", { ...props, style: flat(props.style) }, props.children);
 export const ScrollView = host("ScrollView");
+export const Platform = { get OS() { return globalThis.__FONT_TEST_OS__ ?? "web"; } };
 export function useWindowDimensions() { return { width: 390, height: 844 }; }
 `;
 
@@ -52,6 +56,9 @@ const FILES = [
   "client/save.ts",
   "shared/metadata.ts",
   "shared/settings.ts",
+  "client/fonts/text.tsx",
+  "client/fonts/index.ts",
+  "client/fonts/jetbrains-mono-data.ts",
 ];
 
 export async function loadSettings(sourceRoot = SOURCE_ROOT) {

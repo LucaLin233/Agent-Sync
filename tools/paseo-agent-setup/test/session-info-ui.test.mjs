@@ -16,10 +16,17 @@ const REPO = fileURLToPath(new URL("..", import.meta.url));
 const RN_STUB = `
 import React from "react";
 const host = (name) => (props) => React.createElement(name, props, props.children);
+// Real RN merges a style array before painting; flatten it here so tests assert
+// the effective style, while fonts.test.mjs checks the array order itself.
+const flat = (style) => Array.isArray(style)
+  ? style.reduce((merged, item) => ({ ...merged, ...flat(item) }), {})
+  : (style ?? {});
 export const View = host("View");
-export const Text = host("Text");
+export const Text = (props) => React.createElement("Text", { ...props, style: flat(props.style) }, props.children);
 export const Pressable = host("Pressable");
 export const ScrollView = host("ScrollView");
+export const TextInput = (props) => React.createElement("TextInput", { ...props, style: flat(props.style) }, props.children);
+export const Platform = { get OS() { return globalThis.__SESSION_INFO_UI__?.platformOS ?? "web"; } };
 export function useWindowDimensions() { return { width: globalThis.__SESSION_INFO_UI__?.width ?? 960, height: 844 }; }
 `;
 
@@ -51,6 +58,9 @@ export function useToast() { return { show() {}, error() {} }; }
 const FILES = [
   "client/session-info.tsx",
   "shared/session-info.ts",
+  "client/fonts/text.tsx",
+  "client/fonts/index.ts",
+  "client/fonts/jetbrains-mono-data.ts",
 ];
 
 const DARK = {
@@ -1342,7 +1352,7 @@ test("徽标与统计：技能数字徽标区分零值/失败，MCP/工具按适
 });
 
 test("入口同时注册设置页、会话信息胶囊与原生标签页，清理函数全部调用", async (t) => {
-  const { module } = await loadModule(t, "index.client.tsx", ["index.client.tsx", "client/session-info.tsx", "shared/session-info.ts", "client/settings.tsx", "client/save.ts", "shared/metadata.ts", "shared/settings.ts"]);
+  const { module } = await loadModule(t, "index.client.tsx", ["index.client.tsx", "client/session-info.tsx", "shared/session-info.ts", "client/settings.tsx", "client/save.ts", "shared/metadata.ts", "shared/settings.ts", "client/web.ts"]);
   const removed = [];
   const client = {
     addSettingsScreen: (item) => { removed.push("settings:" + item.id); return () => removed.push("stop-settings"); },
@@ -1360,3 +1370,32 @@ test("入口同时注册设置页、会话信息胶囊与原生标签页，清�
   cleanup();
   assert.deepEqual(removed.slice(3).sort(), ["stop-panel", "stop-pill", "stop-settings"]);
   });
+
+test("组件实际渲染应用插件私有字体栈，原生平台不注入字体覆盖", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const props = {
+    ...DEFAULT_PROPS, params: { agentId: "agent_1" }, revision: 1,
+    tab: { id: "tab_1", state: undefined, setState() {}, setModified() {}, setTitle() {} },
+  };
+  const { renderer, act } = await mountPanel(module.SessionInfoNativePanel, props, async () => sampleInfo());
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const webTexts = renderer.root.findAll((node) => node.type === "Text");
+  assert.ok(webTexts.length > 0, "会话信息渲染出真实文本节点");
+  for (const node of webTexts) {
+    assert.match(String(node.props.style.fontFamily), /^"PaseoAgentSetupLatin",/, "Web 使用插件私有字体栈");
+    assert.deepEqual(node.props.style.fontVariant, ["tabular-nums"], "Web 默认等宽数字");
+  }
+  globalThis.__SESSION_INFO_UI__.platformOS = "ios";
+  await act(async () => {
+    const React = await import("react");
+    renderer.update(React.createElement(module.SessionInfoNativePanel, props));
+  });
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const nativeTexts = renderer.root.findAll((node) => node.type === "Text");
+  assert.ok(nativeTexts.length > 0);
+  for (const node of nativeTexts) {
+    assert.equal(node.props.style.fontFamily, undefined, "原生回退不覆盖系统字体");
+    assert.equal(node.props.style.fontVariant, undefined, "原生不注入默认 fontVariant");
+  }
+  globalThis.__SESSION_INFO_UI__.platformOS = "web";
+});
