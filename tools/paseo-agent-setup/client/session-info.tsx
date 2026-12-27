@@ -38,6 +38,7 @@ type Palette = {
 
 type Sizes = {
   title: number;
+  cardTitle: number;
   body: number;
   status: number;
   label: number;
@@ -45,7 +46,6 @@ type Sizes = {
   note: number;
   count: number;
   percent: number;
-  alertTitle: number;
 };
 
 function parseRgb(color: string): [number, number, number] | null {
@@ -116,18 +116,17 @@ function makePalette(theme: Theme): Palette {
   };
 }
 
-function makeSizes(width: number, compact: boolean): Sizes {
-  const phone = compact || width <= 700;
+function makeSizes(): Sizes {
   return {
-    title: 22,
-    body: phone ? 18 : 19,
-    status: 17,
-    label: 15,
+    title: 20,
+    cardTitle: 18,
+    body: 16,
+    status: 14,
+    label: 14,
     meta: 14,
-    note: 15,
-    count: 17,
-    percent: phone ? 34 : 40,
-    alertTitle: 22,
+    note: 14,
+    count: 16,
+    percent: 30,
   };
 }
 
@@ -200,7 +199,7 @@ function StatusBox({
   active,
   palette,
   size,
-  minWidth = 92,
+  minWidth = 80,
   shrink = false,
   testID,
 }: {
@@ -226,8 +225,8 @@ function StatusBox({
         gap: 5,
         minWidth,
         maxWidth: "100%",
-        paddingHorizontal: 8,
-        paddingVertical: 4,
+        paddingHorizontal: 7,
+        paddingVertical: 3,
         borderRadius: 6,
         borderWidth: 1,
         borderColor: border,
@@ -235,7 +234,7 @@ function StatusBox({
         flexShrink: shrink ? 1 : 0,
       }}
     >
-      <Icon name={active ? "Check" : "Minus"} size={14} color={color} />
+      <Icon name={active ? "Check" : "Minus"} size={13} color={color} />
       <Text style={{ color, fontSize: size, fontWeight: "600", fontFamily: "monospace", flexShrink: 1 }}>{label}</Text>
     </View>
   );
@@ -296,7 +295,7 @@ function PanelCard({
         borderColor: palette.line,
         borderWidth: 1,
         borderRadius: 12,
-        padding: 18,
+        padding: 16,
         gap: 8,
         minWidth: 0,
         maxWidth: "100%",
@@ -307,8 +306,8 @@ function PanelCard({
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 9, minWidth: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 9, flex: 1, minWidth: 0 }}>
-          {icon ? <Icon name={icon} size={20} color={iconColor ?? palette.blue} /> : null}
-          <Text style={{ color: palette.ink, fontSize: sizes.title, fontWeight: "600", flexShrink: 1, minWidth: 0 }}>
+          {icon ? <Icon name={icon} size={18} color={iconColor ?? palette.blue} /> : null}
+          <Text style={{ color: palette.ink, fontSize: sizes.cardTitle, fontWeight: "600", flexShrink: 1, minWidth: 0 }}>
             {title}
           </Text>
         </View>
@@ -369,14 +368,14 @@ function Alerts({ alerts, palette, sizes }: { alerts: Alert[]; palette: Palette;
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Icon name="AlertTriangle" size={18} color={palette.warning} />
-        <Text style={{ color: palette.ink, fontSize: sizes.alertTitle, fontWeight: "600" }}>需要留意</Text>
+        <Icon name="AlertTriangle" size={17} color={palette.warning} />
+        <Text style={{ color: palette.ink, fontSize: sizes.cardTitle, fontWeight: "600" }}>需要留意</Text>
       </View>
       {alerts.map((alert, index) => {
         const color = toneColor(palette, alert.severity === "error" ? "danger" : "warning");
         return (
           <View key={alert.title + String(index)} style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, minWidth: 0 }}>
-            <View style={{ width: 8, height: 8, borderRadius: 4, marginTop: 7, backgroundColor: color, flexShrink: 0 }} />
+            <View style={{ width: 7, height: 7, borderRadius: 4, marginTop: 6, backgroundColor: color, flexShrink: 0 }} />
             <Text
               accessibilityRole="alert"
               style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "600", flex: 1, minWidth: 0 }}
@@ -507,7 +506,7 @@ function InfoFieldView({
     return (
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", minWidth: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 7, flexShrink: 0 }}>
-          <Icon name={field.icon} size={16} color={palette.blue} />
+          <Icon name={field.icon} size={15} color={palette.blue} />
           <Text style={{ color: palette.muted, fontSize: sizes.label }}>{field.label}</Text>
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 8, flexShrink: 1, minWidth: 0 }}>
@@ -519,7 +518,7 @@ function InfoFieldView({
   return (
     <View style={{ flex: field.weight, gap: 6, minWidth: 0 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-        <Icon name={field.icon} size={17} color={palette.blue} />
+        <Icon name={field.icon} size={15} color={palette.blue} />
         <Text style={{ color: palette.muted, fontSize: sizes.label }}>{field.label}</Text>
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, minWidth: 0 }}>
@@ -584,7 +583,7 @@ function OverviewCard({
       label: "状态",
       icon: "Activity",
       weight: 0.75,
-      value: <Text style={{ color: palette.ink, fontSize: sizes.status, fontWeight: "500" }}>{statusValue}</Text>,
+      value: <Text style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "500" }}>{statusValue}</Text>,
     },
     {
       key: "directory",
@@ -629,15 +628,15 @@ function OverviewCard({
       style={{
         borderTopWidth: 1,
         borderTopColor: palette.line,
-        marginTop: 14,
-        paddingTop: 14,
-        gap: 10,
+        marginTop: 12,
+        paddingTop: 12,
+        gap: 8,
       }}
     >
       {usageHorizontal ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 20, minWidth: 0 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 16, minWidth: 0 }}>
           <Text style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "600" }}>上下文</Text>
-          <Text testID="context-tokens" style={{ color: palette.muted, fontSize: 16, flexShrink: 1, minWidth: 0 }}>
+          <Text testID="context-tokens" style={{ color: palette.muted, fontSize: sizes.meta, flexShrink: 1, minWidth: 0 }}>
             {tokensText}
           </Text>
           {hasMax && percent !== null ? <ProgressBar percent={percent} palette={palette} platform={platform} /> : null}
@@ -656,12 +655,12 @@ function OverviewCard({
             </Text>
           </View>
           <ProgressBar percent={percent} palette={palette} platform={platform} />
-          <Text testID="context-tokens" style={{ color: palette.muted, fontSize: 16 }}>{tokensText}</Text>
+          <Text testID="context-tokens" style={{ color: palette.muted, fontSize: sizes.meta }}>{tokensText}</Text>
         </View>
       ) : (
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
           <Text style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "600" }}>上下文</Text>
-          <Text testID="context-tokens" style={{ color: palette.muted, fontSize: 16 }}>{tokensText}</Text>
+          <Text testID="context-tokens" style={{ color: palette.muted, fontSize: sizes.meta }}>{tokensText}</Text>
         </View>
       )}
     </View>
@@ -675,17 +674,17 @@ function OverviewCard({
         borderColor: palette.line,
         borderWidth: 1,
         borderRadius: 12,
-        padding: compact || width < 560 ? 18 : 22,
-        gap: 14,
+        padding: compact || width < 560 ? 16 : 18,
+        gap: 12,
         minWidth: 0,
         maxWidth: "100%",
       }}
     >
       {mode === "wide" ? (
-        <View testID="overview-fields" style={{ flexDirection: "row", alignItems: "flex-start", gap: 18 }}>
+        <View testID="overview-fields" style={{ flexDirection: "row", alignItems: "flex-start", gap: 16 }}>
           {fields.map((field, index) => (
             <View key={field.key} style={{ flex: field.weight, flexDirection: "row", minWidth: 0 }}>
-              {index > 0 ? <View style={{ width: 1, alignSelf: "stretch", backgroundColor: palette.line, marginRight: 18 }} /> : null}
+              {index > 0 ? <View style={{ width: 1, alignSelf: "stretch", backgroundColor: palette.line, marginRight: 16 }} /> : null}
               <View style={{ flex: 1, minWidth: 0 }}>
                 <InfoFieldView field={field} inline={false} palette={palette} sizes={sizes} />
               </View>
@@ -693,15 +692,15 @@ function OverviewCard({
           ))}
         </View>
       ) : mode === "medium" ? (
-        <View testID="overview-fields" style={{ flexDirection: "column", gap: 16 }}>
-          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 16 }}>
+        <View testID="overview-fields" style={{ flexDirection: "column", gap: 12 }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
             {fields.slice(0, 2).map((field) => (
               <View key={field.key} style={{ flex: field.weight, minWidth: 0 }}>
                 <InfoFieldView field={field} inline={false} palette={palette} sizes={sizes} />
               </View>
             ))}
           </View>
-          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 16 }}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
             {fields.slice(2).map((field) => (
               <View key={field.key} style={{ flex: field.weight, minWidth: 0 }}>
                 <InfoFieldView field={field} inline={false} palette={palette} sizes={sizes} />
@@ -710,7 +709,7 @@ function OverviewCard({
           </View>
         </View>
       ) : (
-        <View testID="overview-fields" style={{ flexDirection: "column", gap: 12 }}>
+        <View testID="overview-fields" style={{ flexDirection: "column", gap: 10 }}>
           {fields.map((field) => (
             <InfoFieldView key={field.key} field={field} inline palette={palette} sizes={sizes} />
           ))}
@@ -755,7 +754,7 @@ function SkillsCard({
       style={wide ? { flexGrow: 3, flexShrink: 1, flexBasis: 0, minWidth: 0 } : { width: "100%", minWidth: 0 }}
     >
       {live.ok && names.length > 0 ? (
-        <View testID="skills-grid" style={{ flexDirection: "row", alignItems: "flex-start", gap: twoColumns ? 24 : 0, marginTop: 4, minWidth: 0 }}>
+        <View testID="skills-grid" style={{ flexDirection: "row", alignItems: "flex-start", gap: twoColumns ? 20 : 0, marginTop: 4, minWidth: 0 }}>
           {columns.map((column, columnIndex) => (
             <View key={columnIndex} testID={"skills-column-" + String(columnIndex)} style={{ flex: 1, minWidth: 0, gap: 2 }}>
               {column.map((skill, rowIndex) => {
@@ -764,11 +763,11 @@ function SkillsCard({
                   <View
                     key={skill.name + "-" + String(index)}
                     testID={"skill-row-" + String(index + 1)}
-                    style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 42, minWidth: 0, paddingVertical: 2 }}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 36, minWidth: 0, paddingVertical: 2 }}
                   >
                     <View style={{
-                      width: 32,
-                      height: 32,
+                      width: 26,
+                      height: 26,
                       borderRadius: 6,
                       backgroundColor: withAlpha(palette.blue, palette.dark ? 0.12 : 0.10),
                       alignItems: "center",
@@ -863,8 +862,8 @@ function McpCard({
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 12,
-                  paddingVertical: 10,
+                  gap: 10,
+                  paddingVertical: 8,
                   borderTopWidth: index === 0 ? 0 : 1,
                   borderTopColor: palette.line,
                   minWidth: 0,
@@ -873,18 +872,18 @@ function McpCard({
                 <View
                   testID={"mcp-icon-" + String(index)}
                   style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 8,
+                    width: 30,
+                    height: 30,
+                    borderRadius: 7,
                     alignItems: "center",
                     justifyContent: "center",
                     backgroundColor: withAlpha(meta.color, palette.dark ? 0.12 : 0.10),
                     flexShrink: 0,
                   }}
                 >
-                  <Icon name={meta.icon} size={19} color={meta.color} />
+                  <Icon name={meta.icon} size={17} color={meta.color} />
                 </View>
-                <Text style={{ flex: 1, minWidth: 0, color: palette.ink, fontSize: sizes.body, fontWeight: "600", flexShrink: 1 }}>
+                <Text style={{ flex: 1, minWidth: 0, color: palette.ink, fontSize: sizes.body, fontWeight: "500", flexShrink: 1 }}>
                   {meta.label}
                 </Text>
                 <StatusBox
@@ -993,8 +992,8 @@ function ToolsCard({
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
-                  gap: 12,
-                  paddingVertical: 10,
+                  gap: 10,
+                  paddingVertical: 8,
                   borderTopWidth: index === 0 ? 0 : 1,
                   borderTopColor: palette.line,
                   minWidth: 0,
@@ -1034,7 +1033,7 @@ function SessionInfoBody({
   platform?: "ios" | "android" | "web";
 }) {
   const palette = useMemo(() => makePalette(theme), [theme]);
-  const sizes = useMemo(() => makeSizes(width, compact), [width, compact]);
+  const sizes = useMemo(makeSizes, []);
   const alerts = useMemo(() => buildAlerts(info), [info]);
   const provider = info.agent.ok ? info.agent.provider : null;
   const wide = !compact && width >= 900;
@@ -1096,7 +1095,7 @@ function SessionInfoView({
   const palette = useMemo(() => makePalette(theme), [theme]);
   const effectiveWidth = contentWidth ?? windowWidth;
   const compact = layout.compact;
-  const sizes = useMemo(() => makeSizes(effectiveWidth, compact), [effectiveWidth, compact]);
+  const sizes = useMemo(makeSizes, []);
 
   const requestSeq = useRef(0);
   const load = useCallback(async () => {
@@ -1147,14 +1146,14 @@ function SessionInfoView({
           style={{
             alignSelf: "flex-start",
             paddingHorizontal: 12,
-            paddingVertical: 7,
+            paddingVertical: 8,
             borderRadius: 8,
             borderWidth: 1,
             borderColor: palette.line,
             backgroundColor: palette.raised,
           }}
         >
-          <Text style={{ color: palette.ink, fontSize: 15, fontWeight: "600" }}>{loading ? "读取中…" : "重试"}</Text>
+          <Text style={{ color: palette.ink, fontSize: sizes.label, fontWeight: "600" }}>{loading ? "读取中…" : "重试"}</Text>
         </Pressable>
       </PanelCard>
     );
@@ -1196,15 +1195,15 @@ function SessionInfoView({
                 alignItems: "center",
                 gap: 6,
                 paddingHorizontal: 12,
-                paddingVertical: 7,
+                paddingVertical: 8,
                 borderRadius: 8,
                 backgroundColor: palette.raised,
                 borderWidth: 1,
                 borderColor: palette.line,
               }}
             >
-              <Icon name="RefreshCw" size={16} color={palette.accent} />
-              <Text style={{ color: palette.ink, fontSize: 15 }}>{loading ? "读取中…" : "刷新"}</Text>
+              <Icon name="RefreshCw" size={15} color={palette.accent} />
+              <Text style={{ color: palette.ink, fontSize: sizes.label }}>{loading ? "读取中…" : "刷新"}</Text>
             </Pressable>
             {onClose ? (
               <Pressable
@@ -1213,14 +1212,14 @@ function SessionInfoView({
                 onPress={onClose}
                 style={{
                   paddingHorizontal: 12,
-                  paddingVertical: 7,
+                  paddingVertical: 8,
                   borderRadius: 8,
                   backgroundColor: palette.raised,
                   borderWidth: 1,
                   borderColor: palette.line,
                 }}
               >
-                <Text style={{ color: palette.ink, fontSize: 15 }}>关闭</Text>
+                <Text style={{ color: palette.ink, fontSize: sizes.label }}>关闭</Text>
               </Pressable>
             ) : null}
           </View>
