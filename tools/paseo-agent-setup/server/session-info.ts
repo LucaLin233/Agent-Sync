@@ -15,6 +15,7 @@ import type { PaseoApi } from "@getpaseo/client";
 import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { ConfigError } from "./config";
 import type { AppliedMcpServer } from "./mcp";
+import type { DeployedRoleHistory } from "./config";
 import { providerGatewayFor, roleSources, wrapperPrompt, PROFILE_PREFIX, type RoleKey } from "./roles";
 import { listSkills, readImportedSkills, type SkillEntry } from "./shared";
 import type { PromptMatch, PromptSummary, SessionInfo } from "../shared/session-info";
@@ -46,6 +47,8 @@ export interface SessionInfoSettingsContext {
 
 export interface SessionInfoContext {
   checkout: string;
+  /** 只来自受信配置的“已确认部署过”的历史角色正文；缺省时旧会话只按当前部署判不一致。 */
+  deployedRoleHistory?: DeployedRoleHistory;
   skills: {
     enabled: boolean;
     managedRoot: string;
@@ -490,6 +493,10 @@ export async function collectSessionInfo(
   let promptNote = "";
   let profileMatch: SessionInfo["prompt"]["profile"] = null;
 
+  const historyFor = (key: RoleKey): string | null => {
+    const body = context.deployedRoleHistory?.[key];
+    return typeof body === "string" && body.trim().length > 0 ? body : null;
+  };
   const findProfile = (provider: string | null, key: RoleKey): ConfigProfile | null => {
     if (!provider) return null;
     const gateway = providerGatewayFor(provider);
@@ -504,15 +511,21 @@ export async function collectSessionInfo(
     const profile = findProfile(agentSnapshot?.provider ?? null, source.key);
     if (!profile || profile.prompt === null) return;
     // 保存的受管 Profile 始终按声明包装全文比较；持久化会话才允许正式 SDK 纯角色正文。
+    const profileResult = comparePrompt(profile.prompt, source.wrapper);
     profileMatch = {
       id: profile.id,
       name: profile.name,
       provider: profile.provider,
       model: profile.model,
       modeId: profile.modeId,
-      match: comparePrompt(profile.prompt, source.wrapper),
+      // Profile 始终只与当前部署 wrapper 比较；历史证据只影响持久化会话。
+      match: profileResult === "older" ? "mismatch" : profileResult,
       systemPromptLength: profile.prompt.length,
     };
+  };
+  const historicalMatch = (actual: string, expected: string): boolean => {
+    const result = comparePrompt(actual, expected);
+    return result === "exact" || result === "trimmed";
   };
 
   if (!agentRes.ok || !agentSnapshot) {
@@ -568,11 +581,20 @@ export async function collectSessionInfo(
       roleMatch = comparePrompt(persistedPrompt, source.wrapper);
       roleMatchSource = roleMatch === "exact" || roleMatch === "trimmed" ? "wrapped" : "none";
       compareProfile(source);
+      if (roleMatch === "mismatch") {
+        const historyBody = historyFor(wrapper.roleKey);
+        if (historyBody && historicalMatch(persistedPrompt, wrapperPrompt(wrapper.roleName, historyBody))) {
+          roleMatch = "older";
+          roleMatchSource = "history";
+        }
+      }
       promptNote = roleMatch === "exact"
         ? "保存的角色提示词与当前部署逐字节一致。"
         : roleMatch === "trimmed"
           ? "保存的角色提示词与当前部署匹配（仅首尾空白不同，内部字节未改变）。"
-          : "保存的角色提示词与当前部署不一致。";
+          : roleMatch === "older"
+            ? "保存的角色提示词与已确认部署的历史版本一致，当前部署已更新。"
+            : "保存的角色提示词与当前部署不一致。";
     }
   } else if (wrapper?.kind === "unknown") {
     promptOk = true;
@@ -592,30 +614,16 @@ export async function collectSessionInfo(
     const exact = sourceRead.sources.filter((item) => persistedPrompt === item.body);
     const trimmed = sourceRead.sources.filter((item) => persistedPrompt.trim() === item.body.trim());
     const matches = exact.length > 0 ? exact : trimmed;
-    const ambiguous = matches.length > 1 || (matches.length === 1 && sourceRead.missing.length > 0);
-    if (matches.length === 0) {
-      if (sourceRead.missing.length > 0) {
-        // 部分角色源缺失时不能把无匹配直接当普通会话。
-        promptOk = false;
-        promptError = "role_sources_unavailable";
-        roleMatch = "unverified";
-        sourceForm = "unknown";
-        roleMatchSource = "none";
-        promptNote = "部分部署角色源不可读，无法确认是否使用受管角色。";
-      } else {
-        promptOk = true;
-        roleMatch = "missing";
-        sourceForm = "unknown";
-        roleMatchSource = "none";
-        promptNote = "未找到受管角色匹配（可能是普通会话）。";
-      }
-    } else if (ambiguous) {
+    // 不同角色 trim 后重合时必须保守，即使其中恰好一个逐字节相等也不能用 exact 盖过歧义。
+    const ambiguous = matches.length > 1
+      || (matches.length === 1 && (trimmed.length > 1 || sourceRead.missing.length > 0));
+    if (matches.length > 0 && ambiguous) {
       promptOk = true;
       roleMatch = "unverified";
       sourceForm = "bare";
       roleMatchSource = "ambiguous";
       promptNote = "多个角色正文相同或角色源不完整，无法唯一识别角色。";
-    } else {
+    } else if (matches.length === 1) {
       const source = matches[0];
       roleKey = source.key;
       roleName = source.name;
@@ -628,6 +636,59 @@ export async function collectSessionInfo(
       promptNote = roleMatch === "exact"
         ? "保存的角色提示词与当前部署逐字节一致（纯角色正文，未写入声明）。"
         : "保存的角色提示词与当前部署匹配（仅首尾空白不同，纯角色正文，未写入声明，内部字节未改变）。";
+    } else if (sourceRead.missing.length > 0) {
+      // 部分角色源缺失时不能把无匹配直接当普通会话。
+      promptOk = false;
+      promptError = "role_sources_unavailable";
+      roleMatch = "unverified";
+      sourceForm = "unknown";
+      roleMatchSource = "none";
+      promptNote = "部分部署角色源不可读，无法确认是否使用受管角色。";
+    } else {
+      // 当前部署无匹配后，才核对受信配置中已确认部署过的历史原文；任意 Git 历史不算证据。
+      const historyEntries = (Object.keys(roleSources) as RoleKey[]).flatMap((key) => {
+        const oldBody = historyFor(key);
+        return oldBody ? [{ key, name: roleSources[key][0], oldBody }] : [];
+      });
+      const oldExact = historyEntries.filter((item) => persistedPrompt === item.oldBody);
+      const oldTrimmed = historyEntries.filter((item) => persistedPrompt.trim() === item.oldBody.trim());
+      const oldCandidates = oldExact.length > 0 ? oldExact : oldTrimmed;
+      const oldAmbiguous = oldCandidates.length > 1
+        || (oldCandidates.length === 1 && oldTrimmed.length > 1);
+      if (oldAmbiguous) {
+        promptOk = true;
+        roleMatch = "unverified";
+        sourceForm = "bare";
+        roleMatchSource = "ambiguous";
+        promptNote = "多个角色历史正文相同，无法唯一识别角色。";
+      } else if (oldCandidates.length === 1) {
+        const found = oldCandidates[0];
+        const source = sourceRead.sources.find((item) => item.key === found.key);
+        if (source) {
+          roleKey = source.key;
+          roleName = source.name;
+          sourceFile = source.file;
+          sourceLength = source.body.length;
+          roleMatch = "older";
+          sourceForm = "bare";
+          roleMatchSource = "history";
+          compareProfile(source);
+          promptNote = "保存的角色提示词与已确认部署的历史版本一致（纯角色正文，未写入声明），当前部署已更新。";
+        } else {
+          promptOk = false;
+          promptError = "role_sources_unavailable";
+          roleMatch = "unverified";
+          sourceForm = "bare";
+          roleMatchSource = "none";
+          promptNote = "历史角色正文可匹配，但当前部署角色源不可读，暂无法确认版本。";
+        }
+      } else {
+        promptOk = true;
+        roleMatch = "missing";
+        sourceForm = "unknown";
+        roleMatchSource = "none";
+        promptNote = "未找到受管角色匹配（可能是普通会话）。";
+      }
     }
   }
 

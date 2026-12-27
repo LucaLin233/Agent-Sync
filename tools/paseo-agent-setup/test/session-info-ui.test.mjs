@@ -25,6 +25,7 @@ export function useWindowDimensions() { return { width: 390, height: 844 }; }
 
 const CLIENT_STUB = `
 export function useRpc(contract) { return globalThis.__SESSION_INFO_UI__.rpcs[contract.name]; }
+export function useWorkspaceLayout() { return globalThis.__SESSION_INFO_UI__.workspaceLayout; }
 export function useSettings() { return { status: "loading" }; }
 `;
 
@@ -217,26 +218,79 @@ const DEFAULT_PROPS = {
   navigation: {}, close: () => {}, openScreen: () => {},
 };
 
-test("胶囊渲染 ComposerPill，点击把面板组件交给 openPopover", async (t) => {
+test("胶囊：桌面宽屏打开/复用原生独立标签页；紧凑窄屏保留宿主底部面板", async (t) => {
   const { module } = await loadModule(t, "client/session-info.tsx");
   const React = await import("react");
   const { create, act } = await import("react-test-renderer");
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const calls = [];
+  globalThis.__SESSION_INFO_UI__ = {
+    rpcs: {},
+    workspaceLayout: { open: (target, options) => { calls.push({ target, options }); } },
+  };
   let opened = null;
-  let renderer;
+  const render = async (layout) => {
+    let renderer;
+    await act(async () => {
+      renderer = create(React.createElement(module.SessionInfoPill, {
+        workspaceId: "wks_1", agentId: "agent_1", theme: DARK, layout,
+        host: { id: "local", label: "本机" }, navigation: {}, openScreen: () => {},
+        openPopover: (Content) => { opened = Content; },
+      }));
+    });
+    const pills = renderer.root.findAll((node) => node.type === "Pressable");
+    assert.equal(pills.length, 1);
+    assert.equal(pills[0].props.label, "会话信息");
+    assert.equal(pills[0].props.icon, "Info");
+    await act(async () => { await pills[0].props.onPress(); });
+  };
+  await render({ compact: false, platform: "web" });
+  assert.equal(opened, null, "桌面宽屏不打开 popover");
+  assert.deepEqual(calls, [{ target: { panelId: "current-session-info", params: { agentId: "agent_1" } }, options: { intent: "reveal" } }]);
+  // 重复点击仍用 reveal 复用并聚焦同一标签，不创建新标签或 AI 会话。
+  await render({ compact: false, platform: "web" });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].options.intent, "reveal");
+  await render({ compact: true, platform: "ios" });
+  assert.equal(opened, module.SessionInfoPanel, "紧凑窄屏保持宿主底部弹层");
+  assert.equal(calls.length, 2);
+  // 宽屏 ios/android 与窄 web 也使用 popover（宿主底部面板）。
+  opened = null;
+  await render({ compact: false, platform: "ios" });
+  assert.equal(opened, module.SessionInfoPanel, "宽屏 iOS 也走 popover");
+  await render({ compact: false, platform: "android" });
+  assert.equal(opened, module.SessionInfoPanel, "宽屏 Android 也走 popover");
+  await render({ compact: true, platform: "web" });
+  assert.equal(opened, module.SessionInfoPanel, "窄 Web 走 popover");
+  assert.equal(calls.length, 2, "popover 分支不得打开原生标签");
+  });
+
+test("原生独立标签页从 params.agentId 读取会话、无关闭按钮，revision 变化会重新读取", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  let calls = 0;
+  const { renderer, act } = await mountPanel(module.SessionInfoNativePanel, {
+    ...DEFAULT_PROPS, params: { agentId: "agent_1" }, revision: 1,
+    tab: { id: "tab_1", state: undefined, setState() {}, setModified() {}, setTitle() {} },
+  }, async (input) => {
+    calls += 1;
+    assert.deepEqual(input, { agentId: "agent_1" });
+    return sampleInfo();
+  });
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(calls, 1);
+  const text = textOf(renderer.root);
+  assert.ok(text.includes("角色提示词"));
+  assert.equal(renderer.root.findAll((node) => node.type === "Pressable"
+    && node.props.accessibilityLabel === "关闭会话信息").length, 0, "原生标签页不显示 popover 关闭按钮");
   await act(async () => {
-    renderer = create(React.createElement(module.SessionInfoPill, {
-      workspaceId: "wks_1", agentId: "agent_1", theme: DARK, layout: { compact: false, platform: "web" },
-      host: { id: "local", label: "本机" }, navigation: {}, openScreen: () => {},
-      openPopover: (Content) => { opened = Content; },
+    const React = await import("react");
+    renderer.update(React.createElement(module.SessionInfoNativePanel, {
+      ...DEFAULT_PROPS, params: { agentId: "agent_1" }, revision: 2,
+      tab: { id: "tab_1", state: undefined, setState() {}, setModified() {}, setTitle() {} },
     }));
   });
-  const pills = renderer.root.findAll((node) => node.type === "Pressable");
-  assert.equal(pills.length, 1);
-  assert.equal(pills[0].props.label, "会话信息");
-  assert.equal(pills[0].props.icon, "Info");
-  await act(async () => { await pills[0].props.onPress(); });
-  assert.equal(opened, module.SessionInfoPanel);
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(calls, 2, "宿主 reveal 递增 revision 时重新读取");
   });
 
 test("默认首屏按优先级展示卡片，不堆底层字段与专业术语（暗色主题，桌面 16DP）", async (t) => {
@@ -352,6 +406,49 @@ test("仅首尾空白差异的正常 trimmed 匹配按成功色『已匹配』�
   }
 });
 
+test("明确历史部署证据命中时黄标『会话版本较旧』；真错配/非部署反例红标『不一致』", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const base = sampleInfo();
+  const older = {
+    ...base,
+    prompt: { ...base.prompt, roleMatch: "older", roleMatchSource: "history",
+      note: "保存的角色提示词与已确认部署的历史版本一致，当前部署已更新。",
+      profile: { ...base.prompt.profile, match: "exact" } },
+  };
+  const mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => older);
+  await mounted.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const text = textOf(mounted.renderer.root);
+  assert.ok(text.includes("会话版本较旧"));
+  assert.equal(text.includes("需要留意"), false, "旧版本短徽标不应同时重复告警");
+  assert.equal(text.includes("角色提示词：会话版本较旧"), false, "告警区不重复角色提示词状态");
+  assert.equal(text.includes("保存的角色提示词与已确认部署的历史版本一致"), false, "旧版正文说明不重复首屏");
+  const promptCard = mounted.renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-prompt")[0];
+  assert.equal(promptCard.findAll((node) => node.type === "Text" && node.props.children === "会话版本较旧")
+    .some((node) => node.props.style?.color === DARK.colors.statusWarning), true, "较旧应为警告黄色");
+  assert.equal(promptCard.findAll((node) => node.type === "Text" && node.props.children === "会话版本较旧")
+    .some((node) => node.props.style?.color === DARK.colors.statusDanger), false);
+  const openDetails = mounted.renderer.root.findAll((node) => node.type === "Pressable"
+    && node.props.accessibilityLabel === "展开更多信息与技术细节");
+  await mounted.act(async () => { await openDetails[0].props.onPress(); });
+  assert.ok(textOf(mounted.renderer.root).includes("保存的角色提示词与已确认部署的历史版本一致"), "详情保留旧版本说明");
+
+  const mismatch = {
+    ...base,
+    prompt: { ...base.prompt, roleMatch: "mismatch", roleMatchSource: "none",
+      note: "保存的角色提示词与当前部署不一致。", profile: { ...base.prompt.profile, match: "mismatch" } },
+  };
+  const bad = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => mismatch);
+  await bad.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const badText = textOf(bad.renderer.root);
+  assert.ok(badText.includes("不一致"));
+  assert.equal(badText.includes("角色提示词：与当前部署不一致"), false, "角色卡片自身状态不重复生成告警");
+  assert.ok(badText.includes("保存的角色提示词与当前部署不一致。"), "错配说明仍在角色卡片正文呈现");
+  assert.equal(badText.includes("会话版本较旧"), false);
+  const badCard = bad.renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-prompt")[0];
+  assert.equal(badCard.findAll((node) => node.type === "Text" && node.props.children === "不一致")
+    .some((node) => node.props.style?.color === DARK.colors.statusDanger), true, "真错配应为红色");
+  });
+
 test("trimmed 之外的异常仍告警：正文不一致、Profile 不一致、声明错配、缺失/不可读/歧义", async (t) => {
   const { module } = await loadModule(t, "client/session-info.tsx");
   const base = sampleInfo();
@@ -367,10 +464,11 @@ test("trimmed 之外的异常仍告警：正文不一致、Profile 不一致、�
   let { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => mismatch);
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   let text = textOf(renderer.root);
-  assert.ok(text.includes("需要留意"));
-  assert.ok(text.includes("角色提示词：与当前部署不一致"));
-  assert.ok(text.includes("角色配置：与当前部署不一致"));
   assert.ok(text.includes("不一致"));
+  // 角色状态由 PromptCard 徽标承担；重复告警已去重。
+  assert.equal(text.includes("需要留意"), false);
+  assert.equal(text.includes("角色提示词：与当前部署不一致"), false);
+  assert.equal(text.includes("角色配置：与当前部署不一致"), false);
 
   const missing = {
     ...base,
@@ -380,7 +478,8 @@ test("trimmed 之外的异常仍告警：正文不一致、Profile 不一致、�
   ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => missing));
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   text = textOf(renderer.root);
-  assert.ok(text.includes("角色提示词：无法确认"));
+  assert.ok(text.includes("暂未验证"));
+  assert.equal(text.includes("角色提示词：无法确认"), false);
   assert.equal(text.includes("基本匹配"), false);
 
   const ambiguous = {
@@ -391,9 +490,9 @@ test("trimmed 之外的异常仍告警：正文不一致、Profile 不一致、�
   ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => ambiguous));
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   text = textOf(renderer.root);
-  assert.ok(text.includes("需要留意"));
-  assert.ok(text.includes("角色提示词：无法确认"));
-  assert.ok(text.includes("多个角色正文相同或角色源不完整"));
+  assert.equal(text.includes("需要留意"), false);
+  assert.equal(text.includes("角色提示词：无法确认"), false);
+  assert.ok(text.includes("多个角色正文相同或角色源不完整"), "角色说明仍在卡片正文保留");
 
   // 反向混合态：会话提示词仅首尾空白（trimmed），但 Profile 正文不一致，不能消警。
   const mixed = {
@@ -408,8 +507,8 @@ test("trimmed 之外的异常仍告警：正文不一致、Profile 不一致、�
   ({ renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => mixed));
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   text = textOf(renderer.root);
-  assert.ok(text.includes("需要留意"));
-  assert.ok(text.includes("角色配置：与当前部署不一致"));
+  assert.equal(text.includes("需要留意"), false);
+  assert.equal(text.includes("角色配置：与当前部署不一致"), false);
   assert.equal(text.includes("角色提示词：与当前部署不一致"), false);
   const mixedPromptCard = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "card-prompt")[0];
   assert.equal(
@@ -471,7 +570,7 @@ test("重要异常置顶，失败状态不显示确定性零/无", async (t) => 
   const text = textOf(renderer.root);
   assert.ok(text.includes("需要留意"), "异常分组应置顶");
   assert.ok(text.indexOf("需要留意") < text.indexOf("角色提示词"), "异常应排在其它卡片前");
-  assert.ok(text.includes("角色提示词：无法确认"));
+  assert.equal(text.includes("角色提示词：无法确认"), false, "PromptCard 自己显示无法确认");
   assert.ok(text.includes("会话基础：无法读取当前会话"));
   assert.ok(text.includes("技能：当前会话命令读取失败"));
   // 失败时不应出现确定性的“0 个技能命令”“0 个”等空结论。
@@ -567,6 +666,32 @@ test("紧凑窄屏/移动端 12DP 内边距、未捕获状态无确定性否定�
   assert.ok(text.includes("尚未捕获"));
   assert.ok(text.includes("不代表为空或未加载"));
   assert.ok(text.includes("注入未确认"));
+  });
+
+test("并发刷新旧 RPC 晚到不得覆盖新结果或错误", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const pending = [];
+  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, (input) => new Promise((resolve, reject) => {
+    pending.push({ input, resolve, reject });
+  }));
+  // 初始请求 p0 挂起，再加一轮刷新 p1、p2；逆序返回。
+  const refresh = renderer.root.findAll((node) => node.type === "Pressable"
+    && node.props.accessibilityLabel === "刷新会话信息")[0];
+  await act(async () => { await refresh.props.onPress(); });
+  await act(async () => { await refresh.props.onPress(); });
+  assert.equal(pending.length, 3);
+  const newer = { ...sampleInfo(), agent: { ...sampleInfo().agent, model: "newest" } };
+  await act(async () => { pending[2].resolve(newer); });
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.ok(textOf(renderer.root).includes("newest"));
+  // 更旧请求晚到成功、晚到失败都不能覆盖最新结果。
+  await act(async () => { pending[1].resolve({ ...sampleInfo(), agent: { ...sampleInfo().agent, model: "older" } }); });
+  await act(async () => { pending[0].reject(new Error("stale failure")); });
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const text = textOf(renderer.root);
+  assert.ok(text.includes("newest"));
+  assert.equal(text.includes("older"), false);
+  assert.equal(text.includes("暂时无法读取当前会话信息"), false);
   });
 
 test("错误状态以安全诊断与重试呈现；重试成功恢复内容", async (t) => {
@@ -1075,15 +1200,22 @@ test("真实链路：官方 API 输入 → 采集器 → schema → UI（两种 
   assert.equal(rows.some((row) => row.includes("本次未追加")), false, rows.join(" / "));
 });
 
-test("入口同时注册设置页与会话信息胶囊，清理函数全部调用", async (t) => {
+test("入口同时注册设置页、会话信息胶囊与原生标签页，清理函数全部调用", async (t) => {
   const { module } = await loadModule(t, "index.client.tsx", ["index.client.tsx", "client/session-info.tsx", "shared/session-info.ts", "client/settings.tsx", "client/save.ts", "shared/metadata.ts", "shared/settings.ts"]);
   const removed = [];
   const client = {
     addSettingsScreen: (item) => { removed.push("settings:" + item.id); return () => removed.push("stop-settings"); },
     addComposerPillItem: (item) => { removed.push("pill:" + item.id); return () => removed.push("stop-pill"); },
+    addAgentPanel: (item) => {
+      removed.push("panel:" + item.id + ":" + item.title + ":" + item.icon + ":" + item.minWidth + ":" + (item.Component?.name === "SessionInfoNativePanel"));
+      return () => removed.push("stop-panel");
+    },
   };
   const cleanup = module.default(client);
-  assert.deepEqual(removed, ["settings:paseo-agent-setup", "pill:current-session-info"]);
+  assert.deepEqual(removed, [
+    "settings:paseo-agent-setup", "pill:current-session-info",
+    "panel:current-session-info:当前会话信息:Info:320:true",
+  ]);
   cleanup();
-  assert.deepEqual(removed.slice(2).sort(), ["stop-pill", "stop-settings"]);
+  assert.deepEqual(removed.slice(3).sort(), ["stop-panel", "stop-pill", "stop-settings"]);
   });

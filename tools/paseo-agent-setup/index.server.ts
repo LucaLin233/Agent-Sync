@@ -23,7 +23,7 @@ export default function contribute(server: PluginServerContext) {
   if (!configured) {
     server.handle(setupMetadataRpc, () => emptyMetadata());
     server.handle(sessionInfoRpc, ({ agentId }, { paseo }) => collectSessionInfo(paseo, agentId, {
-      checkout: "", skills: null, mcpServers: [], tracker,
+      checkout: "", deployedRoleHistory: {}, skills: null, mcpServers: [], tracker,
       settings: { configured: false, available: false, error: null },
     }));
     const removeHook = server.addHook("agent.open.before", async ({ request }) => {
@@ -34,7 +34,7 @@ export default function contribute(server: PluginServerContext) {
     return () => { removeHook(); };
   }
 
-  const { config: base, checkout } = loadConfigWithCheckout(path);
+  const { config: base, checkout, deployedRoleHistory } = loadConfigWithCheckout(path);
   // 受信配置决定桥接脚本与所有认证目标；设置文档改不了它，所以桥接器只建一次。
   const bridges = createBridgeSockets(base.mcp.bridgeEntry);
 
@@ -84,6 +84,7 @@ export default function contribute(server: PluginServerContext) {
     const effective = config;
     return collectSessionInfo(paseo, agentId, {
       checkout,
+      deployedRoleHistory,
       skills: null,
       mcpServers: effective.mcp.servers.map((spec) => ({
         id: spec.id,
