@@ -402,7 +402,15 @@ test("Prism 首屏：横向概览、蓝青上下文条、双列技能、双配�
   assert.equal(renderer.root.findAll((node) => String(node.props.testID ?? "").startsWith("context-progress-step-")).length, 0, "Web 不再渲染分段节点");
   const percent = byTestID(renderer.root, "context-percent");
   assert.equal(textOf(percent), "9%");
-  assert.equal(percent.props.style.fontSize, 40, "宽屏百分比醒目");
+  assert.equal(percent.props.style.fontSize, 30, "用量百分比 30");
+  const cardTitle = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "技能")[0];
+  assert.equal(cardTitle.props.style.fontSize, 18, "卡片标题 18");
+  const bodyValue = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "编码实施")[0];
+  assert.equal(bodyValue.props.style.fontSize, 16, "正文 16");
+  const contextTokens = byTestID(renderer.root, "context-tokens");
+  assert.equal(contextTokens.props.style.fontSize, 14, "辅助标签 14");
+  assert.equal(summary.props.style.padding, 18, "宽屏概览内边距收紧到 18");
+  assert.equal(summary.props.style.gap, 12, "概览字段间距收紧到 12");
   const grid = cardOf(renderer.root, "card-grid");
   assert.equal(grid.props.style.flexDirection, "row", "宽屏技能与右侧配置并排");
   const skills = cardOf(renderer.root, "card-skills");
@@ -418,6 +426,13 @@ test("Prism 首屏：横向概览、蓝青上下文条、双列技能、双配�
   const mcpRow = rowOf(renderer.root, "mcp-row-", 0);
   assert.ok(rowHasIcon(mcpRow, "Box"), "OnlyBoxes 使用服务差异图标");
   assert.equal(rowStatusColor(mcpRow, "已启用"), DARK.colors.statusSuccess);
+  assert.equal(mcpRow.props.style.paddingVertical, 8, "配置行纵向内边距收紧到 8");
+  const mcpStatusText = mcpRow.findAll((node) => node.type === "Text" && node.props.children === "已启用")[0];
+  assert.equal(mcpStatusText.props.style.fontSize, 14, "状态徽标 14");
+  const mcpName = mcpRow.findAll((node) => node.type === "Text")[0];
+  assert.equal(mcpName.props.style.fontSize, 16, "MCP 名称 16");
+  assert.equal(mcpName.props.style.fontWeight, "500", "MCP 名称降低一级字重");
+  assert.equal(skills.props.style.padding, 16, "卡片内边距收紧到 16");
   const disabledRow = rowOf(renderer.root, "mcp-row-", 1);
   assert.ok(rowHasIcon(disabledRow, "Search"), "Exa 使用检索图标");
   assert.equal(rowStatusColor(disabledRow, "已停用"), DARK.colors.foregroundMuted, "正常停用不标黄");
@@ -462,13 +477,17 @@ test("390 宽单列：概览纵向、技能单列、配置卡纵向、手机字�
     (node) => node.type === "View" && node.props.testID?.startsWith("skills-column-")
   ).length, 1, "390 宽技能单列");
   const percent = byTestID(renderer.root, "context-percent");
-  assert.equal(percent.props.style.fontSize, 34, "手机百分比适配");
+  assert.equal(percent.props.style.fontSize, 30, "手机百分比 30");
   const title = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "当前会话信息")[0];
-  assert.equal(title.props.style.fontSize, 22);
+  assert.equal(title.props.style.fontSize, 20, "页面标题 20");
   const roleLabel = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "角色")[0];
-  assert.equal(roleLabel.props.style.fontSize, 15);
+  assert.equal(roleLabel.props.style.fontSize, 14, "辅助标签 14");
   const bodyText = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "运行中")[0];
-  assert.equal(bodyText.props.style.fontSize, 17, "状态字号 17");
+  assert.equal(bodyText.props.style.fontSize, 16, "概览状态值随正文 16");
+  const matchBadge = byTestID(renderer.root, "role-match").findAll((node) => node.type === "Text")[0];
+  assert.equal(matchBadge.props.style.fontSize, 14, "状态徽标 14");
+  const skillName = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "luno-core")[0];
+  assert.equal(skillName.props.style.fontSize, 16, "移动技能名称 16");
   const scroll = renderer.root.findAll((node) => node.type === "ScrollView")[0];
   assert.equal(scroll.props.contentContainerStyle.padding, 16, "手机常规内边距 16");
   const compact = await mountPanel(module.SessionInfoPanel, {
@@ -899,10 +918,10 @@ test("技能标题带数量、只列实时技能；双列方底序号与 390 单
   assert.equal(columns.length, 2, "宽屏双列");
   const firstRow = rowOf(skillsCard, "skill-row-", 1);
   assert.deepEqual(rowTexts(firstRow), ["01", "luno-core"], "方底序号 01 与技能名");
-  const numberBox = firstRow.findAll((node) => node.type === "View" && node.props.style?.width === 32)[0];
+  const numberBox = firstRow.findAll((node) => node.type === "View" && node.props.style?.width === 26)[0];
   assert.ok(numberBox, "方底序号框");
-  assert.equal(numberBox.props.style.width, 32);
-  assert.equal(numberBox.props.style.height, 32);
+  assert.equal(numberBox.props.style.width, 26);
+  assert.equal(numberBox.props.style.height, 26);
   assert.equal(numberBox.props.style.borderRadius, 6);
   assert.equal(rowOf(skillsCard, "skill-row-", 3).findAll((node) => node.type === "Text")[0].props.children, "03");
 
@@ -911,7 +930,7 @@ test("技能标题带数量、只列实时技能；双列方底序号与 390 单
   const narrowCard = cardOf(narrow.root, "card-skills");
   assert.equal(narrowCard.findAll((node) => node.type === "View" && node.props.testID?.startsWith("skills-column-")).length, 1, "390 宽单列");
   for (const row of narrowCard.findAll((node) => node.type === "View" && node.props.testID?.startsWith("skill-row-"))) {
-    assert.equal(row.props.style.minHeight, 42);
+    assert.equal(row.props.style.minHeight, 36, "技能最小行高 36");
     assert.equal(row.props.style.minWidth, 0);
   }
 });
