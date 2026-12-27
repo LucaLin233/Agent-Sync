@@ -26,7 +26,7 @@ const CONFIG = {
 };
 
 const request = (provider, overrides = {}) => ({
-  provider, mcpServers: {}, background: false, purpose: "interactive", ...overrides,
+  provider, mcpServers: {}, purpose: "interactive", ...overrides,
 });
 
 test("同一个服务挂载到两端，provider 负载只包含桥接路径", async () => {
@@ -46,10 +46,15 @@ test("同一个服务挂载到两端，provider 负载只包含桥接路径", as
   }
 });
 
-test("历史、后台和未绑定 provider 不启动桥接", async () => {
+test("后台隐藏会话正常装配，历史会话和未绑定 provider 不启动桥接", async () => {
   const model = parseConfig(CONFIG);
+  const hidden = await applySetup(model, request("codex", { background: true }), async () => "/tmp/paseo-test/bg");
+  assert.deepEqual(hidden.mcpServers, {
+    mcp_env_team_tools: { type: "stdio", command: "python3",
+      args: ["-B", "/opt/paseo/mcp_http_bridge.py", "--connect", "/tmp/paseo-test/bg"] },
+  });
   for (const input of [
-    request("missing"), request("other"), request("codex", { background: true }),
+    request("missing"), request("other"),
     request("claude", { purpose: "history" }),
   ]) {
     assert.equal(await applySetup(model, input, async () => assert.fail("bridge invoked")), undefined);

@@ -54,13 +54,13 @@ Paseo「设置 → 插件 → Paseo 统一会话装配」只管理 MCP 服务：
 
 `providers`（旧顶层技能索引名单）、`sharedEnabled`、`skillsEnabled`、`includeSkillIndex`、`disabledSkills`、`sharedPrompt` 在读取时接受并由 schema transform 丢弃；保存与元数据不再包含这些字段。逐服务与公开服务里旧版收窄的 `providers` 绑定保留，避免已有 MCP 范围被扩大。没有受信配置时仍注册设置页，只返回空元数据，不装配 MCP。
 
-设置页首次打开用 `setup-metadata` 返回的有效值作初值。首次会话装配前等待已保存设置初始化；非法更新保留上一有效快照和固定诊断码；初读失败且无有效快照时，命中受信 provider 的请求以 `settings_unavailable` 失败，历史、后台与未命中 provider 的请求保持原行为。保存使用当前有效 revision，冲突要求重载；保存后只影响新会话，已运行会话保持原指令。
+设置页首次打开用 `setup-metadata` 返回的有效值作初值。首次会话装配前等待已保存设置初始化；非法更新保留上一有效快照和固定诊断码；初读失败且无有效快照时，命中受信 provider 的新建会话（含后台隐藏会话）以 `settings_unavailable` 失败，历史会话与未命中 provider 的请求保持原行为。保存使用当前有效 revision，冲突要求重载；保存后只影响新会话，已运行会话保持原指令。
 
 展开「配置来源与范围」只显示 MCP 的 provider 范围、配置边界与各服务只读详情。
 
 ## 启动注入
 
-`agent.open.before` 在交互前台会话启动时按 provider 与有效配置（受信配置及设置保存的公开服务）注入已启用的 MCP，保留请求原有的 `appendSystemPrompt` 与 `mcpServers`；历史会话与后台任务不注入。公开服务只接受无认证 HTTPS 地址。切换 provider 后重开时会按目标 provider 的范围重新装配 MCP。插件重载后，已打开的 agent 可能在下次发送前重开并重新装配 MCP；旧历史保留。
+`agent.open.before` 在新建交互会话启动时按 provider 与有效配置（受信配置及设置保存的公开服务）注入已启用的 MCP，包含 `background=true` 的隐藏会话；保留请求原有的 `appendSystemPrompt` 与 `mcpServers`，历史会话（`purpose=history`）不注入。公开服务只接受无认证 HTTPS 地址。切换 provider 后重开时会按目标 provider 的范围重新装配 MCP。插件重载后，已打开的 agent 可能在下次发送前重开并重新装配 MCP；旧历史保留。
 
 ## MCP 认证
 
@@ -95,7 +95,7 @@ paseo plugin update paseo-agent-setup --ref main
 - **设置页**：开关、公开服务增删、保存、重载与冲突反馈可用；页面不再有技能索引或导入入口。
 - **角色与技能边界**：确认新会话不含插件注入的技能索引或 `dispatch_role`，角色 Profile 与技能由 Paseo/provider 原生承担。
 
-本地开发可用仓库 `tests/plugin-deps.py` 按锁文件准备依赖，再运行 `tests/run-tests.sh case test-paseo-agent-setup.sh`。测试覆盖配置与设置 schema、MCP 注入与旧设置兼容、认证桥接、设置页保存与真实持久化（`PASEO_SERVER_SETTINGS_STORE` 缺失时跳过）。
+本地开发可用仓库 `tests/plugin-deps.py` 按锁文件准备依赖，再运行 `tests/run-tests.sh case test-paseo-agent-setup.sh`。测试覆盖配置与设置 schema、MCP 注入与旧设置兼容、认证桥接、设置页保存与真实持久化；真实持久化默认从锁定的 `@getpaseo/server` devDependency 解析 `PluginSettingsStore`，也可用 `PASEO_SERVER_SETTINGS_STORE` 指向指定版本的实现，缺失时显式跳过。
 
 ## 已知限制
 
