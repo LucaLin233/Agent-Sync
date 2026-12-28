@@ -97,6 +97,8 @@ export const sessionInfoSchema = z.object({
   daemon: z.object({
     ok: z.boolean(),
     error: z.string().nullable(),
+    /** 0.23.0 `daemon.defaultSystemPrompt`：官方默认提示词开关，缺省关闭。 */
+    defaultSystemPrompt: z.boolean().nullable(),
     appendSystemPrompt: promptSummary,
     mcp: z.object({
       /** 旧 mcp.enabled 仅兼容配置；当前公共 API 不证明当前 provider 是否加载 MCP。 */

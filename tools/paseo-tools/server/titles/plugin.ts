@@ -26,7 +26,10 @@ export function createChineseTitles(server: PluginServerContext) {
   let engine: ChineseTitlesEngine | null = null;
 
   const start = () => {
-    const current = engine ?? new ChineseTitlesEngine(settings);
+    // `server.paseo` is the plugin's long-lived service-account client. RPC
+    // handlers receive a caller-scoped `context.paseo` that 0.23.0 disposes
+    // when the handler returns, so timers and background work must use this.
+    const current = engine ?? new ChineseTitlesEngine(settings, { longLivedPaseo: server.paseo });
     engine = current;
     current.startCliPolling();
     // The server contribution has no PaseoApi at load. Baseline through the

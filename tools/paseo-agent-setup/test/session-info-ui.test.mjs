@@ -196,6 +196,7 @@ function sampleInfo(overrides = {}) {
     },
     daemon: {
       ok: true, error: null,
+      defaultSystemPrompt: false,
       appendSystemPrompt: { present: true, length: 12, sha256: "def" },
       mcp: { enabled: true, injectIntoAgents: true, note: "旧 mcp.enabled 仅作兼容配置；当前公共 API 不据此证明第三方 MCP 已加载。" },
       tools: { enabled: true, groups: { orchestration: true, browser: true } },
@@ -838,6 +839,7 @@ test("Prism 首屏：横向概览、蓝青上下文条、双列技能、双配�
   for (const expected of [
     "编码实施", "运行中", "/tmp/work",
     localStamp("2026-12-27T10:30:00.000Z"), "上下文", "12,000 / 128,000 Token", "9%",
+    "默认提示词", "已关闭",
     "技能", "luno-core", "MCP", "1/2 已启用", "OnlyBoxes", "已启用", "Exa", "已停用",
     "原生工具", "2/3 已启用", "会话派发", "定时任务与心跳", "浏览器",
   ]) {

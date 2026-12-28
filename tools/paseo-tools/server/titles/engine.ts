@@ -108,6 +108,12 @@ export interface EngineDependencies {
     title: string,
     timeoutMs?: number,
   ) => Promise<{ ok: boolean; failure?: string }>;
+  /**
+   * The plugin's long-lived `server.paseo` client. Paseo 0.23.0 disposes a
+   * caller-scoped `context.paseo` when its RPC handler returns, so background
+   * timers must not keep the client from the call that happened to start them.
+   */
+  longLivedPaseo?: PaseoApi;
 }
 
 export interface ReconcileSummary {
@@ -199,6 +205,7 @@ export class ChineseTitlesEngine {
   private state: ChineseTitlesState | null = null;
   private readonly ready: Promise<void>;
   private paseo: PaseoApi | null = null;
+  private readonly longLivedPaseo: PaseoApi | null;
   private sdkTimer: ReturnType<typeof setInterval> | null = null;
   private cliTimer: ReturnType<typeof setInterval> | null = null;
   private reconciling = false;
@@ -231,6 +238,7 @@ export class ChineseTitlesEngine {
 
   constructor(settings: Settings, dependencies: EngineDependencies = {}) {
     this.settings = settings;
+    this.longLivedPaseo = dependencies.longLivedPaseo ?? null;
     this.renameAgent = dependencies.renameAgent ??
       ((values, agentId, title, timeoutMs) => renameAgentViaCli(values, agentId, title, timeoutMs));
     this.ready = this.load();
@@ -294,7 +302,10 @@ export class ChineseTitlesEngine {
     this.paseo = paseo;
     if (!this.sdkTimer && !this.disposed) {
       this.sdkTimer = setInterval(() => {
-        const current = this.paseo;
+        // Prefer the plugin's long-lived server.paseo: a caller-scoped
+        // context.paseo is disposed as soon as its RPC handler returns, and
+        // this timer outlives that handler.
+        const current = this.longLivedPaseo ?? this.paseo;
         if (current) void this.reconcile(current).catch(() => undefined);
       }, 20_000);
     }
