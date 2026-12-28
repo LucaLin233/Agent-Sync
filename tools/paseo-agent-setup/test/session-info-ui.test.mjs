@@ -1825,11 +1825,9 @@ test("徽标与统计：技能数字徽标区分零值/失败，MCP/工具按适
 });
 
 test("入口同时注册设置页、会话信息胶囊与原生标签页，清理函数全部调用", async (t) => {
-  const { module } = await loadModule(t, "index.client.tsx", ["index.client.tsx", "client/session-info.tsx", "client/role-guard.tsx", "client/dispatch-shortcut.tsx", "shared/dispatch-shortcut.ts", "shared/session-info.ts", "client/settings.tsx", "client/save.ts", "shared/metadata.ts", "shared/settings.ts", "client/web.ts"]);
+  const { module } = await loadModule(t, "index.client.tsx", ["index.client.tsx", "client/session-info.tsx", "client/role-guard.tsx", "shared/session-info.ts", "client/settings.tsx", "client/save.ts", "shared/metadata.ts", "shared/settings.ts", "client/web.ts"]);
   const removed = [];
   const client = {
-    paseo: { workspaces: { list: async () => ({ subscription: { subscribe: () => () => {}, release: async () => {} } }) } },
-    addHeaderButton: (item) => { removed.push("header:" + item.id + ":" + item.workspaceId); return { update() {}, remove() { removed.push("stop-header:" + item.workspaceId); } }; },
     addSettingsScreen: (item) => { removed.push("settings:" + item.id); return () => removed.push("stop-settings"); },
     addComposerItem: (item) => { removed.push("marker:" + item.id); return () => removed.push("stop-marker"); },
     addComposerPillItem: (item) => { removed.push("pill:" + item.id); return () => removed.push("stop-pill"); },
@@ -1839,7 +1837,6 @@ test("入口同时注册设置页、会话信息胶囊与原生标签页，清�
     },
   };
   const cleanup = module.default(client);
-  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(removed, [
     "settings:paseo-agent-setup", "marker:role-guard-marker", "pill:current-session-info",
     "panel:current-session-info:当前会话信息:Info:320:true",
