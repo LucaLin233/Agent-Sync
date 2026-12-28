@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { defineRpc } from "@getpaseo/plugin";
 
-export const promptMatch = z.enum(["exact", "trimmed", "older", "mismatch", "missing", "unverified"]);
+export const promptMatch = z.enum(["exact", "trimmed", "older", "mismatch", "pending", "missing", "unverified"]);
 export type PromptMatch = z.infer<typeof promptMatch>;
 
 /** Profile 只与当前部署声明包装比较；历史仅用于持久化会话，旧 Profile 仍按 mismatch。 */

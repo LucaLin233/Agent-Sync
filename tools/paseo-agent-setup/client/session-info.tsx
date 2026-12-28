@@ -144,15 +144,15 @@ const MATCH_LABEL: Record<PromptMatch, string> = {
   trimmed: "已匹配",
   older: "会话版本较旧",
   mismatch: "不一致",
+  pending: "待核验",
   missing: "未找到",
   unverified: "无法确认",
 };
 
 function matchTone(match: PromptMatch): Tone {
   if (match === "exact" || match === "trimmed") return "success";
-  if (match === "older") return "warning";
+  if (match === "older" || match === "pending" || match === "unverified") return "warning";
   if (match === "mismatch") return "danger";
-  if (match === "unverified") return "warning";
   return "muted";
 }
 
@@ -681,9 +681,11 @@ function OverviewCard({
   const { agent, prompt } = info;
   const roleValue = prompt.roleName
     ? prompt.roleName
-    : prompt.ok && prompt.roleMatch === "missing"
-      ? "未识别到受管角色"
-      : prompt.ok ? "暂未确认角色" : "暂未验证";
+    : prompt.ok && prompt.roleMatch === "pending"
+      ? "待首条消息验证"
+      : prompt.ok && prompt.roleMatch === "missing"
+        ? "未识别到受管角色"
+        : prompt.ok ? "暂未确认角色" : "暂未验证";
   const matchLabel = prompt.ok ? (MATCH_LABEL[prompt.roleMatch] ?? "无法确认") : "无法确认";
   const match = prompt.ok ? matchTone(prompt.roleMatch) : "warning";
   const matched = prompt.ok && isMatched(prompt.roleMatch);
@@ -1203,7 +1205,7 @@ function RoleCheckNote({ check, palette, sizes }: {
 }) {
   const labels = {
     matched: "匹配", missing: "缺少正文", mismatch: "不一致",
-    unavailable: "未验证", pending: "核验中",
+    unavailable: "未验证", pending: "待核验",
   };
   const stages = [
     ...(check.source === "new-workspace" ? [["工作区提交", check.workspace] as const] : []),

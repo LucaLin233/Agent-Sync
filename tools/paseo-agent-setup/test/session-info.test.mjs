@@ -207,6 +207,17 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   assert.equal(info.prompt.roleMatch, "missing");
   assert.equal(info.prompt.note, "当前会话未保存角色提示词。");
 
+  // 尚无 persistence（如无项目 Codex 切换后、首条消息前）：待验证而非缺失。
+  const savedPersistence = originalAgent.persistence;
+  originalAgent.persistence = null;
+  info = await collectSessionInfo(base, "agent_1", context(root));
+  assert.equal(info.prompt.ok, true);
+  assert.equal(info.prompt.roleMatch, "pending");
+  assert.equal(info.prompt.note, "当前会话尚未写入持久化记录，待首条消息后核验角色提示词。");
+  assert.equal(info.agent.persistedSystemPrompt.present, false);
+  assert.equal(sessionInfoSchema.safeParse(info).success, true);
+  originalAgent.persistence = savedPersistence;
+
   // 声明检测副本先去前导空白；全文仍保持原内容，仅判为 trimmed。
   originalAgent.persistence.metadata.systemPrompt = `\n  \n受管会话角色：编码实施。\n\n${bodies.implement}`;
   info = await collectSessionInfo(base, "agent_1", context(root));

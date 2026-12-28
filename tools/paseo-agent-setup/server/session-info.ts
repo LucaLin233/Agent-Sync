@@ -362,7 +362,7 @@ export function verifyWorkspaceProfile({ status }: ReturnType<typeof inspectWork
   throw new Error("角色正文与当前版本不一致，请核对受管 Profile 后重试（workspace_profile_mismatch）");
 }
 
-function comparePrompt(actual: string | null | undefined, expected: string): PromptMatch {
+function comparePrompt(actual: string | null | undefined, expected: string): "exact" | "trimmed" | "mismatch" | "missing" {
   if (!actual) return "missing";
   if (actual === expected) return "exact";
   if (actual.trim() === expected.trim()) return "trimmed";
@@ -569,7 +569,7 @@ export async function collectSessionInfo(
       model: profile.model,
       modeId: profile.modeId,
       // Profile 始终只与当前部署 wrapper 比较；历史证据只影响持久化会话。
-      match: profileResult === "older" ? "mismatch" : profileResult,
+      match: profileResult,
       systemPromptLength,
     };
   };
@@ -607,11 +607,14 @@ export async function collectSessionInfo(
     }
     promptNote = "未配置受管检出，无法确认角色提示词是否与当前部署一致。";
   } else if (persistedPrompt === null || persistedPrompt.length === 0) {
+    // 无项目 Codex 等提供方在切换后可能尚未写入 persistence；
+    // 与“已写入持久化但缺少角色提示词”的真实缺失分开，后续刷新按当前快照重新核验。
+    const hasPersistence = agentSnapshot?.persistence !== null && agentSnapshot?.persistence !== undefined;
     promptOk = true;
-    roleMatch = "missing";
+    roleMatch = hasPersistence ? "missing" : "pending";
     sourceForm = "unknown";
     roleMatchSource = "none";
-    promptNote = "当前会话未保存角色提示词。";
+    promptNote = hasPersistence ? "当前会话未保存角色提示词。" : "当前会话尚未写入持久化记录，待首条消息后核验角色提示词。";
   } else if (wrapper?.kind === "known") {
     roleKey = wrapper.roleKey;
     roleName = wrapper.roleName;

@@ -52,6 +52,20 @@ export function registerRoleGuard(
   }
   const reports = new Map<string, { provider: string; check: Check; role?: string }>();
 
+  // 持久化结果随每次面板刷新按当前快照重算；创建时的阶段证据（source/workspace/creation）保持不动。
+  // 无 persistence 只说明当前待核验，不能据此推断首条消息是否已发送，也不引入永久等待。
+  function persistedStatus(info: SessionInfo, role: string | undefined, requireRole: boolean): Check["persisted"] {
+    if (!info.agent.ok) return "unavailable";
+    const { ok, roleKey, roleMatch, roleMatchSource } = info.prompt;
+    if (roleMatch === "pending") return "pending";
+    if (!ok || roleMatch === "unverified") return "unavailable";
+    if (!info.agent.persistedSystemPrompt.present) return "missing";
+    if (requireRole && !role) return "unavailable";
+    return (roleMatch === "exact" || roleMatch === "trimmed")
+      && roleMatchSource === "wrapped" && (!role || roleKey === role)
+      ? "matched" : "mismatch";
+  }
+
   const workspace = server.addHook("workspace.create.before", async ({ request }) => {
     const { agent } = request;
     if (!agent) return request;
@@ -167,7 +181,8 @@ export function registerRoleGuard(
           continue;
         }
         if (!snapshot.persistence) {
-          check.persisted = "unavailable";
+          // persistence 可能尚未写入，属于待验证而非缺失；有限回读后仍保持 pending。
+          check.persisted = "pending";
           continue;
         }
         const prompt = snapshot.persistence.metadata?.systemPrompt;
@@ -200,18 +215,12 @@ export function registerRoleGuard(
       if (target && target.provider === info.agent.provider && guard.providers.includes(target.provider) &&
           (guard.enabled || guard.diagnostics)) {
         // 切换不触发 create.after。使用本次面板刷新读到的目标端持久化结果。
-        const { roleKey, roleMatch } = info.prompt;
-        const persisted = roleMatch === "missing" ? "missing"
-          : !info.prompt.ok || roleMatch === "unverified" ? "unavailable"
-          : !target.role ? "unavailable"
-          : (roleMatch === "exact" || roleMatch === "trimmed") && info.prompt.roleMatchSource === "wrapped" && roleKey === target.role
-          ? "matched" : "mismatch";
-        return { source: "switch", creation: target.status, persisted };
+        return { source: "switch", creation: target.status, persisted: persistedStatus(info, target.role, true) };
       }
       const report = reports.get(id);
       if (info.agent.provider !== report?.provider) return;
       if ((guard.enabled || guard.diagnostics) && report && guard.providers.includes(report.provider)) {
-        return { ...report.check };
+        return { ...report.check, persisted: persistedStatus(info, report.role, false) };
       }
     },
     clearReports() { reports.clear(); switches.clear(); attempts.clear(); },
