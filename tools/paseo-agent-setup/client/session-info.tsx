@@ -700,7 +700,7 @@ function OverviewCard({
       value: (
         <>
           <Text style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "500", flexShrink: 1, minWidth: 0 }}>{roleValue}</Text>
-          <StatusBox
+          {!matched && <StatusBox
             testID="role-match"
             label={matchLabel}
             tone={match}
@@ -709,7 +709,7 @@ function OverviewCard({
             size={sizes.status}
             minWidth={0}
             shrink
-          />
+          />}
         </>
       ),
     },
@@ -1207,12 +1207,13 @@ function RoleCheckNote({ check, palette, sizes }: {
   };
   const stages = [
     ...(check.source === "new-workspace" ? [["工作区提交", check.workspace] as const] : []),
-    ["会话创建", check.creation] as const,
+    [check.source === "switch" ? "切换前" : "会话创建", check.creation] as const,
     ["持久化", check.persisted] as const,
   ];
   const failed = stages.some(([, status]) => status === "missing" || status === "mismatch");
   const pending = stages.some(([, status]) => status !== "matched");
-  const source = check.source === "draft" ? "已有工作区草稿" : "新工作区";
+  if (!pending) return null;
+  const source = check.source === "switch" ? "跨网关切换" : check.source === "draft" ? "已有工作区草稿" : "新工作区";
   const details = stages.map(([name, status]) => name + (status ? labels[status] : "未捕获"));
   return <Note text={[source, ...details].join(" · ")} tone={failed ? "danger" : pending ? "warning" : "muted"}
     palette={palette} sizes={sizes} />;

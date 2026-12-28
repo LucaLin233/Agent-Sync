@@ -117,7 +117,7 @@ export default function contribute(server: PluginServerContext) {
         error: diagnostic,
       },
     });
-    const roleCheck = guard?.read(agentId);
+    const roleCheck = guard?.read(agentId, info);
     return roleCheck ? { ...info, roleCheck } : info;
   });
   // 首次读取或手动重载期间，迟到的读回不能覆盖较新的订阅。
@@ -145,9 +145,9 @@ export default function contribute(server: PluginServerContext) {
     if (!base.providers.includes(request.provider)) return false;
     return true;
   };
-  // 未命中受管范围的请求不等待初始化；首次装配前等待初读完成，无有效快照时明确失败。
-  const remove = server.addHook("agent.open.before", async ({ request }) => {
-    guard?.verifyOpen(request);
+  // 带创建标记的请求先核对角色；首次装配前等待初读完成，无有效快照时明确失败。
+  const remove = server.addHook("agent.open.before", async ({ request }, context) => {
+    if (guard) await guard.verifyOpen(request, context?.paseo);
     const before = snapshotRequestForCapture(request);
     if (!expectsManaged(request)) {
       tracker.capture(request, before, before, false);
