@@ -3,6 +3,7 @@ import { AgentSetupSettings } from "./client/settings";
 import { SessionInfoNativePanel, SessionInfoPill } from "./client/session-info";
 import { installPluginFonts } from "./client/web";
 import { RoleGuardComposerMarker } from "./client/role-guard";
+import { addDispatchShortcutHeaderButtons } from "./client/dispatch-shortcut";
 
 export default function contribute(client: PluginClientContext) {
   const stopFonts = installPluginFonts();
@@ -21,6 +22,7 @@ export default function contribute(client: PluginClientContext) {
     title: "当前会话信息",
     Component: SessionInfoPill,
   });
+  const stopDispatchShortcut = addDispatchShortcutHeaderButtons(client);
   const stopPanel = client.addAgentPanel({
     id: "current-session-info",
     title: "当前会话信息",
@@ -30,6 +32,7 @@ export default function contribute(client: PluginClientContext) {
   });
   return () => {
     stopFonts();
+    stopDispatchShortcut();
     stopPanel();
     stopPill();
     stopRoleMarker?.();
