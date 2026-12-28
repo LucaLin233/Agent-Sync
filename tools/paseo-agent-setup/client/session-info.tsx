@@ -8,7 +8,7 @@ import {
   useRpc,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
-import { ComposerPill, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { ComposerPill, Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { sessionInfoRpc, type PromptMatch, type SessionInfo } from "../shared/session-info";
 
 type Theme = PluginComposerPillPopoverProps["theme"];
@@ -1215,6 +1215,7 @@ function SessionInfoView({
   workspaceId,
   revision,
   onClose,
+  embedded = false,
 }: {
   theme: Theme;
   layout: { compact: boolean; platform?: "ios" | "android" | "web" };
@@ -1222,6 +1223,7 @@ function SessionInfoView({
   workspaceId: string;
   revision?: number;
   onClose?: () => void;
+  embedded?: boolean;
 }) {
   const rpc = useRpc(sessionInfoRpc);
   const { width: windowWidth } = useWindowDimensions();
@@ -1260,9 +1262,9 @@ function SessionInfoView({
   // 非 compact 使用固定水平内边距，保证窗口加宽时内容宽度单调增加，不会因跨阈值收缩而布局降级；
   // 同时不读取内容实测宽度，避免改变 padding 反向触发 onLayout 循环。内部网格、字号仍按实际内容宽度 effectiveWidth 自适应。
   const padding = compact ? 12 : 16;
-  const showHeader = compact || onClose !== undefined;
-  // 紧凑底部弹层由宿主显示胶囊标题「当前会话信息」，正文不再重复；
-  // 桌面 anchored popover 没有宿主标题，原生独立面板也不走此分支。
+  const showHeader = !embedded && (compact || onClose !== undefined);
+  // 紧凑 Modal 的标题、刷新与关闭由宿主头部承担，正文不再重复；
+  // 紧凑宿主弹层由宿主显示胶囊标题，桌面 anchored popover 保留页内标题。
   const showTitle = !(compact && onClose !== undefined);
 
   let body: ReactNode;
@@ -1298,7 +1300,7 @@ function SessionInfoView({
       </PanelCard>
     );
   } else if (!info) {
-    body = showHeader ? (
+    body = showHeader || embedded ? (
       <Text style={{ color: palette.muted, fontSize: sizes.body, lineHeight: sizes.body + 5 }}>
         {loading ? "正在读取当前会话信息…" : "等待读取。"}
       </Text>
@@ -1323,14 +1325,14 @@ function SessionInfoView({
         platform={layout.platform}
         loading={loading}
         onRefresh={() => void load()}
-        showRefresh={!showHeader}
+        showRefresh={!embedded && !showHeader}
       />
     );
   }
 
   return (
     <ScrollView
-      style={{ backgroundColor: palette.bg }}
+      style={{ flex: embedded ? 1 : undefined, backgroundColor: palette.bg }}
       contentContainerStyle={{ padding, paddingBottom: padding + 8 }}
     >
       <View
@@ -1422,16 +1424,83 @@ export function SessionInfoNativePanel({
   );
 }
 
-export function SessionInfoPill({ agentId, workspaceId, layout, openPopover }: PluginComposerPillItemProps) {
+export function SessionInfoPill({ agentId, workspaceId, theme, layout, openPopover }: PluginComposerPillItemProps) {
   const workspaceLayout = useWorkspaceLayout(workspaceId);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const palette = useMemo(() => makePalette(theme), [theme]);
+  useEffect(() => {
+    if (!layout.compact) setModalOpen(false);
+  }, [layout.compact]);
   if (!agentId) return null;
+  if (layout.compact) {
+    const openModal = () => {
+      setRevision((value) => value + 1);
+      setModalOpen(true);
+    };
+    return (
+      <>
+        <ComposerPill
+          icon="Info"
+          label="会话信息"
+          title="查看当前会话装配信息"
+          onPress={openModal}
+        />
+        <Modal
+          title="当前会话信息"
+          open={modalOpen}
+          onOpenChange={(open) => {
+            if (open) setRevision((value) => value + 1);
+            setModalOpen(open);
+          }}
+          icon={(
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="刷新会话信息"
+              onPress={() => setRevision((value) => value + 1)}
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: 10,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: palette.raised,
+                borderWidth: 1,
+                borderColor: palette.line,
+              }}
+            >
+              <Icon name="RefreshCw" size={18} color={palette.accent} />
+            </Pressable>
+          )}
+        >
+          <Modal.Content
+            scrollable={false}
+            style={{ flex: 1, minHeight: 0, backgroundColor: palette.bg }}
+            contentContainerStyle={{ padding: 0, gap: 0 }}
+          >
+            {modalOpen ? (
+              <SessionInfoView
+                key={workspaceId + ":" + agentId}
+                theme={theme}
+                layout={layout}
+                agentId={agentId}
+                workspaceId={workspaceId}
+                revision={revision}
+                embedded
+              />
+            ) : null}
+          </Modal.Content>
+        </Modal>
+      </>
+    );
+  }
   return (
     <ComposerPill
       icon="Info"
       label="会话信息"
       title="查看当前会话装配信息"
       onPress={() => {
-        if (layout.compact || layout.platform === "ios" || layout.platform === "android") {
+        if (layout.platform === "ios" || layout.platform === "android") {
           openPopover(SessionInfoPanel);
           return;
         }
