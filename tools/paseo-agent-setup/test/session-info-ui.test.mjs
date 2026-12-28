@@ -197,7 +197,7 @@ function sampleInfo(overrides = {}) {
     daemon: {
       ok: true, error: null,
       appendSystemPrompt: { present: true, length: 12, sha256: "def" },
-      mcp: { enabled: true, injectIntoAgents: true, note: "旧 mcp.enabled 仅作兼容配置；不据此证明第三方 MCP 已加载。" },
+      mcp: { enabled: true, injectIntoAgents: true, note: "旧 mcp.enabled 仅作兼容配置；当前公共 API 不据此证明第三方 MCP 已加载。" },
       tools: { enabled: true, groups: { orchestration: true, browser: true } },
       providerToolPolicy: { provider: "codex-cchp", declared: true, enabled: true, disabledTools: ["shell"], note: "来自 provider 配置的 paseoTools 策略。" },
       openingCapabilities: { status: "captured", capturedAt: "2026-12-27T11:59:00.000Z", provider: "codex-cchp", workspaceId: "wks_1",

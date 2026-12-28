@@ -99,7 +99,7 @@ export const sessionInfoSchema = z.object({
     error: z.string().nullable(),
     appendSystemPrompt: promptSummary,
     mcp: z.object({
-      /** 旧 mcp.enabled 仅兼容配置；0.22.4 当前 provider 是否加载 MCP 不由此证明。 */
+      /** 旧 mcp.enabled 仅兼容配置；当前公共 API 不证明当前 provider 是否加载 MCP。 */
       enabled: z.boolean().nullable(),
       injectIntoAgents: z.boolean().nullable(),
       note: z.string(),

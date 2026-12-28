@@ -5,7 +5,7 @@
  *   配置声明：daemon config、受信 agent-setup 与本插件设置（可选技能目录声明只说明来源）；
  *   本插件贡献：agent.open.before 每次打开时实际追加的 appendSystemPrompt / MCP / tools 摘要；
  *   最终可核对结果：官方 SDK 快照（persisted systemPrompt、commands、provider catalog、capabilities）。
- * 0.22.4 公共 API 无法证明最终合成 prompt、daemon 私人追加实际注入、MCP 被 provider 加载、
+ * 当前公共 API 无法证明最终合成 prompt、daemon 私人追加实际注入、MCP 被 provider 加载、
  * 以及其它插件工具，因此这些项在输出与界面中明确标为配置声明或未验证。
  */
 import { createHash } from "node:crypto";
@@ -429,7 +429,7 @@ function projectUrl(raw: string | null): SessionInfo["mcp"]["declared"]["servers
 }
 
 function emptyMcpConfigNote(): string {
-  return "旧 mcp.enabled 仅作兼容配置；0.22.4 公共 API 不据此证明第三方 MCP 已加载。";
+  return "旧 mcp.enabled 仅作兼容配置；当前公共 API 不据此证明第三方 MCP 已加载。";
 }
 
 // 0.22.4 插件连接未声明 projectless_workspaces，普通查询会对无项目会话返回 null。
@@ -953,7 +953,7 @@ export async function collectSessionInfo(
       id: p.id, name: p.name, provider: p.provider, model: p.model, modeId: p.modeId,
       systemPromptLength: p.prompt === null ? null : p.prompt.length,
     })),
-    note: "来自 paseo.config.get() 的配置投影；只列声明与长度，不含 env 值。0.22.4 公共 API 不证明已进入当前会话。",
+    note: "来自 paseo.config.get() 的配置投影；只列声明与长度，不含 env 值。当前公共 API 不证明已进入当前会话。",
   };
 
   // 技能声明（复用导入边界）与实时命令/技能
@@ -1070,8 +1070,8 @@ export async function collectSessionInfo(
             url: projectUrl(server.url),
           })),
           note: settingsState.error
-            ? "来自受信 agent-setup.json 与上一有效已保存设置（最近一次读取或更新未生效，沿用上一有效快照）；只表示本插件声明，0.22.4 公共 API 不证明提供方已接受并加载。"
-            : "来自受信 agent-setup.json 与已保存设置；只表示本插件声明，0.22.4 公共 API 不证明提供方已接受并加载。",
+            ? "来自受信 agent-setup.json 与上一有效已保存设置（最近一次读取或更新未生效，沿用上一有效快照）；只表示本插件声明，当前公共 API 不证明提供方已接受并加载。"
+            : "来自受信 agent-setup.json 与已保存设置；只表示本插件声明，当前公共 API 不证明提供方已接受并加载。",
         };
   const mcp = {
     declared,

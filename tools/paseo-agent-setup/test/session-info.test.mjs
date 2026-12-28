@@ -524,8 +524,14 @@ test("SI-05 工具策略与打开能力：paseoTools、五个能力字段与旧 
   assert.equal(info.daemon.openingCapabilities.workspaceId, "wks_1");
   assert.ok(info.daemon.openingCapabilities.capturedAt);
   assert.match(info.daemon.mcp.note, /旧 mcp.enabled 仅作兼容配置/);
+  assert.match(info.daemon.mcp.note, /当前公共 API/);
+  assert.doesNotMatch(info.daemon.mcp.note, /0\.22\.4/);
   assert.equal(info.daemon.tools.groups.browser, true, "browserTools 兼容映射为配置声明");
   assert.match(info.mcp.declared.note, /不证明.*加载/);
+  assert.match(info.mcp.declared.note, /当前公共 API/);
+  assert.doesNotMatch(info.mcp.declared.note, /0\.22\.4/);
+  assert.match(info.daemon.note, /当前公共 API 不证明已进入当前会话/);
+  assert.doesNotMatch(info.daemon.note, /0\.22\.4/);
   assert.equal(sessionInfoSchema.safeParse(info).success, true);
 
   // Opening capabilities are not fabricated when there is no capture.
