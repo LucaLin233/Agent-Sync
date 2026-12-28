@@ -1369,3 +1369,230 @@ test("disposing while a later session's first prompt is blocked stops further re
     assert.equal(saved.workspaces.w1.status, "pending");
   });
 });
+
+test("directory lists read every page without widening the workspace filter", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await harness(root);
+    const workspaceCalls = [];
+    const agentCalls = [];
+    const workspacePages = [
+      { entries: Array.from({ length: 200 }, (_, i) => ({ ...state.workspace, id: `w${i}` })), pageInfo: { hasMore: true, nextCursor: "wc1" } },
+      { entries: [{ ...state.workspace, id: "w200" }], pageInfo: { hasMore: false, nextCursor: null } },
+    ];
+    const agentPages = [
+      { entries: Array.from({ length: 200 }, (_, i) => ({ agent: { ...state.agent, id: `a${i}` } })), pageInfo: { hasMore: true, nextCursor: "ac1" } },
+      { entries: [{ agent: { ...state.agent, id: "a200" } }], pageInfo: { hasMore: false, nextCursor: null } },
+    ];
+    paseo.workspaces.list = async (options) => {
+      workspaceCalls.push(options);
+      return workspacePages[workspaceCalls.length - 1];
+    };
+    paseo.agents.list = async (options) => {
+      agentCalls.push(options);
+      return agentPages[agentCalls.length - 1];
+    };
+
+    const workspaces = await engine.listWorkspaces(paseo);
+    const agents = await engine.listAgents(paseo);
+
+    assert.equal(workspaces.length, 201);
+    assert.equal(workspaces.at(-1).id, "w200");
+    assert.equal(agents.length, 201);
+    assert.equal(agents.at(-1).id, "a200");
+    assert.deepEqual(workspaceCalls, [
+      { page: { limit: 200 } },
+      { page: { limit: 200, cursor: "wc1" } },
+    ]);
+    assert.equal("includeBackground" in workspaceCalls[0], false, "workspace query keeps its original filter");
+    assert.deepEqual(agentCalls, [
+      { includeBackground: true, page: { limit: 200 } },
+      { includeBackground: true, page: { limit: 200, cursor: "ac1" } },
+    ]);
+  });
+});
+
+test("legacy single-page directory lists without pageInfo stay compatible", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await harness(root);
+    paseo.workspaces.list = async () => ({ entries: [{ ...state.workspace }] });
+    paseo.agents.list = async () => ({ entries: [{ agent: { ...state.agent } }] });
+
+    assert.equal((await engine.listWorkspaces(paseo)).length, 1);
+    assert.equal((await engine.listAgents(paseo)).length, 1);
+  });
+});
+
+test("incomplete or repeated directory pagination fails instead of returning a partial baseline", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await harness(root);
+
+    paseo.workspaces.list = async () => ({
+      entries: [{ ...state.workspace }],
+      pageInfo: { hasMore: true, nextCursor: null },
+    });
+    await assert.rejects(engine.listWorkspaces(paseo), /without a next cursor/);
+
+    let workspaceCall = 0;
+    paseo.workspaces.list = async () => {
+      workspaceCall += 1;
+      return {
+        entries: [{ ...state.workspace, id: `w${workspaceCall}` }],
+        pageInfo: { hasMore: true, nextCursor: "same" },
+      };
+    };
+    await assert.rejects(engine.listWorkspaces(paseo), /repeated a cursor/);
+
+    paseo.agents.list = async () => ({
+      entries: [{ agent: { ...state.agent } }],
+      pageInfo: { hasMore: true, nextCursor: "" },
+    });
+    await assert.rejects(engine.listAgents(paseo), /without a next cursor/);
+
+    let agentCall = 0;
+    paseo.agents.list = async () => {
+      agentCall += 1;
+      return {
+        entries: [{ agent: { ...state.agent, id: `a${agentCall}` } }],
+        pageInfo: { hasMore: true, nextCursor: "same" },
+      };
+    };
+    await assert.rejects(engine.listAgents(paseo), /repeated a cursor/);
+  });
+});
+
+test("directory pagination still has more after 50 pages is an error", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await harness(root);
+    let workspaceCalls = 0;
+    let agentCalls = 0;
+    paseo.workspaces.list = async () => {
+      workspaceCalls += 1;
+      return {
+        entries: [{ ...state.workspace, id: `w${workspaceCalls}` }],
+        pageInfo: { hasMore: true, nextCursor: `wc${workspaceCalls}` },
+      };
+    };
+    paseo.agents.list = async () => {
+      agentCalls += 1;
+      return {
+        entries: [{ agent: { ...state.agent, id: `a${agentCalls}` } }],
+        pageInfo: { hasMore: true, nextCursor: `ac${agentCalls}` },
+      };
+    };
+
+    await assert.rejects(engine.listWorkspaces(paseo), /within 50 pages/);
+    await assert.rejects(engine.listAgents(paseo), /within 50 pages/);
+    assert.equal(workspaceCalls, 50);
+    assert.equal(agentCalls, 50);
+  });
+});
+
+test("failed pagination does not mark the baseline; a later complete read does", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await harness(root);
+    let broken = true;
+    paseo.workspaces.list = async () => broken
+      ? {
+        entries: [{ ...state.workspace }],
+        pageInfo: { hasMore: true, nextCursor: null },
+      }
+      : {
+        entries: [{ ...state.workspace }],
+        pageInfo: { hasMore: false, nextCursor: null },
+      };
+
+    const failed = await engine.reconcile(paseo);
+    assert.equal(failed.ok, false);
+    await assert.rejects(fs.readFile(stateFile(root), "utf8"), /ENOENT/);
+
+    broken = false;
+    const retried = await engine.reconcile(paseo);
+    assert.equal(retried.ok, true);
+    const saved = JSON.parse(await fs.readFile(stateFile(root), "utf8"));
+    assert.equal(saved.initialized, true);
+    assert.equal(saved.workspaces.w1.status, "legacy");
+  });
+});
+
+test("disposed directory pagination issues no further page read", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo, makeEngine } = await harness(root);
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let workspaceCalls = 0;
+    let agentCalls = 0;
+    paseo.workspaces.list = async () => {
+      workspaceCalls += 1;
+      entered.resolve();
+      await release.promise;
+      return {
+        entries: [{ ...state.workspace }],
+        pageInfo: { hasMore: true, nextCursor: "wc1" },
+      };
+    };
+    paseo.agents.list = async () => {
+      agentCalls += 1;
+      await release.promise;
+      return {
+        entries: [{ agent: { ...state.agent } }],
+        pageInfo: { hasMore: true, nextCursor: "ac1" },
+      };
+    };
+
+    const workspaces = engine.listWorkspaces(paseo);
+    await entered.promise;
+    await engine.dispose();
+    const revived = makeEngine();
+    await revived.ready;
+    release.resolve();
+    assert.deepEqual(await workspaces, []);
+    assert.equal(workspaceCalls, 1, "a disposed engine never requests the second workspace page");
+
+    const second = makeEngine();
+    await second.ready;
+    const agentEntered = Promise.withResolvers();
+    const agentRelease = Promise.withResolvers();
+    paseo.agents.list = async () => {
+      agentCalls += 1;
+      agentEntered.resolve();
+      await agentRelease.promise;
+      return {
+        entries: [{ agent: { ...state.agent } }],
+        pageInfo: { hasMore: true, nextCursor: "ac1" },
+      };
+    };
+    const pendingAgents = second.listAgents(paseo);
+    await agentEntered.promise;
+    await second.dispose();
+    agentRelease.resolve();
+    assert.deepEqual(await pendingAgents, []);
+    assert.equal(agentCalls, 1, "a disposed engine never requests another agent page");
+  });
+});
+
+test("session selection reads all agent pages", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await harness(root);
+    const calls = [];
+    paseo.agents.list = async (options) => {
+      calls.push(options);
+      if (calls.length === 1) {
+        return {
+          entries: [{ agent: { ...state.agent, id: "a1", title: "第一页" } }],
+          pageInfo: { hasMore: true, nextCursor: "ac1" },
+        };
+      }
+      return {
+        entries: [{ agent: { ...state.agent, id: "a2", title: "第二页" } }],
+        pageInfo: { hasMore: false, nextCursor: null },
+      };
+    };
+
+    const sessions = await engine.listWorkspaceSessions("w1", paseo);
+    assert.deepEqual(sessions.map((session) => session.id).sort(), ["a1", "a2"]);
+    assert.deepEqual(calls, [
+      { includeBackground: true, page: { limit: 200 } },
+      { includeBackground: true, page: { limit: 200, cursor: "ac1" } },
+    ]);
+  });
+});
