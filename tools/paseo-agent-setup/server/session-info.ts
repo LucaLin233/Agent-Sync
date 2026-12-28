@@ -338,6 +338,30 @@ function readRoleSources(checkout: string): {
   return { sources, missing, unavailable: sources.length === 0 };
 }
 
+/** 与会话信息共用当前检出。新工作区只接受完整 Profile，历史版本仅供查看。 */
+export function inspectWorkspaceProfile(checkout: string, prompt?: string): {
+  status: "matched" | "missing" | "mismatch" | "unavailable";
+  role?: RoleKey;
+} {
+  if (!prompt?.trim()) return { status: "missing" };
+  const { sources, missing } = readRoleSources(checkout);
+  const source = sources.find(({ wrapper, body }) => body.trim() && wrapper.trim() === prompt.trim());
+  if (source) return { status: "matched", role: source.key };
+  if (missing.length || sources.some(({ body }) => !body.trim())) return { status: "unavailable" };
+  return { status: "mismatch" };
+}
+
+export function verifyWorkspaceProfile({ status }: ReturnType<typeof inspectWorkspaceProfile>): void {
+  if (status === "matched") return;
+  if (status === "missing") {
+    throw new Error("未收到角色提示词，请重新选择受管 Profile 后发送（workspace_profile_missing）");
+  }
+  if (status === "unavailable") {
+    throw new Error("无法读取完整角色源，请检查受管检出（workspace_profile_unavailable）");
+  }
+  throw new Error("角色正文与当前版本不一致，请核对受管 Profile 后重试（workspace_profile_mismatch）");
+}
+
 function comparePrompt(actual: string | null | undefined, expected: string): PromptMatch {
   if (!actual) return "missing";
   if (actual === expected) return "exact";

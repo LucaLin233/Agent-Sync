@@ -1,6 +1,8 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 
+export const guardMarker = "paseoAgentSetupDraft";
+
 /** Provider 与服务 ID 共用同一字符集；只作标识，不授予任何权限。 */
 export const ID = z.string().trim().min(1).max(64).regex(/^[a-z0-9][a-z0-9_-]*$/);
 /**
@@ -50,6 +52,11 @@ export const agentSetupSettings = defineSettings({
     disabledSkills: z.array(z.string()).max(64).optional(),
     /** 兼容旧文档，解析时丢弃退役的正文与技能字段。 */
     sharedPrompt: z.unknown().optional(),
+    roleGuard: z.strictObject({
+      enabled: z.boolean(),
+      diagnostics: z.boolean(),
+      providers: z.array(ID).max(32),
+    }).optional(),
     mcpEnabled: z.boolean().optional(),
     /** 受信配置里已登记服务的开关与 provider 绑定；未知 ID 在服务端忽略。 */
     servers: z.array(trustedServerSwitch).max(64).optional(),

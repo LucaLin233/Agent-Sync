@@ -1,8 +1,26 @@
 # Paseo 统一会话装配
 
-本插件只负责第三方 MCP 装配。受信配置决定可接收装配的 provider、认证目标、变量名、命令与桥接脚本；设置页可启停已登记服务及管理无认证 HTTPS 服务，不能改变认证目的地或命令。角色派发与技能由 Paseo 与各 provider 的原生能力承担，本插件不再提供角色派发工具、角色准入、技能索引、技能导入或停用管理。
+本插件提供第三方 MCP 装配、会话信息和可选的新工作区角色校验。受信配置决定可接收装配的 provider、认证目标、变量名、命令与桥接脚本；设置页可启停已登记服务及管理无认证 HTTPS 服务，不能改变认证目的地或命令。角色派发与技能由 Paseo 与各 provider 的原生能力承担，本插件不再提供角色派发工具、技能索引、技能导入或停用管理。
 
 角色派发按 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)：总控从 `list_profiles` 选择目标角色 Profile，手工映射到 `create_agent` 的 `provider` 与 `settings`（`systemPrompt`、`modeId`、`thinkingOptionId`、`options` 对应 `features`）。技能通过 provider 原生技能目录发现（例如 Codex `$CODEX_HOME/skills` 或用户技能根、Claude `$CLAUDE_CONFIG_DIR/skills`）。[角色 Profile](../../platforms/paseo/README.md#现行部署插件模式)在创建时提供完整角色正文；私人追加仍在 `daemon.appendSystemPrompt`。
+
+## 受管角色保护
+
+在受信配置中将 `shared.checkout` 指向 Agent-Sync 受管检出，并在 `providers` 登记需要保护的提供方。插件重载后，打开「设置 → 插件 → Paseo 统一会话装配 → 受管角色」，选择提供方并保存。设置页的「创建保护」和「装配诊断」可单独开启。仅开启诊断时，错误不会阻止创建。设置保存后对后续创建生效，不追改已有会话。
+
+未保存角色设置时，以下受信配置示例会为两个提供方启用保护。省略 `requireWorkspaceProfile` 默认关闭。只合并需要的字段并保留现有配置。已保存的插件设置优先，关闭时在设置页取消两个开关并保存。
+
+```json
+{
+  "providers": ["codex-cchp", "codex-cch"],
+  "requireWorkspaceProfile": ["codex-cchp", "codex-cch"],
+  "shared": { "checkout": "/home/example/agent-sync" }
+}
+```
+
+- **创建保护**要求受管声明和全文与当前六角色之一匹配，仅忽略首尾空白。缺失时重新选择 Profile 再发送。正文不一致时核对部署版本。旧正文、自定义提示词和未选角色也会被拦截。插件不会按模型猜测或替换角色，不能判断另一份有效正文是否符合用户原意。
+- **阶段核对**使用原生聊天草稿的 `agent.metadata.paseoAgentSetupDraft` 关联工作区提交、会话创建和创建后回读。已有工作区只核对后两阶段。每次创建分配独立标记，在打开前排除后台和带父会话标签的请求，再对前台聊天执行校验。并发复用标记时，无法区分的工作区阶段显示未验证。标记仅用于关联，不含正文或授权信息。0.22.4 新工作区即使没有标记，仍按 `clientMessageId` 的 `:initial-message` 后缀检查非后台、无调用方的首条聊天请求。该格式不是身份凭据。已有工作区若插件组件未挂载、标记写入失败或发送早于写入，无法保证拦截。无标记的程序派发不按手动草稿处理。
+- **会话信息**显示可关联的创建记录。持久化核对异步进行，首轮可能已经启动。显示核验中时可稍后刷新。未捕获、未验证和正文缺失分别展示。创建记录只保存在有限的插件内存中，重载或淘汰后仍可使用面板原有的当前正文核验。诊断日志不含正文。插件未加载时无保护。
 
 ## 受信配置与安全边界
 
@@ -30,7 +48,7 @@
 
 `bridge-http` 必须提供 `tokenEnv`，变量值只留在 daemon 启动环境和桥接 worker 指定的认证头中。`http` 明文只允许回环地址；stdio 只接受受信配置中的绝对命令路径与参数。单个服务可用 `providers` 缩小接收范围，省略则采用顶层名单。受信服务归一为同一 MCP 名且 provider 范围重叠时，加载拒绝（`server_scope_conflict`）。
 
-旧受信配置中的 `shared`（`checkout`、`skillsRoot`、`includeSkillIndex`、`includeBackground`、`startupArtifact`、`startupSha256`）除「当前会话信息」只读使用 `shared.checkout` 比对角色提示词外，其余解析后忽略；插件不据此读取技能或共享正文。
+旧受信配置中的 `shared`（`checkout`、`skillsRoot`、`includeSkillIndex`、`includeBackground`、`startupArtifact`、`startupSha256`）除「当前会话信息」和新工作区角色校验只读使用 `shared.checkout` 比对角色提示词外，其余解析后忽略；插件不据此读取技能或共享正文。
 
 ## 界面设置
 

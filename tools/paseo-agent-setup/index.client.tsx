@@ -2,6 +2,7 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { AgentSetupSettings } from "./client/settings";
 import { SessionInfoNativePanel, SessionInfoPill } from "./client/session-info";
 import { installPluginFonts } from "./client/web";
+import { RoleGuardComposerMarker } from "./client/role-guard";
 
 export default function contribute(client: PluginClientContext) {
   const stopFonts = installPluginFonts();
@@ -10,6 +11,10 @@ export default function contribute(client: PluginClientContext) {
     title: "Paseo 统一会话装配",
     icon: "Settings",
     Component: AgentSetupSettings,
+  });
+  const stopRoleMarker = client.addComposerItem?.({
+    id: "role-guard-marker",
+    Component: RoleGuardComposerMarker,
   });
   const stopPill = client.addComposerPillItem({
     id: "current-session-info",
@@ -27,6 +32,7 @@ export default function contribute(client: PluginClientContext) {
     stopFonts();
     stopPanel();
     stopPill();
+    stopRoleMarker?.();
     stopSettings();
   };
 }

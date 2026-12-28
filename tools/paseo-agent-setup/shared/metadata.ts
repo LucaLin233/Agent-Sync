@@ -25,6 +25,9 @@ const serverView = z.object({
 
 /** 设置页提交的完整表单值；等价于保存文档。 */
 const settingsView = z.object({
+  roleGuard: z.object({
+    enabled: z.boolean(), diagnostics: z.boolean(), providers: z.array(z.string()),
+  }).optional(),
   mcpEnabled: z.boolean(),
   servers: z.array(z.object({
     id: z.string(), enabled: z.boolean(), providers: z.array(z.string()),

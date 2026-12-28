@@ -40,6 +40,7 @@ export function buildPayload(input: {
   // 旧版顶层 providers 已退役，不写回保存载荷。
   const allowed = new Map(meta.mcp.servers.map((server) => [server.id, server.allowedProviders]));
   return {
+    ...(draft.roleGuard ? { roleGuard: draft.roleGuard } : {}),
     servers: (draft.servers ?? []).map((entry) => {
       const binding = narrowed(entry.providers, allowed.get(entry.id) ?? meta.providers);
       return binding === undefined
@@ -75,7 +76,7 @@ export function serviceCanEnable(
 
 export interface UnadoptedService {
   id: string;
-  kind: "trusted" | "public";
+  kind: "trusted" | "public" | "guard";
   reason: string;
 }
 
@@ -110,6 +111,13 @@ export function unadoptedAfterSave(input: {
   const ignored = new Map(meta.ignored.map((entry) => [entry.id, entry.reason]));
   const unadopted: UnadoptedService[] = [];
 
+  const expectedGuard = payload.roleGuard;
+  const actualGuard = meta.settings.roleGuard;
+  if (expectedGuard && (!actualGuard || expectedGuard.enabled !== actualGuard.enabled ||
+      expectedGuard.diagnostics !== actualGuard.diagnostics ||
+      !sameSet(expectedGuard.providers, actualGuard.providers))) {
+    unadopted.push({ kind: "guard", id: "角色保护", reason: "生效设置与提交值不一致" });
+  }
   for (const entry of payload.servers ?? []) {
     const expected = effectiveBinding(
       entry.providers,
@@ -166,6 +174,10 @@ export function prepareSave(input: {
   draft: AgentSetupSettings;
   meta: SetupMetadata;
 }): PreparedSave {
+  const guard = input.draft.roleGuard;
+  if (guard && (guard.enabled || guard.diagnostics) && !guard.providers.length) {
+    return { payload: null, error: "请至少选择一个受管 Provider" };
+  }
   const urlError = publicServerError(input.draft);
   if (urlError !== null) return { payload: null, error: urlError };
   return { payload: buildPayload(input), error: null };

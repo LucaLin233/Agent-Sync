@@ -1013,3 +1013,22 @@ test("SI-A03 元数据一直停留在旧 revision 时有界重试并给出可重
     await close();
   }
 });
+
+test("角色保护和诊断可独立保存，重读只保留选中范围", async () => {
+  const { renderer, h, close, act } = await mount((h) => {
+    h.state.rpcs["setup-metadata"] = async () => {
+      const current = structuredClone(meta);
+      current.settings.roleGuard = h.saved.at(-1)?.values.roleGuard ??
+        { enabled: false, diagnostics: false, providers: [] };
+      return current;
+    };
+  });
+  try {
+    const toggle = (label) => renderer.root.findByProps({ label, value: false }).props.onValueChange(true);
+    for (const label of ["创建保护", "装配诊断", "codex-cchp"]) await act(async () => toggle(label));
+    await act(async () => { await byLabel(renderer.root, "保存")[0].props.onPress(pressEvent); });
+    await settle(act);
+    assert.deepEqual(h.saved[0].values.roleGuard, { enabled: true, diagnostics: true, providers: ["codex-cchp"] });
+    assert.ok(h.toasts.some((toast) => /已保存/.test(toast.message)));
+  } finally { await close(); }
+});

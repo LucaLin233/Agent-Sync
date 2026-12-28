@@ -69,6 +69,7 @@ const CLIENT_STUB = `
 export function useRpc(contract) { return globalThis.__SESSION_INFO_UI__.rpcs[contract.name]; }
 export function useWorkspaceLayout() { return globalThis.__SESSION_INFO_UI__.workspaceLayout; }
 export function useSettings() { return { status: "loading" }; }
+export function useComposer() { return globalThis.__SESSION_INFO_UI__.composer ?? { context: "agent", setMetadata: async () => {} }; }
 `;
 
 const UI_STUB = `
@@ -1823,10 +1824,11 @@ test("徽标与统计：技能数字徽标区分零值/失败，MCP/工具按适
 });
 
 test("入口同时注册设置页、会话信息胶囊与原生标签页，清理函数全部调用", async (t) => {
-  const { module } = await loadModule(t, "index.client.tsx", ["index.client.tsx", "client/session-info.tsx", "shared/session-info.ts", "client/settings.tsx", "client/save.ts", "shared/metadata.ts", "shared/settings.ts", "client/web.ts"]);
+  const { module } = await loadModule(t, "index.client.tsx", ["index.client.tsx", "client/session-info.tsx", "client/role-guard.tsx", "shared/session-info.ts", "client/settings.tsx", "client/save.ts", "shared/metadata.ts", "shared/settings.ts", "client/web.ts"]);
   const removed = [];
   const client = {
     addSettingsScreen: (item) => { removed.push("settings:" + item.id); return () => removed.push("stop-settings"); },
+    addComposerItem: (item) => { removed.push("marker:" + item.id); return () => removed.push("stop-marker"); },
     addComposerPillItem: (item) => { removed.push("pill:" + item.id); return () => removed.push("stop-pill"); },
     addAgentPanel: (item) => {
       removed.push("panel:" + item.id + ":" + item.title + ":" + item.icon + ":" + item.minWidth + ":" + (item.Component?.name === "SessionInfoNativePanel"));
@@ -1835,11 +1837,11 @@ test("入口同时注册设置页、会话信息胶囊与原生标签页，清�
   };
   const cleanup = module.default(client);
   assert.deepEqual(removed, [
-    "settings:paseo-agent-setup", "pill:current-session-info",
+    "settings:paseo-agent-setup", "marker:role-guard-marker", "pill:current-session-info",
     "panel:current-session-info:当前会话信息:Info:320:true",
   ]);
   cleanup();
-  assert.deepEqual(removed.slice(3).sort(), ["stop-panel", "stop-pill", "stop-settings"]);
+  assert.deepEqual(removed.slice(4).sort(), ["stop-marker", "stop-panel", "stop-pill", "stop-settings"]);
   });
 
 test("组件实际渲染应用插件私有字体栈，原生平台不注入字体覆盖", async (t) => {
@@ -1987,4 +1989,97 @@ test("SI-A06 Profile 正文缺失显示缺少完整提示词，区别于未找�
   const nf = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => notFound, 960);
   await nf.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   assert.ok(textOf(nf.renderer.root).includes("未找到对应的角色配置。"));
+});
+
+
+test("角色草稿标记：每草稿独立且稳定，已有标记不重写，运行会话不写，写入失败不阻断", async (t) => {
+  const { module } = await loadModule(t, "client/role-guard.tsx", ["client/role-guard.tsx", "shared/settings.ts"]);
+  const React = await import("react");
+  const { create, act } = await import("react-test-renderer");
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const settle = () => act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const markerOf = (metadata) => metadata.paseoAgentSetupDraft;
+  const composer = (context, metadata = {}, behavior = "ok") => {
+    const calls = [];
+    return {
+      calls,
+      metadata,
+      value: {
+        context,
+        agent: { metadata },
+        setMetadata: async (patch) => {
+          calls.push({ ...patch });
+          if (behavior === "throw") throw new Error("write failed");
+          Object.assign(metadata, patch);
+        },
+      },
+    };
+  };
+  const mount = async (value) => {
+    globalThis.__SESSION_INFO_UI__ = { rpcs: {}, width: 960, composer: value };
+    let renderer;
+    await act(async () => {
+      renderer = create(React.createElement(module.RoleGuardComposerMarker, {}));
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    return renderer;
+  };
+  const rerender = async (renderer, value) => {
+    globalThis.__SESSION_INFO_UI__.composer = value;
+    await settle();
+    await act(async () => { renderer.update(React.createElement(module.RoleGuardComposerMarker, {})); });
+    await settle();
+  };
+
+  // 两个并发草稿（含 new-workspace）：各自生成独立前缀标记，不共用固定键。
+  const draftA = composer("draft");
+  const draftB = composer("new-workspace");
+  const renderA = await mount(draftA.value);
+  const renderB = await mount(draftB.value);
+  assert.equal(draftA.calls.length, 1);
+  assert.equal(draftB.calls.length, 1);
+  assert.match(markerOf(draftA.metadata), /^draft:[a-z0-9-]{8,64}$/);
+  assert.match(markerOf(draftB.metadata), /^new-workspace:[a-z0-9-]{8,64}$/);
+  assert.notEqual(markerOf(draftA.metadata), markerOf(draftB.metadata));
+
+  // 重渲染：已有标记时不再重复 setMetadata。
+  await rerender(renderA, draftA.value);
+  await rerender(renderB, draftB.value);
+  assert.equal(draftA.calls.length, 1, "草稿 A 重渲染不重复写");
+  assert.equal(draftB.calls.length, 1, "新工作区草稿重渲染不重复写");
+
+  const next = composer("draft");
+  await rerender(renderA, next.value);
+  assert.equal(next.calls.length, 1);
+  assert.notEqual(markerOf(next.metadata), markerOf(draftA.metadata));
+
+  // 已有合法标记不重写；运行会话不写。
+  const premarked = composer("draft", { paseoAgentSetupDraft: "draft:existing-12345678" });
+  await mount(premarked.value);
+  assert.equal(premarked.calls.length, 0, "已有标记不重写");
+  const running = composer("agent", {});
+  await mount(running.value);
+  assert.equal(running.calls.length, 0, "运行会话不写标记");
+
+  // 写入失败被捕获，不产生未处理拒绝，也不阻断后续重渲染。
+  const failing = composer("draft", {}, "throw");
+  const renderFailing = await mount(failing.value);
+  assert.equal(failing.calls.length, 1);
+  await rerender(renderFailing, failing.value);
+  assert.equal(failing.calls.length, 1, "失败后不因重渲染无限重试");
+
+  await act(async () => { renderA.unmount(); renderB.unmount(); renderFailing.unmount(); });
+});
+
+test("会话信息区分未捕获和持久化不匹配", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const props = {
+    ...DEFAULT_PROPS, params: { agentId: "agent_1" }, revision: 1,
+    tab: { id: "tab_1", state: undefined, setState() {}, setModified() {}, setTitle() {} },
+  };
+  const { renderer, act } = await mountPanel(module.SessionInfoNativePanel, props,
+    async () => sampleInfo({ roleCheck: { source: "new-workspace", creation: "matched", persisted: "mismatch" } }));
+  const text = textOf(renderer.root);
+  assert.match(text, /新工作区.*工作区提交未捕获.*会话创建匹配.*持久化不一致/);
+  await act(async () => renderer.unmount());
 });
