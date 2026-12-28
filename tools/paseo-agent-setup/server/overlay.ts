@@ -122,6 +122,7 @@ export function overlaySettings(base: SetupConfig, values: AgentSetupSettings): 
 export function setupMetadata(base: SetupConfig, values: AgentSetupSettings = {}): SetupMetadata {
   const resolved = resolveSettings(base, values);
   return {
+    configured: true,
     providers: [...base.providers],
     settings: {
       mcpEnabled: resolved.effective.mcpEnabled ?? false,

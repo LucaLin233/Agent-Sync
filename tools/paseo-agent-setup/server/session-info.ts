@@ -503,13 +503,27 @@ export async function collectSessionInfo(
     if (!gateway) return null;
     const expectedId = `${gateway}-${key}`;
     const matches = configProfiles.filter((profile) => (
-      profile.id === expectedId && profile.provider === provider && profile.prompt !== null
+      profile.id === expectedId && profile.provider === provider
     ));
     return matches.length === 1 ? matches[0] : null;
   };
   const compareProfile = (source: RoleSource) => {
     const profile = findProfile(agentSnapshot?.provider ?? null, source.key);
-    if (!profile || profile.prompt === null) return;
+    if (!profile) return;
+    const systemPromptLength = profile.prompt === null ? null : profile.prompt.length;
+    // 先按 ID 与 provider 唯一定位 Profile，再区分“正文缺失”与“未找到配置”。
+    if (profile.prompt === null || profile.prompt.trim().length === 0) {
+      profileMatch = {
+        id: profile.id,
+        name: profile.name,
+        provider: profile.provider,
+        model: profile.model,
+        modeId: profile.modeId,
+        match: "missing",
+        systemPromptLength,
+      };
+      return;
+    }
     // 保存的受管 Profile 始终按声明包装全文比较；持久化会话才允许正式 SDK 纯角色正文。
     const profileResult = comparePrompt(profile.prompt, source.wrapper);
     profileMatch = {
@@ -520,7 +534,7 @@ export async function collectSessionInfo(
       modeId: profile.modeId,
       // Profile 始终只与当前部署 wrapper 比较；历史证据只影响持久化会话。
       match: profileResult === "older" ? "mismatch" : profileResult,
-      systemPromptLength: profile.prompt.length,
+      systemPromptLength,
     };
   };
   const historicalMatch = (actual: string, expected: string): boolean => {
@@ -1028,7 +1042,9 @@ export async function collectSessionInfo(
           servers: captured.mcpServers.map((item) => ({ ...item, providers: [...item.providers] })),
           total: captured.totalMcpServers,
           truncated: captured.totalMcpServers > captured.mcpServers.length,
-          note: "来自本插件本次打开实际写入的服务 ID、目标名与提供方归属；超过列表上限时保留实际总数，未列出的目标标为未确认；不证明 provider 已接受并加载。",
+          note: captured.capabilities?.mcpServers === false
+            ? "本次打开明确不支持 MCP（capabilities.mcpServers=false），本插件未写入服务；不证明 provider 已接受并加载。"
+            : "来自本插件本次打开实际写入的服务 ID、目标名与提供方归属；超过列表上限时保留实际总数，未列出的目标标为未确认；不证明 provider 已接受并加载。",
         }
       : {
           status: "unverified" as const,

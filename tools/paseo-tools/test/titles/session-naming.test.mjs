@@ -161,3 +161,35 @@ test("turns are grouped chronologically and keep a question before its answer", 
   assert.ok(turns[0].text.startsWith("用户：先看 Codex"));
   assert.ok(turns[0].text.includes("助手：因为 daemon"));
 });
+
+
+test("automatic session naming requires both a completed turn and a real turn id", () => {
+  // A reconcile scan has no real turn id and no outcome; even a long answer is
+  // not proof that the turn finished, so it must wait.
+  assert.deepEqual(plan({ turnId: null }), { kind: "wait", reason: "no_new_turn" });
+  assert.deepEqual(plan({ turnId: "" }), { kind: "wait", reason: "no_new_turn" });
+  // A reconcile scan that carries an answer still must not spend the first
+  // attempt without a real turn id.
+  assert.deepEqual(
+    plan({ turnId: null, hasAnswer: true, completed: false }),
+    { kind: "wait", reason: "no_new_turn" },
+  );
+  // The same requirement applies to the one-time legacy repair.
+  const legacy = { status: "done", title: "先看 Codex 为什么走", error: "model_failed", at: "x" };
+  assert.deepEqual(
+    plan({ state: legacy, currentTitle: "先看 Codex 为什么走", provisional: false, turnId: null }),
+    { kind: "wait", reason: "no_new_turn" },
+  );
+  assert.deepEqual(
+    plan({ state: legacy, currentTitle: "先看 Codex 为什么走", provisional: false, turnId: "" }),
+    { kind: "wait", reason: "no_new_turn" },
+  );
+  assert.deepEqual(
+    plan({ state: legacy, currentTitle: "先看 Codex 为什么走", provisional: false, completed: false }),
+    { kind: "wait", reason: "awaiting_answer" },
+  );
+  assert.deepEqual(
+    plan({ state: legacy, currentTitle: "先看 Codex 为什么走", provisional: false, turnId: "t1" }),
+    { kind: "generate", attempt: 2, repair: true },
+  );
+});

@@ -1,6 +1,6 @@
 import { useRpc, type AgentRef } from "@getpaseo/plugin/client";
 import { useQuery, type QueryFunctionContext, type QueryState } from "@tanstack/react-query";
-import { cumulativeUsageRpc, type CumulativeUsage } from "../../shared/metrics/cumulative.ts";
+import { cumulativeAgentLimitError, cumulativeUsageRpc, CUMULATIVE_AGENT_LIMIT, type CumulativeUsage } from "../../shared/metrics/cumulative.ts";
 import { workspaceInScope, type WorkspaceScope } from "../../shared/metrics/scope.ts";
 import type { CumulativeHub } from "./cumulative-hub.ts";
 
@@ -55,6 +55,11 @@ export async function readCumulativeIntoHub(input: {
 }): Promise<CumulativeUsage> {
   const { hub, workspaceId } = input;
   const ticket = hub.begin(workspaceId);
+  const limitError = cumulativeAgentLimitError(input.agentIds);
+  if (limitError) {
+    hub.publish(workspaceId, ticket, { rate: null, error: limitError });
+    throw new Error(limitError);
+  }
   try {
     const result = await input.run({
       workspaceId,
@@ -94,7 +99,8 @@ export interface CumulativeQueryInput {
  */
 export function cumulativeQueryOptions(input: CumulativeQueryInput) {
   const ids = [...input.agentIds].sort();
-  const enabled = input.enabled && ids.length > 0;
+  const overLimit = ids.length > CUMULATIVE_AGENT_LIMIT;
+  const enabled = input.enabled && ids.length > 0 && !overLimit;
   const queryKey = cumulativeQueryKey(
     input.hostId,
     input.workspaceId,
@@ -109,8 +115,9 @@ export function cumulativeQueryOptions(input: CumulativeQueryInput) {
     retry: false,
     // A cold RPC can resolve before session data is available. Give an empty
     // result a short recovery window, then leave genuinely empty workspaces quiet.
+    // An over-limit member set is never requested, split, or retried.
     refetchInterval: ({ state }: { state: QueryState<CumulativeUsage> }) => {
-      if (!enabled) return false;
+      if (!enabled || overLimit) return false;
       const retryEmpty = state.data?.rate === null && state.dataUpdateCount < STARTUP_READ_LIMIT;
       return state.status === "error" || retryEmpty ? CUMULATIVE_ERROR_RETRY_MS : false;
     },

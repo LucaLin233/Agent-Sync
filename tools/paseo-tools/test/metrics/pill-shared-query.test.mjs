@@ -521,3 +521,38 @@ test("two panel events after a closed runtime stream both reach the label", asyn
   await advance(t, 0);
   assert.equal(fake.pills.get("a").label, "97.6%");
 });
+
+test("each finished turn bumps recent once; cumulative follow-ups do not bump it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const fake = fakeClient();
+  const shared = createSharedStore();
+  const runtime = startPillRuntime(fake.deps, createCumulativeHub(), shared);
+  t.after(() => runtime.dispose());
+  fake.settings(scope());
+  fake.directory([agent("a", { status: "running" })]);
+  const release = shared.claimSurface(WS);
+  t.after(release);
+
+  fake.directory([agent("a", { status: "idle", updatedAt: "2026-11-28T00:00:00Z" })]);
+  await advance(t, 1_200);
+  assert.equal(shared.recentRevision(WS), 1, "one recent refresh for the finished turn");
+  assert.equal(shared.workspaceRevision(WS), 1, "one cumulative follow-up");
+
+  await advance(t, 1_200);
+  assert.equal(shared.recentRevision(WS), 1, "delayed cumulative follow-ups never re-scan recent");
+  assert.equal(shared.workspaceRevision(WS), 2);
+});
+
+test("with cumulative disabled a finished turn still refreshes recent, and reads no cumulative", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const fake = fakeClient();
+  const shared = createSharedStore();
+  const runtime = startPillRuntime(fake.deps, createCumulativeHub(), shared);
+  t.after(() => runtime.dispose());
+  fake.settings(scope({ enabled: false }));
+  fake.directory([agent("a", { status: "running" })]);
+  fake.directory([agent("a", { status: "idle", updatedAt: "2026-11-28T00:00:00Z" })]);
+  await advance(t, 5_000);
+  assert.equal(shared.recentRevision(WS), 1);
+  assert.equal(fake.calls.filter((call) => call.type === "rpc").length, 0);
+});

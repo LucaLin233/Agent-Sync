@@ -369,6 +369,29 @@ export function formatDurationMs(value: number | null | undefined): string {
   return value < 1_000 ? countFormat.format(value) + " ms" : secondsFormat.format(value / 1_000) + " 秒";
 }
 
+/** Cumulative coverage is meaningful only with a positive covered/total pair. */
+export function formatCoverage(covered: number | null | undefined, eligible: number | null | undefined): string {
+  if (
+    covered === null || covered === undefined ||
+    eligible === null || eligible === undefined ||
+    !Number.isSafeInteger(covered) || !Number.isSafeInteger(eligible) ||
+    covered <= 0 || eligible <= 0
+  ) return "—";
+  return "覆盖 " + covered + " / " + eligible;
+}
+
+/** Whole-turn elapsed is a speed-sample value; no samples means no value. */
+export function formatSpeedSampleDuration(elapsedMs: number | null | undefined, speedSamples: number | null | undefined): string {
+  if (!speedSamples || speedSamples <= 0 || elapsedMs === null || elapsedMs === undefined) return "—";
+  return formatDurationMs(elapsedMs);
+}
+
+/** Output tokens in the same bucket; no samples means no value. */
+export function formatSpeedSampleCount(outputTokens: number | null | undefined, speedSamples: number | null | undefined): string {
+  if (!speedSamples || speedSamples <= 0 || outputTokens === null || outputTokens === undefined) return "—";
+  return formatTokenCount(outputTokens);
+}
+
 /** A completed turn selected only by its own completion time. */
 export interface CompletedTurnSample {
   completedAt: number;

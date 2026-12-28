@@ -4,6 +4,16 @@ import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { createCumulativeHub } from "../../client/metrics/cumulative-hub.ts";
 import { cumulativeQueryOptions, CUMULATIVE_ERROR_RETRY_MS } from "../../client/metrics/use-cumulative.ts";
+import {
+  mountedUsagePass,
+  recentUsageReadEnabled,
+  readWorkspaceUsagePass,
+  rememberUsagePass,
+  workspaceUsageIdentityQueryKey,
+  workspaceUsageQueryKey,
+} from "../../client/metrics/use-usage.ts";
+import { startPillRuntime } from "../../client/metrics/pill-runtime.ts";
+import { createSharedStore } from "../../client/metrics/shared-store.ts";
 import { scopeQueryKey } from "../../shared/metrics/scope.ts";
 
 const HOST = "host_mount";
@@ -355,4 +365,263 @@ test("opening the panel after the pill read shares its key instead of reading tw
   assert.equal(cumulativeEntries.filter((query) => query.state.data !== undefined).length, 1,
     "one fetched cumulative cache entry for the pill and the popover");
   assert.equal(cumulativeEntries.filter((query) => query.state.status === "error").length, 0);
+});
+
+test("201 members are not requested, not split, and never retried", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const hub = createCumulativeHub();
+  let calls = 0;
+  const ids = Array.from({ length: 201 }, (_, index) => `agent-${index}`);
+  const { stop } = mount({
+    hostId: HOST,
+    workspaceId: WS,
+    agentIds: ids,
+    enabled: true,
+    scopeKey: scopeQueryKey(scope),
+    settingsRevision: 0,
+    workspaceRevision: 0,
+    hub,
+    run: async () => {
+      calls += 1;
+      return reply(0.976);
+    },
+  });
+  t.after(stop);
+  await flush();
+  t.mock.timers.tick(CUMULATIVE_ERROR_RETRY_MS * 4);
+  await flush();
+  assert.equal(calls, 0, "over-limit is never sent or split");
+  assert.equal(hub.read(WS), undefined, "no gated query publishes a fake payload");
+});
+
+test("200 members are one normal request", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const hub = createCumulativeHub();
+  const ids = Array.from({ length: 200 }, (_, index) => `agent-${index}`);
+  const requests = [];
+  const { stop } = mount({
+    hostId: HOST,
+    workspaceId: WS,
+    agentIds: ids,
+    enabled: true,
+    scopeKey: scopeQueryKey(scope),
+    settingsRevision: 0,
+    workspaceRevision: 0,
+    hub,
+    run: async (input) => {
+      requests.push(input);
+      return reply(0.976);
+    },
+  });
+  t.after(stop);
+  await flush();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].agentIds.length, 200);
+});
+
+test("two terminal turns keep a mounted panel updated through one recent read each, across the full follow-up window", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const shared = createSharedStore();
+  const hub = createCumulativeHub();
+  const roundScope = { ...scope, workspaceIds: [WS] };
+  const release = shared.claimSurface(WS);
+  t.after(release);
+  let runtimeCalls = 0;
+  let agentHandlers = null;
+  let settingsHandlers = null;
+  const runtime = startPillRuntime({
+    addPill({ agentId }) {
+      return { update() {}, remove() {} };
+    },
+    openPanel() {},
+    requestCumulative() {
+      runtimeCalls += 1;
+      return new Promise(() => {});
+    },
+    requestScope: () => new Promise(() => {}),
+    subscribeAgents(handlers) {
+      agentHandlers = handlers;
+      return () => { agentHandlers = null; };
+    },
+    subscribeSettings(handlers) {
+      settingsHandlers = handlers;
+      return () => { settingsHandlers = null; };
+    },
+  }, hub, shared);
+  t.after(() => runtime.dispose());
+  const agent = (status, updatedAt) => ({ id: "a", workspaceId: WS, provider: "codex", status, updatedAt });
+  settingsHandlers.next(roundScope);
+  agentHandlers.snapshot([agent("running", "2026-11-28T00:00:00Z")]);
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const rates = [0.25, 0.6, 0.61, 0.62, 0.63, 0.74, 0.75];
+  let panelCalls = 0;
+  const options = () => cumulativeQueryOptions({
+    hostId: HOST,
+    workspaceId: WS,
+    agentIds: ["a"],
+    enabled: true,
+    scopeKey: scopeQueryKey(roundScope),
+    settingsRevision: shared.revision(),
+    workspaceRevision: shared.workspaceRevision(WS),
+    hub,
+    run: async () => {
+      const rate = rates[panelCalls];
+      panelCalls += 1;
+      return { ...reply(rate), workspaceId: WS };
+    },
+  });
+  const observer = new QueryObserver(client, options());
+  const unsubscribeObserver = observer.subscribe(() => {});
+  const recentCalls = [];
+  const recentOptions = () => ({
+    queryKey: workspaceUsageQueryKey(HOST, WS, ["a"], shared.recentRevision(WS)),
+    enabled: true,
+    retry: false,
+    queryFn: async () => {
+      recentCalls.push(shared.recentRevision(WS));
+      return new Map();
+    },
+  });
+  const recentObserver = new QueryObserver(client, recentOptions());
+  const unsubscribeRecent = recentObserver.subscribe(() => {});
+  const unsubscribeShared = shared.subscribe(() => {
+    observer.setOptions(options());
+    recentObserver.setOptions(recentOptions());
+  });
+  t.after(() => {
+    unsubscribeShared();
+    unsubscribeRecent();
+    unsubscribeObserver();
+    recentObserver.destroy();
+    observer.destroy();
+    client.clear();
+  });
+
+  await flush();
+  assert.equal(panelCalls, 1);
+  assert.equal(recentCalls.length, 1, "the recent query reads once for the initial member set");
+  assert.equal(hub.read(WS)?.rate, 0.25);
+
+  agentHandlers.snapshot([agent("idle", "2026-11-28T00:01:00Z")]);
+  t.mock.timers.tick(1_200);
+  await flush();
+  assert.equal(shared.recentRevision(WS), 1);
+  assert.equal(shared.workspaceRevision(WS), 1);
+  assert.equal(runtimeCalls, 0, "the mounted surface owns the read");
+  assert.equal(panelCalls, 2, "one cumulative read per finished turn");
+  assert.deepEqual(recentCalls, [0, 1], "the recent query moves once with the terminal turn");
+  assert.equal(hub.read(WS)?.rate, 0.6);
+
+  // The complete follow-up window: cumulative keeps its three delayed reads,
+  // but the recent pass stays on the one terminal revision.
+  t.mock.timers.tick(1_200);
+  await flush();
+  t.mock.timers.tick(1_200);
+  await flush();
+  t.mock.timers.tick(5_000);
+  await flush();
+  assert.equal(shared.recentRevision(WS), 1, "delayed cumulative follow-ups never re-scan recent");
+  assert.equal(shared.workspaceRevision(WS), 3, "the follow-up chain completes its three reads");
+  assert.equal(shared.manualRevision(WS), 0, "terminal follow-ups never move the manual detail revision");
+  assert.equal(panelCalls, 4, "one cumulative read per follow-up revision");
+  assert.deepEqual(recentCalls, [0, 1], "no cumulative follow-up re-issued the recent query");
+
+  agentHandlers.snapshot([agent("running", "2026-11-28T00:02:00Z")]);
+  agentHandlers.snapshot([agent("idle", "2026-11-28T00:05:00Z")]);
+  t.mock.timers.tick(1_200);
+  await flush();
+  t.mock.timers.tick(1_200);
+  await flush();
+  t.mock.timers.tick(1_200);
+  await flush();
+  t.mock.timers.tick(5_000);
+  await flush();
+  assert.equal(shared.recentRevision(WS), 2);
+  assert.equal(shared.workspaceRevision(WS), 6);
+  assert.equal(panelCalls, 7, "no duplicate cumulative read for an unchanged member set");
+  assert.deepEqual(recentCalls, [0, 1, 2], "one recent read per round, no duplicate");
+  assert.equal(hub.read(WS)?.rate, 0.75, "the second turn lands without a manual refresh");
+});
+
+test("201 members disable recent reads in the hook helper, 200 stay enabled", () => {
+  const ids = (count) => Array.from({ length: count }, (_, index) => `agent-${index}`);
+  assert.equal(recentUsageReadEnabled(ids(0)), false);
+  assert.equal(recentUsageReadEnabled(ids(200)), true);
+  assert.equal(recentUsageReadEnabled(ids(201)), false);
+});
+
+test("the mounted success memory survives GC per identity, ignores aborts, and never revives gone", () => {
+  const a = new Map([["a", { state: "fresh", cacheSample: { input: 1000, cached: 680 } }]]);
+  const b = new Map([["a", { state: "fresh", cacheSample: { input: 1000, cached: 870 } }]]);
+  const kept = rememberUsagePass(null, "k1", a, 1, false);
+  assert.equal(mountedUsagePass(kept, "k1"), a, "same host + workspace + member identity keeps 68% after cache GC");
+  assert.equal(mountedUsagePass(kept, "k2"), undefined, "a changed member set clears it");
+  const ignored = rememberUsagePass(kept, "k1", b, 2, true);
+  assert.equal(ignored, kept, "an aborted old pass cannot overwrite the newer success");
+  const newer = rememberUsagePass(kept, "k1", b, 2, false);
+  assert.equal(mountedUsagePass(newer, "k1").get("a").cacheSample.cached, 870);
+  const late = rememberUsagePass(newer, "k1", a, 1, false);
+  assert.equal(late, newer, "a delayed older revision cannot replace the newer one");
+  const gone = new Map([["a", { state: "gone", cacheSample: null }]]);
+  const rememberedGone = rememberUsagePass(newer, "k1", gone, 3, false);
+  assert.equal(mountedUsagePass(rememberedGone, "k1").get("a").state, "gone");
+});
+
+test("an aborted old pass cannot overwrite the newer pass, and a failure keeps only its own identity", async () => {
+  const fresh = { usage: { inputTokens: 870, cachedInputTokens: 760, outputTokens: 1, contextWindowUsedTokens: 1, contextWindowMaxTokens: 2 }, cacheSample: { input: 1000, cached: 870 }, kind: "codex", state: "fresh" };
+  const oldPass = new AbortController();
+  const result = await readWorkspaceUsagePass({
+    hostId: HOST,
+    workspaceId: WS,
+    agentIds: ["a"],
+    signal: oldPass.signal,
+    readAgent: async () => {
+      oldPass.abort();
+      return { result: { agent: { provider: "codex" } }, workspaceId: WS, archivedAt: null, lastUsage: { inputTokens: 400, cachedInputTokens: 160, outputTokens: 1, contextWindowUsedTokens: 1, contextWindowMaxTokens: 2 } };
+    },
+  });
+  assert.equal(result.aborted, true, "the late 40% pass reports that it was superseded");
+  assert.equal(result.snapshots.get("a").cacheSample.cached, 160);
+
+  // A transient failure carries the same identity's successful snapshot as stale.
+  const failed = await readWorkspaceUsagePass({
+    hostId: HOST,
+    workspaceId: WS,
+    agentIds: ["a"],
+    signal: new AbortController().signal,
+    readAgent: async () => { throw new Error("transient"); },
+    previous: new Map([["a", fresh]]),
+  });
+  assert.equal(failed.aborted, false);
+  assert.equal(failed.snapshots.get("a").state, "stale");
+  assert.equal(failed.snapshots.get("a").cacheSample.cached, 870, "the 87% reading survives a failed refresh");
+
+  // A gone session is a real absence: a later transient error must not revive it.
+  const gone = await readWorkspaceUsagePass({
+    hostId: HOST,
+    workspaceId: WS,
+    agentIds: ["a"],
+    signal: new AbortController().signal,
+    readAgent: async () => { throw new Error("transient"); },
+    previous: new Map([["a", { usage: null, cacheSample: null, kind: null, state: "gone" }]]),
+  });
+  assert.equal(gone.snapshots.get("a").state, "gone");
+  assert.equal(gone.snapshots.get("a").cacheSample, null);
+});
+
+test("a refresh revision changes the recent key but keeps one stable member-set identity", () => {
+  const at0 = workspaceUsageQueryKey(HOST, WS, ["b", "a"], 0);
+  const at1 = workspaceUsageQueryKey(HOST, WS, ["a", "b"], 1);
+  assert.notDeepEqual(at0, at1);
+  assert.deepEqual(
+    workspaceUsageIdentityQueryKey(HOST, WS, ["b", "a"]),
+    workspaceUsageIdentityQueryKey(HOST, WS, ["a", "b"]),
+    "same host + workspace + sorted members carries the last success across a refresh",
+  );
+  assert.notDeepEqual(
+    workspaceUsageIdentityQueryKey(HOST, WS, ["a", "b"]),
+    workspaceUsageIdentityQueryKey(HOST, WS, ["a"]),
+    "a changed member set never reuses an old row",
+  );
 });

@@ -5,11 +5,20 @@ import { z } from "zod";
  * Cumulative Codex usage for one visible workspace. The server only returns
  * aggregate counts and coverage; no session paths, IDs, or content cross the RPC.
  */
+/** The cumulative RPC accepts at most this many workspace members in one read. */
+export const CUMULATIVE_AGENT_LIMIT = 200;
+
+/** Explicit over-limit reason: never split into batches or silently truncate. */
+export function cumulativeAgentLimitError(agentIds: readonly string[]): string | null {
+  if (agentIds.length <= CUMULATIVE_AGENT_LIMIT) return null;
+  return `累计会话超限：${agentIds.length} 个，超过上限 ${CUMULATIVE_AGENT_LIMIT} 个（不分批、不截断；累计、详情与最近样本停止读取）`;
+}
+
 export const cumulativeUsageRpc = defineRpc({
   name: "workspace-metrics.cumulative",
   input: z.object({
     workspaceId: z.string().min(1).max(128),
-    agentIds: z.array(z.string().min(1).max(128)).min(1).max(200),
+    agentIds: z.array(z.string().min(1).max(128)).min(1).max(CUMULATIVE_AGENT_LIMIT),
     /** Manual refresh bypasses the short aggregation cache. */
     refresh: z.boolean().optional(),
   }),

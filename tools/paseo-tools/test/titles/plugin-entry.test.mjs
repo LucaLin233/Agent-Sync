@@ -51,10 +51,16 @@ function makePaseo(state) {
   return {
     config: { get: async () => ({ config: { providers: { cchp: { extends: "codex", label: "CCHP" } } } }) },
     providers: {
-      snapshot: async () => ({ entries: [{
-        provider: "cchp", status: "ready", enabled: true, models: [{ id: "m1", label: "M", isDefault: true }],
-      }] }),
-      listModels: async () => ({ models: [] }),
+      snapshot: async () => {
+        state.providerSnapshots = (state.providerSnapshots ?? 0) + 1;
+        return { entries: [{
+          provider: "cchp", status: "ready", enabled: true, models: [{ id: "m1", label: "M", isDefault: true }],
+        }] };
+      },
+      listModels: async () => {
+        state.providerListModels = (state.providerListModels ?? 0) + 1;
+        return { models: [] };
+      },
     },
     projects: { list: async () => ({ projects: [] }) },
     workspaces: {
@@ -100,14 +106,15 @@ async function seedState(root, agentEntry) {
   }), { encoding: "utf8", mode: 0o600 });
 }
 
-async function contributed(root, state) {
+async function contributed(root, state, options = {}) {
   // Persist before the engine is constructed: it loads state once on startup.
   if (state.persist) await seedState(root, state.persist);
   const { createChineseTitles } = await import("../../server/titles/plugin.ts");
   const hooks = new Map();
   const rpcs = [];
+  const enabled = options.enabled ?? true;
   const settings = {
-    read: async () => ({ status: "ready", revision: "1", values: settingsSchema.parse({ enabled: true, autoNameSessions: true }) }),
+    read: async () => ({ status: "ready", revision: "1", values: settingsSchema.parse({ enabled, autoNameSessions: true }) }),
     subscribe: () => () => undefined,
   };
   const server = {
@@ -247,6 +254,128 @@ test("after a session is named, later turns do no reads and no model calls", asy
       assert.equal(reads, 0, "a finished session causes no agent refresh");
       assert.equal(state.modelCalls, 0, "and no model call");
       assert.equal(state.agent.title, "排查 Codex 长连接原因");
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+
+test("a settings read that resolves after a stop/restart never launches the old engine's CLI baseline", async () => {
+  await withSandbox(async (root) => {
+    const binDir = join(root, "bin");
+    await fs.mkdir(binDir, { recursive: true, mode: 0o700 });
+    const log = join(root, "paseo-cli.log");
+    const script = join(binDir, "paseo");
+    await fs.writeFile(script, `#!/bin/sh
+printf '%s\\n' "$*" >> ${JSON.stringify(log)}
+case "$1 $2" in
+  "project ls") printf '[]\\n' ;;
+  "workspace ls") printf '[]\\n' ;;
+  "agent ls") printf '[]\\n' ;;
+  *) printf '{}\\n' ;;
+esac
+`, { mode: 0o755 });
+    process.env.PATH = `${binDir}:/nonexistent-for-plugin-entry-test`;
+
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let holdRead = false;
+    const state = initialState();
+    const { createChineseTitles } = await import("../../server/titles/plugin.ts");
+    const settings = {
+      read: async () => {
+        if (holdRead) {
+          holdRead = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return { status: "ready", revision: "1", values: settingsSchema.parse({ enabled: true, autoNameSessions: true }) };
+      },
+      subscribe: () => () => undefined,
+    };
+    const hooks = new Map();
+    const server = {
+      registerSettings: () => settings,
+      addHook: (name, handler) => { hooks.set(name, handler); return () => undefined; },
+      handle: () => undefined,
+      registerProvider: () => undefined,
+      registerUsageSource: () => undefined,
+      registerWorktreeManager: () => () => undefined,
+    };
+    const titleModule = createChineseTitles(server);
+    const readLog = async () =>
+      (await fs.readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
+    const waitForLog = async (expected) => {
+      for (let attempt = 0; attempt < 300; attempt += 1) {
+        const lines = await readLog();
+        if (lines.length >= expected) return lines;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return readLog();
+    };
+    try {
+      // The switch's initial read starts the first engine and its baseline.
+      const initial = await waitForLog(3);
+      assert.equal(initial.length, 3);
+
+      // Stop, then start a new engine whose settings read stays pending.
+      titleModule.stop();
+      holdRead = true;
+      titleModule.start();
+      await entered.promise;
+
+      // Immediate reopen while the old read is pending: the fresh engine runs
+      // its own three baseline queries.
+      titleModule.stop();
+      titleModule.start();
+      const before = await waitForLog(6);
+      assert.equal(before.length, 6, "the fresh engine runs the three baseline queries");
+
+      // Release the old settings read: it must see engine !== current and stop
+      // instead of launching a second set of three CLI queries.
+      release.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      assert.deepEqual(await readLog(), before, "the disposed instance launches no duplicate CLI baseline");
+    } finally {
+      titleModule.stop();
+    }
+  });
+});
+
+
+test("the provider catalog RPC is empty and query-free when the module is off", async () => {
+  await withSandbox(async (root) => {
+    const state = initialState();
+    const { rpcs, paseo, cleanup } = await contributed(root, state, { enabled: false });
+    try {
+      cleanup();
+      const catalog = rpcs.find((entry) => entry.name === "chinese-titles.provider-catalog");
+      assert.ok(catalog, "catalog RPC is registered");
+      const result = await catalog.handler({}, { paseo });
+      assert.deepEqual(result.providers, []);
+      assert.equal(state.providerSnapshots ?? 0, 0, "disabled catalog performs no provider snapshot");
+      assert.equal(state.providerListModels ?? 0, 0, "disabled catalog performs no model queries");
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+test("the provider catalog RPC answers while enabled even before the engine starts", async () => {
+  await withSandbox(async (root) => {
+    const state = initialState();
+    const { rpcs, paseo, cleanup } = await contributed(root, state, { enabled: true });
+    try {
+      // The engine is stopped, but the current settings are enabled: the
+      // read-only catalog must still answer so the settings screen can load it.
+      cleanup();
+      const catalog = rpcs.find((entry) => entry.name === "chinese-titles.provider-catalog");
+      assert.ok(catalog, "catalog RPC is registered");
+      const result = await catalog.handler({}, { paseo });
+      assert.equal(result.providers.length, 1);
+      assert.equal(result.providers[0].id, "cchp");
+      assert.equal(state.providerSnapshots, 1);
     } finally {
       cleanup();
     }

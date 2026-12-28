@@ -8,6 +8,7 @@ import {
   readCumulativeIntoHub,
 } from "../../client/metrics/use-cumulative.ts";
 import { scopeQueryKey } from "../../shared/metrics/scope.ts";
+import { CUMULATIVE_AGENT_LIMIT, cumulativeAgentLimitError, cumulativeUsageRpc } from "../../shared/metrics/cumulative.ts";
 
 const WS = "wks_shared";
 const HOST = "host_shared";
@@ -243,4 +244,29 @@ test("the panel's event replaces a failed scope in the shared store, a live one 
   publishPanelScope(shared, wksScope({ workspaceIds: [WS, "wks_four"] }));
   assert.equal(shared.revision(), revision);
   assert.equal(shared.scope(), scope, "the runtime's live scope is retained");
+});
+
+test("the cumulative RPC accepts 200 agent ids and rejects 201 without truncating", () => {
+  const ids = (count) => Array.from({ length: count }, (_, index) => `agent-${index}`);
+  assert.equal(CUMULATIVE_AGENT_LIMIT, 200);
+  assert.equal(cumulativeUsageRpc.input.safeParse({ workspaceId: WS, agentIds: ids(200) }).success, true);
+  assert.equal(cumulativeUsageRpc.input.safeParse({ workspaceId: WS, agentIds: ids(201) }).success, false);
+  assert.equal(cumulativeAgentLimitError(ids(200)), null);
+  assert.match(cumulativeAgentLimitError(ids(201)), /200/);
+  assert.match(cumulativeAgentLimitError(ids(201)), /201/);
+  assert.match(cumulativeAgentLimitError(ids(201)), /不分批|未截断/);
+});
+
+test("readCumulativeIntoHub refuses 201 ids, publishes the explicit limit, and never calls run", async () => {
+  const hub = createCumulativeHub();
+  let calls = 0;
+  await assert.rejects(readCumulativeIntoHub({
+    run: async () => { calls += 1; return reply(0.5); },
+    hub,
+    workspaceId: WS,
+    agentIds: Array.from({ length: 201 }, (_, index) => `agent-${index}`),
+    refresh: false,
+  }), /200/);
+  assert.equal(calls, 0);
+  assert.match(hub.read(WS)?.error ?? "", /200/);
 });

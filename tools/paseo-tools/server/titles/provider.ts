@@ -93,9 +93,15 @@ async function readyEntries(paseo: PaseoApi): Promise<ProviderEntry[]> {
 export async function resolveTitleProvider(
   paseo: PaseoApi,
   settings: ChineseTitlesSettings,
-): Promise<ResolvedTitleProvider> {
+  isActive: () => boolean = () => true,
+): Promise<ResolvedTitleProvider | null> {
+  if (!isActive()) return null;
   const entries = await readyEntries(paseo);
+  // The caller can be disposed or reloaded while the snapshot is in flight;
+  // do not issue the next external read for an instance that is no longer live.
+  if (!isActive()) return null;
   const config = await paseo.config.get();
+  if (!isActive()) return null;
   const overrides = ((config.config.providers ?? {}) as Record<string, ProviderOverride>);
 
   const resolved = (entry: ProviderEntry, model: ProviderModel): ResolvedTitleProvider => ({
@@ -108,14 +114,18 @@ export async function resolveTitleProvider(
   if (settings.provider) {
     const entry = entries.find((candidate) => candidate.provider === settings.provider);
     if (!entry) throw new Error(`Provider ${settings.provider} is not configured, enabled or ready.`);
+    if (!isActive()) return null;
     const models = await modelsFor(paseo, entry.provider, entry);
+    if (!isActive()) return null;
     const model = selectModel(models, settings.model);
     if (!model) throw new Error(`Provider ${entry.provider} has no usable model.`);
     return resolved(entry, model);
   }
 
   for (const entry of entries) {
+    if (!isActive()) return null;
     const models = await modelsFor(paseo, entry.provider, entry).catch(() => []);
+    if (!isActive()) return null;
     const model = selectModel(models, settings.model);
     if (!model) continue;
     return resolved(entry, model);

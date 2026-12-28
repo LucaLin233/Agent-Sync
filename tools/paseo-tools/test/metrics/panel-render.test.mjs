@@ -255,3 +255,31 @@ test("the compact usage header can wrap its status and refresh under a long titl
   assert.doesNotMatch(monitor, /wrap=/);
   assert.doesNotMatch(titles, /wrap=/);
 });
+
+test("zero coverage and speed-sample figures are labelled and never fake 0/0", () => {
+  assert.match(panel, /formatCoverage\(cumulative\.data\?\.covered \?\? null, cumulative\.data\?\.eligible \?\? null\)/);
+  assert.doesNotMatch(panel, /"覆盖 " \+ cumulative\.data\?\.covered/);
+  assert.match(panel, /当前 provider 整轮耗时（仅速率样本）/);
+  assert.match(panel, /当前 provider 输出 Token（仅速率样本）/);
+  assert.match(panel, /formatSpeedSampleDuration/);
+  assert.match(panel, /formatSpeedSampleCount/);
+});
+
+test("the panel claims the shared workspace surface and refreshes through its revision", () => {
+  assert.match(panel, /shared\.claimSurface\(workspaceId\)/);
+  assert.match(panel, /useWorkspaceUsage\(host\.id, workspaceId, refs, recentRevision\)/);
+  assert.doesNotMatch(panel, /void query\.refetch\(\)/);
+});
+
+test("over-limit is an explicit panel error, never a loading or 0/0 state", () => {
+  assert.match(panel, /cumulativeAgentLimitError\(refs\.map\(\(\{ id \}\) => id\)\)/);
+  assert.match(panel, /const overLimit = refs\.length > CUMULATIVE_AGENT_LIMIT/);
+  assert.match(panel, /!overLimitError && cumulative\.isPending/);
+  assert.match(panel, /累计读取失败：" \+ cumulativeError/);
+});
+
+test("over-limit cumulative cannot keep the panel loading or show a 0/0 pair", () => {
+  assert.match(panel, /hidden=\{!hasCumulative \|\| cumulativePending \|\| !cumulative\.data\?\.covered\}/);
+  assert.match(panel, /const recentRevision = useRecentRevision\(shared, workspaceId\)/);
+  assert.match(panel, /shared\.bumpRecent\(workspaceId\)/);
+});

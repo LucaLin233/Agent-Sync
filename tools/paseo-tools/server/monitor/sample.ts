@@ -92,7 +92,8 @@ interface DiskState {
   scope: "local-mounts" | "root-only";
   /** Root reading taken in the same 30 s pass, so the fast path never statfs's. */
   root: Awaited<ReturnType<typeof readSystemDisk>> | null;
-  rootIsStale: boolean;
+  /** The last refresh failed, so reused entries/root are old; cleared on recovery. */
+  stale: boolean;
 }
 
 let baseline: CounterBaseline | null = null;
@@ -113,6 +114,12 @@ let lastDemandMono = 0;
 /** The pass used by the loop and direct reads; tests substitute a controlled one. */
 type SamplePass = (isCurrent?: () => boolean) => Promise<HostResources | null>;
 let samplePass: SamplePass = tick;
+type DiskReaders = {
+  readLocalDisks: typeof readLocalDisks;
+  readSystemDisk: typeof readSystemDisk;
+};
+const defaultDiskReaders: DiskReaders = { readLocalDisks, readSystemDisk };
+let diskReaders: DiskReaders = defaultDiskReaders;
 
 async function readCpu(): Promise<{ source: "proc" | "os"; times: CpuTimes } | null> {
   if (process.platform === "linux") {
@@ -156,16 +163,21 @@ function memorySnapshot(
 async function refreshDisks(nowMono: number): Promise<{ disks: DiskState; changed: boolean }> {
   if (diskState && nowMono - diskState.atMono < DISK_MS) return { disks: diskState, changed: false };
   const [entries, root] = await Promise.all([
-    readLocalDisks().catch(() => null),
-    readSystemDisk().catch(() => null),
+    diskReaders.readLocalDisks().catch(() => null),
+    diskReaders.readSystemDisk().catch(() => null),
   ]);
   const usable = entries && entries.length > 0 ? entries : null;
+  const entriesReused = usable === null && diskState?.entries != null;
+  const nextEntries = usable ?? diskState?.entries ?? null;
+  const rootReused = root === null && diskState?.root != null;
   const next: DiskState = {
     atMono: nowMono,
-    entries: usable ?? diskState?.entries ?? null,
+    entries: nextEntries,
     scope: usable ? "local-mounts" : "root-only",
     root: root ?? diskState?.root ?? null,
-    rootIsStale: root === null && diskState?.root != null,
+    // Stale means the figure actually shown was reused: old local rows, or the
+    // root fallback when no local rows exist.
+    stale: entriesReused || (nextEntries === null && rootReused),
   };
   return { disks: next, changed: true };
 }
@@ -273,8 +285,9 @@ async function tick(isCurrent: () => boolean = () => true): Promise<HostResource
         memoryPercent,
         rxBytesPerSecond: networkRates?.rxBytesPerSecond ?? null,
         txBytesPerSecond: networkRates?.txBytesPerSecond ?? null,
-        // It is a step function: identical between refreshes, never interpolated.
-        diskPercent: diskTotal?.percent ?? null,
+        // It is a step function: identical between refreshes, never interpolated;
+        // a failed refresh leaves a hole instead of carrying a stale point.
+        diskPercent: disks.stale ? null : diskTotal?.percent ?? null,
       },
       HISTORY_LIMIT,
     );
@@ -310,6 +323,7 @@ async function tick(isCurrent: () => boolean = () => true): Promise<HostResource
       disks: diskRows,
       diskScope: disks.entries ? "local-mounts" : "root-only",
       diskTotal,
+      diskStale: disks.stale,
       memoryBreakdown: mac
         ? { cachedBytes: mac.cachedBytes, buffersBytes: null }
         : memoryDetail
@@ -526,6 +540,7 @@ export function emptyReading(): HostResources {
     disks: null,
     diskScope: "root-only",
     diskTotal: null,
+    diskStale: false,
     memoryBreakdown: null,
     memoryPressure: null,
     memoryWaitPercent: null,
@@ -545,6 +560,10 @@ export const __test = {
   /** Substitute the loop's monotonic clock; `null` restores `performance.now`. */
   setClock(next: (() => number) | null): void {
     clock = next ?? (() => performance.now());
+  },
+  /** Substitute the 30 s disk readers; `null` restores the real filesystem probes. */
+  setDiskReaders(readers: Partial<DiskReaders> | null): void {
+    diskReaders = readers ? { ...defaultDiskReaders, ...readers } : defaultDiskReaders;
   },
   /** The loop's observable state, without touching the daemon or the host. */
   loop(): { running: boolean; timer: boolean } {

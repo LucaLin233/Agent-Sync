@@ -84,6 +84,9 @@ test("没有受信配置时仍注册设置页，但不装配会话", async (t) =
   const cleanup = contribute(server);
   try {
     const meta = await handlers.get("setup-metadata")({});
+    assert.equal(meta.configured, false, "无受信配置时明确标记未配置");
+    assert.equal(meta.settingsAvailable, false, "无受信配置时没有可保存快照");
+    assert.equal(meta.settingsRevision, null);
     assert.deepEqual(meta.mcp.servers, []);
     assert.equal(Object.hasOwn(meta, "shared"), false);
     assert.equal(handlers.has("skills.import"), false);
@@ -111,6 +114,7 @@ test("受信配置存在时元数据来自文件，设置保存后影响下一�
   const cleanup = contribute(server);
   try {
     const meta = await handlers.get("setup-metadata")({});
+    assert.equal(meta.configured, true, "已配置时明确标记为已配置");
     assert.deepEqual(meta.providers, ["codex-cchp", "claude-cchp"]);
     assert.equal(meta.mcp.servers[0].id, "plain");
     assert.equal(meta.mcp.servers[0].auth, null);
@@ -421,4 +425,111 @@ test("合法 PASEO_AGENT_SETUP_CONFIG 替代路径的 shared.checkout 传入会�
   assert.equal(info.prompt.declaredRole, "编码实施");
   assert.equal(info.prompt.sourceForm, "wrapped");
   assert.equal(info.prompt.error, null);
+});
+
+test("SI-A04 明确 mcpServers=false 时不等待设置、不建桥、不贡献 MCP，保留原请求与能力捕获", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "paseo-nomcp-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = join(home, "agent-setup.json");
+  await writeFile(configPath, JSON.stringify({
+    version: 1,
+    providers: ["codex-cchp"],
+    mcp: { enabled: true, servers: {
+      plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
+    } },
+  }));
+  process.env.PASEO_AGENT_SETUP_CONFIG = configPath;
+  process.env.PASEO_HOME = home;
+  const listeners = new Set();
+  const handlers = new Map();
+  const hooks = [];
+  let releaseRead;
+  const settings = {
+    read: () => new Promise((resolve) => { releaseRead = resolve; }),
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+  };
+  const server = {
+    registerSettings() { return settings; },
+    handle(contract, handler) { handlers.set(contract.name, handler); },
+    addHook(name, handler) { hooks.push([name, handler]); return () => {}; },
+  };
+  const cleanup = contribute(server);
+  try {
+    const request = {
+      agentId: "agent_1", workspaceId: "wks_1", provider: "codex-cchp", cwd: "/tmp/work",
+      reason: "resume", purpose: "interactive", title: null, background: false,
+      labels: {}, metadata: {},
+      capabilities: { tools: true, disabledTools: ["tool_x"], appendSystemPrompt: true, mcpServers: false },
+      appendSystemPrompt: ["prior"], tools: [], env: {}, mcpServers: { mcp_env_keep: { type: "http", url: "https://keep.example.invalid/mcp" } },
+    };
+    const pending = hooks[0][1]({ request });
+    const race = await Promise.race([
+      pending.then(() => "resolved"),
+      new Promise((resolve) => setTimeout(() => resolve("pending"), 20)),
+    ]);
+    assert.equal(race, "resolved", "明确不支持 MCP 时不等待设置初始化");
+    const output = await pending;
+    assert.equal(output, request, "原请求原样保留");
+    assert.deepEqual(output.appendSystemPrompt, ["prior"]);
+    assert.deepEqual(Object.keys(output.mcpServers), ["mcp_env_keep"]);
+    assert.deepEqual(output.capabilities, request.capabilities);
+    releaseRead({ status: "ready", revision: "r1", values: {} });
+    // 能力捕获仍记录这次打开，但 MCP 贡献为空，且不因设置未初始化失败。
+    const info = await handlers.get("session-info")({ agentId: "agent_1" }, { paseo: fakePaseo() });
+    assert.equal(info.daemon.openingCapabilities.status, "captured");
+    assert.equal(info.daemon.openingCapabilities.mcpServers, false);
+    assert.equal(info.daemon.openingCapabilities.tools, true);
+    assert.equal(info.mcp.captured.status, "captured");
+    assert.equal(info.mcp.captured.total, 0, "不贡献 MCP");
+    assert.deepEqual(info.mcp.captured.servers, []);
+    assert.match(info.mcp.captured.note, /不支持 MCP/);
+    assert.equal(JSON.stringify(info).includes("mcp_env_keep"), false, "既有目标不计入本插件贡献");
+  } finally {
+    cleanup();
+    delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    delete process.env.PASEO_HOME;
+  }
+});
+
+test("SI-A07 同会话重开与切换提供方采用新设置，历史打开不注入", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "paseo-reopen-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = join(home, "agent-setup.json");
+  await writeFile(configPath, JSON.stringify({
+    version: 1,
+    providers: ["codex-cchp", "claude-cchp"],
+    mcp: { enabled: true, servers: {
+      plain: { transport: "http", enabled: true, providers: ["codex-cchp"], url: "https://plain.example.invalid/mcp" },
+      shared: { transport: "http", enabled: true, providers: ["claude-cchp"], url: "https://shared.example.invalid/mcp" },
+    } },
+  }));
+  process.env.PASEO_AGENT_SETUP_CONFIG = configPath;
+  process.env.PASEO_HOME = home;
+  const { server, hooks, listeners } = fakeServer();
+  const cleanup = contribute(server);
+  try {
+    const hook = hooks[0][1];
+    const base = {
+      agentId: "agent_1", workspaceId: "wks_1", cwd: "/tmp/work", purpose: "interactive",
+      title: null, background: false, labels: {}, metadata: {}, appendSystemPrompt: [], tools: [], env: {},
+      capabilities: { tools: true, disabledTools: [], appendSystemPrompt: true, mcpServers: true },
+    };
+    const resume = await hook({ request: { ...base, provider: "codex-cchp", reason: "resume", mcpServers: {} } });
+    assert.deepEqual(Object.keys(resume.mcpServers), ["mcp_env_plain"], "旧会话重开采用当前设置");
+    const history = await hook({ request: { ...base, provider: "codex-cchp", reason: "resume", purpose: "history", mcpServers: {} } });
+    if (history !== undefined) assert.deepEqual(Object.keys(history.mcpServers ?? {}), [], "历史打开不注入");
+    const switched = await hook({ request: { ...base, provider: "claude-cchp", reason: "refresh", mcpServers: {} } });
+    assert.deepEqual(Object.keys(switched.mcpServers), ["mcp_env_shared"], "切换提供方后按目标范围重装");
+
+    for (const listener of listeners) {
+      await listener({ status: "ready", revision: "r2", values: {
+        servers: [{ id: "plain", enabled: false }, { id: "shared", enabled: false }],
+      } });
+    }
+    assert.equal(await hook({ request: { ...base, agentId: "agent_1", provider: "codex-cchp", reason: "resume", mcpServers: {} } }), undefined, "保存后同会话重开采用新设置");
+  } finally {
+    cleanup();
+    delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    delete process.env.PASEO_HOME;
+  }
 });

@@ -806,3 +806,86 @@ test("an ordinary turn stops revisiting the workspace once its retry was spent",
     assert.equal(state.workspace.title, FALLBACK);
   });
 });
+
+
+test("disposing while the fallback retry save is blocked prevents the released retry from calling the model", async () => {
+  await withSandbox(async (root, engines) => {
+    const state = makeState([makeAgent("a1", FIRST_TASK, "2026-01-02T03:04:02.000Z")]);
+    const paseo = makePaseo(state);
+    let modelCalls = 0;
+    const withModel = {
+      ...paseo,
+      config: { get: async () => ({ config: { providers: { cchp: { extends: "codex", label: "CCHP" } } } }) },
+      providers: {
+        snapshot: async () => ({
+          entries: [{ provider: "cchp", status: "ready", enabled: true, models: [{ id: "m1", label: "M", isDefault: true }] }],
+        }),
+        listModels: async () => ({ models: [] }),
+      },
+      workspaces: {
+        ...paseo.workspaces,
+        create: async () => ({
+          agents: {
+            create: async () => ({
+              run: async () => {
+                modelCalls += 1;
+                return { status: "idle", lastMessage: "梳理需求清单并规划实施步骤" };
+              },
+              archive: async () => ({}),
+            }),
+          },
+          archive: async () => ({}),
+        }),
+      },
+    };
+    const { ChineseTitlesEngine } = await import("../../server/titles/engine.ts");
+    await writeState(
+      root,
+      { w1: fallbackState() },
+      { a1: { status: "skipped", at: "2026-01-02T03:04:12.000Z", attempts: 2, lastTurnId: "t1", workspaceId: "w1" } },
+    );
+    const settings = {
+      read: async () => ({
+        status: "ready",
+        revision: "r1",
+        values: settingsSchema.parse({ autoNameProjects: false, autoNameWorkspaces: true, autoNameSessions: true }),
+      }),
+    };
+    const engine = new ChineseTitlesEngine(settings, { renameAgent: async () => ({ ok: false, failure: "unused" }) });
+    engines.push(engine);
+    await engine.usePaseo(paseo);
+
+    // Block the retry bookkeeping save, then dispose while it is in flight.
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const realWriteFile = fs.writeFile.bind(fs);
+    let blocked = false;
+    fs.writeFile = async (path, data, ...rest) => {
+      if (!blocked) {
+        blocked = true;
+        entered.resolve();
+        await release.promise;
+      }
+      return realWriteFile(path, data, ...rest);
+    };
+    let pending;
+    try {
+      pending = engine.onTurnAfter("a1", "t2", withModel, true);
+      await entered.promise;
+      await engine.dispose();
+    } finally {
+      fs.writeFile = realWriteFile;
+    }
+    release.resolve();
+    await pending;
+    assert.equal(modelCalls, 0, "the released fallback retry must not call the model");
+    assert.deepEqual(state.writes, []);
+    const raw = await fs.readFile(
+      join(root, ".paseo", "plugin-data", "paseo-chinese-titles", "daemons",
+        createHash("sha256").update(join(root, "paseo-home")).digest("hex").slice(0, 32), "state.json"),
+      "utf8",
+    );
+    const saved = JSON.parse(raw).workspaces.w1;
+    assert.equal(saved.retryUsed, undefined, "the disposed save never landed");
+  });
+});

@@ -1399,3 +1399,121 @@ test("组件实际渲染应用插件私有字体栈，原生平台不注入字�
   }
   globalThis.__SESSION_INFO_UI__.platformOS = "web";
 });
+
+test("SI-A04 面板区分配置声明与本次打开明确不支持 MCP，未知能力不当 false", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const base = sampleInfo();
+  const mount = async (opening, capturedStatus = "captured") => {
+    const info = {
+      ...base,
+      mcp: {
+        ...base.mcp,
+        captured: { ...base.mcp.captured, status: capturedStatus, servers: [], total: 0, truncated: false },
+      },
+      daemon: { ...base.daemon, openingCapabilities: { ...base.daemon.openingCapabilities, ...opening } },
+    };
+    const mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info, 960);
+    await mounted.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    return mounted.renderer.root;
+  };
+
+  const off = await mount({ status: "captured", mcpServers: false });
+  const offCard = cardOf(off, "card-mcp");
+  const offText = textOf(offCard);
+  assert.ok(offText.includes("OnlyBoxes"), "仍列出配置声明的适用服务");
+  assert.equal(rowStatus(rowOf(offCard, "mcp-row-", 0)), "已启用", "逐行保留配置启停语义");
+  assert.equal(off.findAll((node) => node.props.testID === "card-mcp-badge").length, 0, "本次不支持时不显示确定启用统计");
+  assert.ok(offText.includes("配置"), "保留配置语义");
+  assert.ok(offText.includes("当前打开不支持 MCP，本插件未注入服务。"), "给出本次不支持提示");
+
+  const unknown = await mount({ status: "captured", mcpServers: null });
+  assert.equal(textOf(byTestID(unknown, "card-mcp-badge")), "1/1 已启用", "已捕获但 mcpServers 为空不当 false");
+  const unverified = await mount({ status: "unverified", mcpServers: null }, "unverified");
+  assert.equal(unverified.findAll((node) => node.props.testID === "card-mcp-badge").length, 0, "未捕获不显示确定统计");
+});
+
+test("SI-A05 已捕获但 opening.tools 为空时不展示确定统计，保留配置语义与一处提示", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const base = sampleInfo();
+  const mount = async (daemon) => {
+    const info = { ...base, daemon: { ...base.daemon, ...daemon } };
+    const mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info, 960);
+    await mounted.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    return mounted.renderer.root;
+  };
+
+  // 全局开 + opening.tools 空：保留逐行配置语义，但不展示确定启用统计。
+  const globalOn = await mount({
+    tools: { enabled: true, groups: { orchestration: true, browser: true } },
+    providerToolPolicy: { provider: "codex-cchp", declared: false, enabled: null, disabledTools: null, note: "" },
+    openingCapabilities: { ...base.daemon.openingCapabilities, status: "captured", tools: null, disabledTools: [] },
+  });
+  {
+    const card = cardOf(globalOn, "card-tools");
+    const text = textOf(card);
+    assert.equal(globalOn.findAll((node) => node.props.testID === "card-tools-badge").length, 0, "opening.tools 为空不显示确定统计");
+    assert.ok(text.includes("配置"), "保留配置语义");
+    assert.ok(text.includes("已捕获本次打开，但工具支持状态未确认；以下按配置声明展示。"), "给出一次短提示");
+    assert.equal(text.split("已捕获本次打开，但工具支持状态未确认；以下按配置声明展示。").length - 1, 1);
+    assert.equal(rowStatus(rowOf(card, "tool-row-", 0)), "已启用", "保留配置语义");
+  }
+
+  // 提供方策略开 + opening.tools 空：同样不显示确定统计。
+  const policyOn = await mount({
+    tools: { enabled: null, groups: { orchestration: true, browser: true } },
+    providerToolPolicy: { provider: "codex-cchp", declared: true, enabled: true, disabledTools: [], note: "" },
+    openingCapabilities: { ...base.daemon.openingCapabilities, status: "captured", tools: null, disabledTools: [] },
+  });
+  {
+    const card = cardOf(policyOn, "card-tools");
+    assert.equal(policyOn.findAll((node) => node.props.testID === "card-tools-badge").length, 0, "策略开但 opening.tools 为空不显示统计");
+    assert.equal(rowStatus(rowOf(card, "tool-row-", 0)), "已启用", "保留策略配置语义");
+    assert.ok(textOf(card).includes("已捕获本次打开，但工具支持状态未确认；以下按配置声明展示。"));
+  }
+
+  const allGroupsOff = await mount({
+    tools: { enabled: true, groups: { orchestration: false, browser: false } },
+    providerToolPolicy: { provider: "codex-cchp", declared: true, enabled: true, disabledTools: [], note: "" },
+    openingCapabilities: { ...base.daemon.openingCapabilities, status: "captured", tools: null, disabledTools: [] },
+  });
+  assert.equal(allGroupsOff.findAll((node) => node.props.testID === "card-tools-badge").length, 0, "分组全关也不显示确定统计");
+  assert.ok(textOf(cardOf(allGroupsOff, "card-tools")).includes("配置"));
+
+  const explicitOn = await mount({
+    tools: { enabled: true, groups: { orchestration: true, browser: true } },
+    providerToolPolicy: { provider: "codex-cchp", declared: true, enabled: true, disabledTools: [], note: "" },
+    openingCapabilities: { ...base.daemon.openingCapabilities, status: "captured", tools: true, disabledTools: [] },
+  });
+  assert.equal(textOf(byTestID(explicitOn, "card-tools-badge")), "2/2 已启用", "明确支持时显示统计");
+
+  const explicitOff = await mount({
+    tools: { enabled: true, groups: { orchestration: true, browser: true } },
+    providerToolPolicy: { provider: "codex-cchp", declared: true, enabled: true, disabledTools: [], note: "" },
+    openingCapabilities: { ...base.daemon.openingCapabilities, status: "captured", tools: false, disabledTools: [] },
+  });
+  assert.equal(explicitOff.findAll((node) => node.props.testID === "card-tools-badge").length, 0, "明确关闭时不显示统计");
+  assert.ok(textOf(cardOf(explicitOff, "card-tools")).includes("当前打开不支持工具"));
+});
+
+test("SI-A06 Profile 正文缺失显示缺少完整提示词，区别于未找到配置", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const base = sampleInfo();
+  const missing = {
+    ...base,
+    prompt: {
+      ...base.prompt,
+      profile: { ...base.prompt.profile, match: "missing", systemPromptLength: null },
+    },
+  };
+  const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => missing, 960);
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const text = textOf(renderer.root);
+  assert.ok(text.includes("角色配置缺少完整提示词。"));
+  assert.equal(text.includes("未找到对应的角色配置。"), false, "与未找到配置区分");
+  assert.equal(text.split("角色配置缺少完整提示词。").length - 1, 1);
+
+  const notFound = { ...base, prompt: { ...base.prompt, profile: null } };
+  const nf = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => notFound, 960);
+  await nf.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.ok(textOf(nf.renderer.root).includes("未找到对应的角色配置。"));
+});

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import "./support/ts-resolve.mjs";
 
 const { parseConfig } = await import("../server/config.ts");
-const { applySetup } = await import("../server/context.ts");
+const { applySetup, applySetupDetailed } = await import("../server/context.ts");
 
 const CONFIG = {
   version: 1,
@@ -77,4 +77,41 @@ test("认证必须走桥接，远端地址必须用 HTTPS", () => {
   spec.transport = "bridge-http";
   spec.url = "http://192.0.2.1/mcp";
   assert.throws(() => parseConfig(config), { code: "http_not_loopback" });
+});
+
+test("SI-A04 明确 mcpServers=false 时不创建桥、不贡献 MCP，保留原请求与其他追加指令", async () => {
+  const model = parseConfig(CONFIG);
+  const input = {
+    provider: "codex",
+    purpose: "interactive",
+    appendSystemPrompt: ["prior"],
+    mcpServers: { mcp_env_existing: { type: "http", url: "https://existing.example.invalid/mcp" } },
+    capabilities: { tools: true, disabledTools: [], appendSystemPrompt: true, mcpServers: false },
+  };
+  let bridge = 0;
+  const result = await applySetupDetailed(model, input, async () => { bridge += 1; return "/tmp/nope"; });
+  assert.equal(bridge, 0, "明确不支持时不创建桥");
+  assert.equal(result.request, undefined, "不贡献或改写原请求");
+  assert.deepEqual(result.mcp, []);
+  assert.deepEqual(input.appendSystemPrompt, ["prior"]);
+  assert.deepEqual(Object.keys(input.mcpServers), ["mcp_env_existing"]);
+  assert.equal(input.capabilities.mcpServers, false);
+
+  // true 与未知/缺省能力保留原暂存装配行为。
+  for (const capabilities of [
+    { tools: true, disabledTools: [], appendSystemPrompt: true, mcpServers: true },
+    { tools: true, disabledTools: [], appendSystemPrompt: true },
+    undefined,
+  ]) {
+    let opened = 0;
+    const out = await applySetupDetailed(model, request("codex", capabilities === undefined ? {} : { capabilities }), async () => {
+      opened += 1;
+      return "/tmp/paseo-test/1";
+    });
+    assert.equal(opened, 1, "true/未知/缺省仍装配 MCP");
+    assert.ok(out.request?.mcpServers.mcp_env_team_tools);
+    assert.deepEqual(out.mcp[0], {
+      id: "team-tools", name: "mcp_env_team_tools", provider: "codex", providers: ["codex", "claude"],
+    });
+  }
 });

@@ -46,6 +46,11 @@ const NAMING_MAX_ENTRIES = 400;
 export interface ReadConversationOptions {
   /** Absolute epoch milliseconds for the whole RPC; caps the scan window. */
   deadlineAt?: number;
+  /**
+   * Checked before every page read. A stopped engine or a cancelled job passes
+   * this so a read that outlived it does not issue the next external request.
+   */
+  isActive?: () => boolean;
 }
 
 interface RawEntry {
@@ -105,6 +110,8 @@ export async function readSessionConversation(
   agentId: string,
   options: ReadConversationOptions = {},
 ): Promise<ConversationExcerpt | null> {
+  const isActive = options.isActive ?? (() => true);
+  if (!isActive()) return null;
   const timeline = paseo.agents.ref(agentId).timeline;
   const startedAt = Date.now();
   const windowEnd = options.deadlineAt === undefined
@@ -131,6 +138,7 @@ export async function readSessionConversation(
       partial("entry_cap");
       break;
     }
+    if (!isActive()) break;
     if (outOfTime()) {
       partial("deadline");
       break;
@@ -145,11 +153,13 @@ export async function readSessionConversation(
         ...(cursor ? { cursor } : {}),
       });
     } catch {
+      if (!isActive()) break;
       // A failed first page is a read failure, not an empty conversation.
       if (pageIsFirst) return null;
       partial("read_error");
       break;
     }
+    if (!isActive()) break;
     if (result.error) {
       if (pageIsFirst) return null;
       partial("read_error");
@@ -257,8 +267,10 @@ export interface NamingMaterial {
 export async function readSessionNamingMaterial(
   paseo: PaseoApi,
   agentId: string,
-  options: { turnId?: string | null; deadlineAt?: number } = {},
+  options: { turnId?: string | null; deadlineAt?: number; isActive?: () => boolean } = {},
 ): Promise<NamingMaterial | null> {
+  const isActive = options.isActive ?? (() => true);
+  if (!isActive()) return null;
   const timeline = paseo.agents.ref(agentId).timeline;
   const startedAt = Date.now();
   const windowEnd = options.deadlineAt === undefined
@@ -272,6 +284,7 @@ export async function readSessionNamingMaterial(
   let answered = false;
 
   for (let page = 0; page < NAMING_MAX_PAGES; page += 1) {
+    if (!isActive()) return null;
     let result: Awaited<ReturnType<typeof timeline.refetch>>;
     try {
       result = await timeline.refetch({
@@ -281,9 +294,10 @@ export async function readSessionNamingMaterial(
         ...(cursor ? { cursor } : {}),
       });
     } catch {
-      if (page === 0) return null;
+      if (!isActive() || page === 0) return null;
       break;
     }
+    if (!isActive()) return null;
     if (result.error) {
       if (page === 0) return null;
       break;
@@ -328,9 +342,11 @@ export async function readSessionNamingMaterial(
   // answer. The completed turn is usually the newest one, so one bounded tail
   // read recovers just that turn; if a newer turn already started the page
   // holds nothing for this turn and the material stays answer-less.
+  if (!isActive()) return null;
   if (!answered && targetTurn !== null && Date.now() < windowEnd) {
     try {
       const tail = await timeline.refetch({ direction: "tail", projection: "projected", limit: 1, wholeTurns: true });
+      if (!isActive()) return null;
       if (!tail.error) {
         for (const raw of (tail.entries ?? []) as RawEntry[]) {
           const visible = visibleEntry(raw);
@@ -344,6 +360,7 @@ export async function readSessionNamingMaterial(
       }
     } catch {
       // Keep whatever the forward scan found; no attempt is spent without an answer.
+      if (!isActive()) return null;
     }
   }
 

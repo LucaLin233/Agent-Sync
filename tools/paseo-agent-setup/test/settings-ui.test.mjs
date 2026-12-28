@@ -4,6 +4,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { loadSettings } from "./support/settings-harness.mjs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { missingSettingsStoreReason, resolveSettingsStore } from "./support/settings-store.mjs";
+import "./support/ts-resolve.mjs";
+
+const STORE = resolveSettingsStore();
+const { agentSetupSettings } = await import("../shared/settings.ts");
 
 const pressEvent = { nativeEvent: { pageX: 10, pageY: 20, timestamp: 1 }, persist() {} };
 
@@ -32,6 +41,7 @@ const meta = {
 function harnessState() {
   const saved = [];
   const toasts = [];
+  const resets = [];
   let reloads = 0;
   let revision = "rev-1";
   const state = {
@@ -56,14 +66,14 @@ function harnessState() {
         const match = /^rev-(\d+)$/.exec(state.settings.revision);
         state.settings.revision = "rev-" + (Number(match?.[1] ?? 1) + 1);
       },
-      async reset() { return true; },
+      async reset() { resets.push(1); return true; },
     },
     rpcs: {
       "setup-metadata": async () => structuredClone(meta),
     },
     toast: { show(message, options) { toasts.push({ message, options }); }, error(message) { toasts.push({ message }); } },
   };
-  return { state, saved, toasts, reloads: () => reloads };
+  return { state, saved, toasts, resets, reloads: () => reloads };
 }
 
 async function mount(setup) {
@@ -442,11 +452,20 @@ test("首次设置被拒后只能显式重置，重置生效后可正常保存",
 
 test("保存的 revision 被拒绝时不报生效，修正后按新 revision 保存", async () => {
   const { renderer: r2, h: h2, close: c2, act: a2 } = await mount((harness) => {
-    const load = harness.state.rpcs["setup-metadata"];
+    const server = structuredClone(meta);
+    harness.state.settings.save = async (values, revision) => {
+      harness.saved.push({ values: structuredClone(values), revision });
+      server.settings.servers = values.servers.map((entry) => ({
+        id: entry.id,
+        enabled: entry.enabled,
+        providers: entry.providers ?? server.settings.servers.find((item) => item.id === entry.id).providers,
+      }));
+      return true;
+    };
     harness.state.rpcs["setup-metadata"] = async () => {
       const revision = harness.state.settings.revision;
       return {
-        ...(await load()),
+        ...structuredClone(server),
         settingsError: revision === "rev-2" ? "settings_rejected" : null,
         settingsAvailable: true,
         settingsRevision: revision === "rev-2" ? "rev-1" : revision,
@@ -459,7 +478,7 @@ test("保存的 revision 被拒绝时不报生效，修正后按新 revision 保
     await settle(a2);
     assert.equal(h2.toasts.length, 0);
     assert.ok(r2.root.findAll((node) => node.type === "SettingsRow" && node.props.label === "保存失败")
-      .some((node) => node.props.hint.includes("新会话生效未确认")));
+      .some((node) => node.props.hint.includes("生效未确认")));
     assert.equal(byLabel(r2.root, "保存")[0].props.disabled, false, "有旧快照时允许修正后提交");
     await a2(async () => {
       r2.root.findAll((node) => node.type === "SettingsSwitch" && node.props.label === "onlyboxes")[0]
@@ -468,8 +487,529 @@ test("保存的 revision 被拒绝时不报生效，修正后按新 revision 保
     await a2(async () => { save().props.onPress(pressEvent); });
     await settle(a2);
     assert.equal(h2.saved[1].revision, "rev-2");
-    assert.deepEqual(h2.toasts.map((toast) => toast.message), ["设置已保存，新会话生效"]);
+    assert.deepEqual(h2.toasts.map((toast) => toast.message), ["设置已保存，将在下次交互式打开时装配"]);
   } finally {
     await c2();
+  }
+});
+
+test("无受信配置时禁用新增、保存、重置，重读不保存且不提示成功", async () => {
+  let requested = 0;
+  const { renderer, h, close, act } = await mount((harness) => {
+    harness.state.rpcs["setup-metadata"] = async () => {
+      requested += 1;
+      return {
+        configured: false,
+        providers: [],
+        settings: { mcpEnabled: false, servers: [], publicServers: [] },
+        ignored: [],
+        settingsAvailable: false,
+        settingsRevision: null,
+        mcp: { enabled: false, bridgeConfigured: false, servers: [] },
+      };
+    };
+    harness.state.settings.values = {
+      servers: [{ id: "existing", enabled: true }],
+      publicServers: [],
+    };
+  });
+  try {
+    assert.ok(renderer.root.findAll((node) => node.type === "SettingsRow"
+      && node.props.label === "设置不可写"
+      && /尚未配置受信 agent-setup\.json/.test(node.props.hint)).length > 0);
+    const save = byLabel(renderer.root, "保存")[0];
+    assert.equal(save.props.disabled, true, "无受信配置时禁用保存");
+    const reset = byLabel(renderer.root, "重置")[0];
+    assert.equal(reset.props.disabled, true, "无受信配置时禁用重置");
+    // 尝试展开公开服务并添加：入口禁用，强行调用也不会写入。
+    const publicSwitch = renderer.root.findAll((node) => node.type === "SettingsSwitch"
+      && node.props.label === "添加或修改无认证 HTTPS 服务")[0];
+    await act(async () => { publicSwitch.props.onValueChange(true); });
+    const inputs = renderer.root.findAll((node) => node.type === "SettingsInput");
+    assert.equal(inputs[0].props.disabled, true);
+    await act(async () => { inputs[0].props.onChangeText("pub"); });
+    await act(async () => { inputs[1].props.onChangeText("https://pub.example.invalid/mcp"); });
+    const add = byLabel(renderer.root, "加入")[0];
+    assert.equal(add.props.disabled, true);
+    await act(async () => { add.props.onPress(pressEvent); });
+    await act(async () => { save.props.onPress(pressEvent); });
+    await act(async () => { reset.props.onPress(pressEvent); });
+    await settle(act);
+    assert.equal(h.saved.length, 0, "无保存调用");
+    assert.equal(h.resets.length, 0, "无重置调用");
+    assert.deepEqual(h.state.settings.values, {
+      servers: [{ id: "existing", enabled: true }],
+      publicServers: [],
+    }, "不覆盖已有设置");
+    assert.equal(h.toasts.length, 0, "不提示成功");
+    const before = requested;
+    await act(async () => { byLabel(renderer.root, "重载")[0].props.onPress(pressEvent); });
+    await settle(act);
+    assert.ok(requested > before, "重读仍可用");
+    assert.equal(h.saved.length, 0);
+    assert.equal(h.toasts.length, 0);
+  } finally {
+    await close();
+  }
+});
+
+test("空绑定或与许可无交集时禁用开启并解释，已有收窄范围保留", async () => {
+  const narrowedMeta = structuredClone(meta);
+  narrowedMeta.providers = ["codex-cchp", "claude-cchp"];
+  narrowedMeta.settings.servers = [
+    { id: "keenable", enabled: false, providers: [] },
+    { id: "onlyboxes", enabled: true, providers: ["claude-cchp"] },
+  ];
+  narrowedMeta.mcp.servers[0].allowedProviders = ["codex-cchp", "claude-cchp"];
+  narrowedMeta.mcp.servers[1].allowedProviders = ["codex-cchp", "claude-cchp"];
+  narrowedMeta.mcp.servers.push({
+    id: "outside", name: "mcp_env_outside", transport: "http", auth: null,
+    url: "https://outside.example.invalid/mcp", command: null,
+    allowedProviders: ["codex-cchp"], editable: {},
+  });
+  narrowedMeta.settings.servers.push({ id: "outside", enabled: false, providers: ["claude-cchp"] });
+  const server = structuredClone(narrowedMeta);
+  const { renderer, h, close, act } = await mount((harness) => {
+    harness.state.rpcs["setup-metadata"] = async () => structuredClone(server);
+    harness.state.settings.save = async (values, revision) => {
+      harness.saved.push({ values: structuredClone(values), revision });
+      server.settings.servers = values.servers.map((entry) => {
+        const allowed = server.mcp.servers.find((item) => item.id === entry.id).allowedProviders;
+        const binding = entry.providers === undefined ? allowed : entry.providers;
+        const providers = [...new Set(binding)]
+          .filter((id) => allowed.includes(id) && server.providers.includes(id));
+        return { id: entry.id, enabled: entry.enabled && providers.length > 0, providers };
+      });
+      return true;
+    };
+  });
+  try {
+    const switches = () => renderer.root.findAll((node) => node.type === "SettingsSwitch");
+    const keep = switches().find((node) => node.props.label === "keenable");
+    assert.equal(keep.props.disabled, true, "空绑定不能开启");
+    assert.ok(/绑定为空或与许可范围无交集/.test(keep.props.hint));
+    const outside = switches().find((node) => node.props.label === "outside");
+    assert.equal(outside.props.disabled, true, "与许可无交集的绑定不能开启");
+    assert.ok(/绑定为空或与许可范围无交集/.test(outside.props.hint));
+    const boxes = switches().find((node) => node.props.label === "onlyboxes");
+    assert.equal(boxes.props.disabled, false, "已开启项仍可关闭");
+    await act(async () => { boxes.props.onValueChange(false); });
+    await act(async () => { byLabel(renderer.root, "保存")[0].props.onPress(pressEvent); });
+    await settle(act);
+    assert.deepEqual(h.saved.at(-1).values.servers, [
+      { id: "keenable", enabled: false, providers: [] },
+      { id: "onlyboxes", enabled: false, providers: ["claude-cchp"] },
+      { id: "outside", enabled: false, providers: ["claude-cchp"] },
+    ], "空绑定与收窄绑定都保留原值");
+    assert.equal(h.toasts.at(-1).message, "设置已保存，将在下次交互式打开时装配");
+  } finally {
+    await close();
+  }
+});
+
+test("公开服务无接收方或被忽略时保存后指明未采用项且不报成功", async () => {
+  const savedMeta = structuredClone(meta);
+  savedMeta.providers = ["codex-cchp", "claude-cchp"];
+  savedMeta.settings.publicServers = [];
+  savedMeta.ignored = [{ id: "pub", reason: "no_provider_selected" }];
+  const { renderer, h, close, act } = await mount((harness) => {
+    harness.state.rpcs["setup-metadata"] = async () => structuredClone(savedMeta);
+  });
+  try {
+    const publicSwitch = renderer.root.findAll((node) => node.type === "SettingsSwitch"
+      && node.props.label === "添加或修改无认证 HTTPS 服务")[0];
+    await act(async () => { publicSwitch.props.onValueChange(true); });
+    const inputs = renderer.root.findAll((node) => node.type === "SettingsInput");
+    await act(async () => { inputs[0].props.onChangeText("pub"); });
+    await act(async () => { inputs[1].props.onChangeText("https://pub.example.invalid/mcp"); });
+    await act(async () => { byLabel(renderer.root, "加入")[0].props.onPress(pressEvent); });
+    await act(async () => { byLabel(renderer.root, "保存")[0].props.onPress(pressEvent); });
+    await settle(act);
+    const rows = renderer.root.findAll((node) => node.type === "SettingsRow"
+      && node.props.label === "未采用的服务");
+    assert.equal(rows.length, 1);
+    assert.ok(rows[0].props.hint.includes("pub：没有可接收的 provider，未采用"));
+    assert.equal(h.toasts.at(-1).message, "设置已保存，但有未采用项");
+    assert.equal(h.toasts.some((toast) => /下次交互式打开时装配/.test(toast.message)), false);
+    assert.equal(byLabel(renderer.root, "设置已保存，将在下次交互式打开时装配").length, 0);
+  } finally {
+    await close();
+  }
+});
+
+test("保存后服务端有效集合或启停与保存值不一致时按服务 ID 指出", async () => {
+  const savedMeta = structuredClone(meta);
+  savedMeta.settings.servers = [
+    { id: "keenable", enabled: false, providers: ["codex-cchp"] },
+    { id: "onlyboxes", enabled: true, providers: ["codex-cchp"] },
+  ];
+  const { renderer, h, close, act } = await mount((harness) => {
+    harness.state.rpcs["setup-metadata"] = async () => structuredClone(savedMeta);
+  });
+  try {
+    await act(async () => {
+      renderer.root.findAll((node) => node.type === "SettingsSwitch"
+        && node.props.label === "keenable")[0].props.onValueChange(true);
+    });
+    await act(async () => { byLabel(renderer.root, "保存")[0].props.onPress(pressEvent); });
+    await settle(act);
+    const rows = renderer.root.findAll((node) => node.type === "SettingsRow"
+      && node.props.label === "未采用的服务");
+    assert.equal(rows.length, 1);
+    assert.ok(rows[0].props.hint.includes("keenable"));
+    assert.ok(/启停状态与保存值不一致|有效 provider 集合与保存值不一致/.test(rows[0].props.hint));
+    assert.equal(h.toasts.some((toast) => /下次交互式打开时装配/.test(toast.message)), false);
+  } finally {
+    await close();
+  }
+});
+
+
+test("invalid 设置页：未配置或读取失败时禁用重置并解释，零次 reset", async () => {
+  for (const mode of ["unconfigured", "read-failed"]) {
+    const { renderer, h, close, act } = await mount((harness) => {
+      harness.state.settings.status = "invalid";
+      harness.state.settings.error = "settings document invalid";
+      harness.state.rpcs["setup-metadata"] = async () => {
+        if (mode === "read-failed") throw new Error("metadata offline");
+        return {
+          configured: false,
+          providers: [],
+          settings: { mcpEnabled: false, servers: [], publicServers: [] },
+          ignored: [],
+          settingsAvailable: false,
+          settingsRevision: null,
+          mcp: { enabled: false, bridgeConfigured: false, servers: [] },
+        };
+      };
+    });
+    try {
+      await settle(act);
+      const reset = byLabel(renderer.root, "重置")[0];
+      assert.equal(reset.props.disabled, true, mode + " 时禁用重置");
+      const rows = renderer.root.findAll((node) => node.type === "SettingsRow"
+        && node.props.label === "重置不可用");
+      assert.ok(rows.length > 0, mode + " 时解释原因");
+      await act(async () => { reset.props.onPress(pressEvent); });
+      await settle(act);
+      assert.equal(h.resets.length, 0, mode + " 时零次 reset");
+    } finally {
+      await close();
+    }
+  }
+});
+
+test("invalid 设置页：受信配置明确存在时允许重置并调用一次", async () => {
+  const { renderer, h, close, act } = await mount((harness) => {
+    harness.state.settings.status = "invalid";
+    harness.state.settings.error = "settings document invalid";
+    harness.state.rpcs["setup-metadata"] = async () => ({
+      configured: true,
+      providers: [],
+      settings: { mcpEnabled: false, servers: [], publicServers: [] },
+      ignored: [],
+      settingsAvailable: false,
+      settingsRevision: null,
+      mcp: { enabled: false, bridgeConfigured: false, servers: [] },
+    });
+  });
+  try {
+    await settle(act);
+    const reset = byLabel(renderer.root, "重置")[0];
+    assert.equal(reset.props.disabled, false, "有受信配置时允许恢复");
+    await act(async () => { reset.props.onPress(pressEvent); });
+    await settle(act);
+    assert.equal(h.resets.length, 1, "重置入口被调用一次");
+  } finally {
+    await close();
+  }
+});
+
+test("合法空配置 providers:[] 新增公开服务默认关闭，强开被拒并解释，保存给出未采用警告", async () => {
+  const emptyMeta = {
+    configured: true,
+    providers: [],
+    settings: { mcpEnabled: false, servers: [], publicServers: [] },
+    ignored: [],
+    settingsAvailable: true,
+    settingsRevision: "rev-1",
+    mcp: { enabled: false, bridgeConfigured: false, servers: [] },
+  };
+  const server = structuredClone(emptyMeta);
+  const { renderer, h, close, act } = await mount((harness) => {
+    harness.state.rpcs["setup-metadata"] = async () => ({
+      ...structuredClone(server),
+      settingsRevision: harness.state.settings.revision,
+    });
+    harness.state.settings.save = async (values, revision) => {
+      harness.saved.push({ values: structuredClone(values), revision });
+      server.settings.publicServers = [];
+      server.ignored = [{ id: "pub", reason: "no_provider_selected" }];
+      return true;
+    };
+  });
+  try {
+    const publicSwitch = renderer.root.findAll((node) => node.type === "SettingsSwitch"
+      && node.props.label === "添加或修改无认证 HTTPS 服务")[0];
+    await act(async () => { publicSwitch.props.onValueChange(true); });
+    const inputs = renderer.root.findAll((node) => node.type === "SettingsInput");
+    await act(async () => { inputs[0].props.onChangeText("pub"); });
+    await act(async () => { inputs[1].props.onChangeText("https://pub.example.invalid/mcp"); });
+    await act(async () => { byLabel(renderer.root, "加入")[0].props.onPress(pressEvent); });
+    const rows = () => renderer.root.findAll((node) => node.type === "SettingsSwitch");
+    const row = () => rows().find((node) => node.props.label === "pub");
+    assert.equal(row().props.value, false, "无 provider 时新增项默认关闭");
+    assert.equal(row().props.disabled, true, "无 provider 时开关禁用");
+    assert.ok(/没有可接收的 provider/.test(row().props.hint), "开关解释原因");
+    // 强行调用 onValueChange(true) 也不能把开关打开。
+    await act(async () => { row().props.onValueChange(true); });
+    assert.equal(row().props.value, false, "强开不生效");
+    const errors = renderer.root.findAll((node) => node.type === "SettingsRow" && node.props.label === "保存失败");
+    assert.ok(errors.some((node) => /没有可接收的 provider/.test(node.props.hint)));
+    await act(async () => { byLabel(renderer.root, "保存")[0].props.onPress(pressEvent); });
+    await settle(act);
+    assert.deepEqual(h.saved.at(-1).values.publicServers,
+      [{ id: "pub", enabled: false, url: "https://pub.example.invalid/mcp" }],
+      "保存载荷保持关闭并保留地址");
+    const warning = renderer.root.findAll((node) => node.type === "SettingsRow"
+      && node.props.label === "未采用的服务");
+    assert.equal(warning.length, 1);
+    assert.ok(warning[0].props.hint.includes("pub：没有可接收的 provider，未采用"));
+    assert.equal(h.toasts.at(-1).message, "设置已保存，但有未采用项");
+    assert.equal(h.toasts.some((toast) => /下次交互式打开时装配/.test(toast.message)), false);
+  } finally {
+    await close();
+  }
+});
+
+test("公开服务正常删除与更新成功；并发回写旧地址或已删服务时列 ID 不报成功", async () => {
+  const base = structuredClone(meta);
+  base.providers = ["codex-cchp", "claude-cchp"];
+  base.settings.publicServers = [
+    { id: "pub", enabled: true, providers: ["codex-cchp"], url: "https://old.example.invalid/mcp" },
+  ];
+  let mode = "normal";
+  const server = structuredClone(base);
+  const { renderer, h, close, act } = await mount((harness) => {
+    harness.state.rpcs["setup-metadata"] = async () => ({
+      ...structuredClone(server),
+      settingsRevision: harness.state.settings.revision,
+    });
+    harness.state.settings.save = async (values, revision) => {
+      harness.saved.push({ values: structuredClone(values), revision });
+      if (mode === "normal") {
+        server.settings.publicServers = values.publicServers.map((entry) => ({
+          ...entry,
+          providers: entry.providers ?? server.providers,
+          enabled: entry.enabled && (entry.providers ?? server.providers).length > 0,
+        }));
+      } else if (mode === "stale") {
+        // 并发回写：别处恢复了已删 pub 且写回旧地址。
+        server.settings.publicServers = [
+          { id: "pub", enabled: true, providers: ["codex-cchp"], url: "https://old.example.invalid/mcp" },
+        ];
+      }
+      return true;
+    };
+  });
+  try {
+    // 正常删除：先展开公开服务编辑区
+    const publicToggle = renderer.root.findAll((node) => node.type === "SettingsSwitch"
+      && node.props.label === "添加或修改无认证 HTTPS 服务")[0];
+    if (!publicToggle.props.value) await act(async () => { publicToggle.props.onValueChange(true); });
+    const removeButton = () => renderer.root.findAll((node) => node.type === "Pressable"
+      && node.props.label === "移除 pub")[0];
+    await act(async () => { removeButton().props.onPress(pressEvent); });
+    await act(async () => { byLabel(renderer.root, "保存")[0].props.onPress(pressEvent); });
+    await settle(act);
+    assert.deepEqual(h.saved.at(-1).values.publicServers, []);
+    assert.equal(h.toasts.at(-1).message, "设置已保存，将在下次交互式打开时装配", "正常删除成功");
+
+    // 正常更新地址
+    await act(async () => {
+      const reloadButton = byLabel(renderer.root, "重载")[0];
+      await reloadButton.props.onPress(pressEvent);
+    });
+    await settle(act);
+    const urlInput = () => renderer.root.findAll((node) => node.type === "SettingsInput"
+      && node.props.label === "pub 的地址")[0];
+    // 重新添加后再更新地址（页面已刷新为空列表）
+    const publicSwitch = renderer.root.findAll((node) => node.type === "SettingsSwitch"
+      && node.props.label === "添加或修改无认证 HTTPS 服务")[0];
+    if (!publicSwitch.props.value) await act(async () => { publicSwitch.props.onValueChange(true); });
+    // 展开编辑区后输入框包含两个（pub 输入 + 地址）
+    const inputs = renderer.root.findAll((node) => node.type === "SettingsInput")
+      .filter((node) => node.props.label === "服务 ID" || node.props.label === "HTTPS 地址");
+    await act(async () => { inputs[0].props.onChangeText("pub"); });
+    await act(async () => { inputs[1].props.onChangeText("https://new.example.invalid/mcp"); });
+    await act(async () => { byLabel(renderer.root, "加入")[0].props.onPress(pressEvent); });
+    assert.equal(urlInput().props.initialValue, "https://new.example.invalid/mcp");
+    await act(async () => { byLabel(renderer.root, "保存")[0].props.onPress(pressEvent); });
+    await settle(act);
+    assert.equal(h.toasts.at(-1).message, "设置已保存，将在下次交互式打开时装配", "正常新增/更新成功");
+    assert.equal(h.saved.at(-1).values.publicServers[0].url, "https://new.example.invalid/mcp");
+
+    // 并发回写旧地址：保存后必须指出未采用且不报成功
+    mode = "stale";
+    const beforeStale = h.toasts.length;
+    await act(async () => { removeButton().props.onPress(pressEvent); });
+    await act(async () => { byLabel(renderer.root, "保存")[0].props.onPress(pressEvent); });
+    await settle(act);
+    const unadopted = renderer.root.findAll((node) => node.type === "SettingsRow"
+      && node.props.label === "未采用的服务");
+    assert.equal(unadopted.length, 1);
+    assert.ok(unadopted[0].props.hint.includes("pub"));
+    assert.equal(h.toasts.at(-1).message, "设置已保存，但有未采用项");
+    assert.equal(h.toasts.slice(beforeStale).some((toast) => /下次交互式打开时装配/.test(toast.message)), false);
+  } finally {
+    await close();
+  }
+});
+
+
+test("真实文件存储：非法设置文档点击恢复前先核配置，未配置时原字节不变且 reset 零次；有配置可恢复", { skip: STORE ? false : missingSettingsStoreReason() }, async () => {
+  const { PluginSettingsStore } = await import(pathToFileURL(STORE).href);
+  for (const mode of ["unconfigured", "configured"]) {
+    const root = await mkdtemp(join(tmpdir(), "paseo-invalid-reset-"));
+    const home = join(root, "home");
+    await mkdir(home, { recursive: true });
+    const settingsDir = join(home, "plugin-settings", "paseo-agent-setup");
+    await mkdir(settingsDir, { recursive: true });
+    const docPath = join(settingsDir, "paseo-agent-setup.json");
+    const invalidBytes = JSON.stringify({ version: 99, values: {} });
+    await writeFile(docPath, invalidBytes);
+    if (mode === "configured") {
+      await writeFile(join(home, "agent-setup.json"), JSON.stringify({
+        version: 1, providers: ["codex-cchp"],
+        mcp: { enabled: false, servers: {} },
+      }));
+    }
+    process.env.PASEO_HOME = home;
+    delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    const store = new PluginSettingsStore(settingsDir, () => {});
+    const registered = store.register(agentSetupSettings);
+    const initial = await registered.read.handle({});
+    assert.equal(initial.status, "invalid", "真实存储读为 invalid");
+    let resetCalls = 0;
+    let revision = initial.revision;
+    const settings = {
+      status: "invalid", error: "invalid settings document",
+      get revision() { return revision; },
+      saving: false, saveError: null,
+      async save() { return false; },
+      async reload() {},
+      async reset() {
+        resetCalls += 1;
+        const result = await registered.reset.handle({ revision });
+        if (result.status === "saved") { revision = result.revision; return true; }
+        return false;
+      },
+    };
+    globalThis.__PASEO_SETTINGS_HARNESS__ = {
+      settings,
+      rpcs: { "setup-metadata": async () => ({
+        configured: mode === "configured",
+        providers: [],
+        settings: { mcpEnabled: false, servers: [], publicServers: [] },
+        ignored: [],
+        settingsAvailable: false,
+        settingsRevision: null,
+        mcp: { enabled: false, bridgeConfigured: false, servers: [] },
+      }) },
+      toast: { show() {}, error() {} },
+    };
+    const { AgentSetupSettings, close } = await loadSettings();
+    const { create, act } = await import("react-test-renderer");
+    const React = await import("react");
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    let renderer;
+    await act(async () => {
+      renderer = create(React.createElement(AgentSetupSettings, { theme: { colors: {} }, layout: { compact: true } }));
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+    try {
+      await settle(act);
+      const reset = byLabel(renderer.root, "重置")[0];
+      if (mode === "unconfigured") {
+        assert.equal(reset.props.disabled, true);
+        await act(async () => { reset.props.onPress(pressEvent); });
+        await settle(act);
+        assert.equal(resetCalls, 0, "未配置时 reset 零次");
+        assert.equal(await readFile(docPath, "utf8"), invalidBytes, "非法文档原字节不变");
+      } else {
+        assert.equal(reset.props.disabled, false);
+        await act(async () => { reset.props.onPress(pressEvent); });
+        await settle(act);
+        assert.equal(resetCalls, 1, "有配置时可恢复并调用一次");
+        const restored = await registered.read.handle({});
+        assert.equal(restored.status, "ready", "重置后设置文档恢复为可读");
+      }
+    } finally {
+      await close();
+      delete process.env.PASEO_HOME;
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("SI-A03 元数据 revision 先旧后新时恢复，不永久显示正在读取", async () => {
+  let calls = 0;
+  const { renderer, close, act } = await mount((harness) => {
+    harness.state.settings.revision = "rev-2";
+    harness.state.rpcs["setup-metadata"] = async () => {
+      calls += 1;
+      return {
+        ...structuredClone(meta),
+        settingsAvailable: true,
+        settingsRevision: calls === 1 ? "rev-1" : "rev-2",
+      };
+    };
+  });
+  try {
+    await settle(act, 30);
+    assert.equal(calls, 2, "先收到旧 revision 后重试一次");
+    assert.equal(byLabel(renderer.root, "保存").length, 1, "采用 rev-2 快照后进入设置页");
+    assert.equal(renderer.root.findAll((node) => node.type === "Text"
+      && node.props.children === "正在读取受信配置…").length, 0, "不永久停留在读取中");
+    const onlyboxes = renderer.root.findAll((node) => node.type === "SettingsSwitch"
+      && node.props.label === "onlyboxes")[0];
+    assert.equal(onlyboxes.props.value, true, "表单来自恢复后的快照");
+  } finally {
+    await close();
+  }
+});
+
+test("SI-A03 元数据一直停留在旧 revision 时有界重试并给出可重试错误", async () => {
+  let calls = 0;
+  let serverRevision = "rev-1";
+  const { renderer, close, act } = await mount((harness) => {
+    harness.state.settings.revision = "rev-2";
+    harness.state.rpcs["setup-metadata"] = async () => {
+      calls += 1;
+      return {
+        ...structuredClone(meta),
+        settingsAvailable: true,
+        settingsRevision: serverRevision,
+      };
+    };
+  });
+  try {
+    await settle(act, 80);
+    assert.equal(calls, 10, "重试次数有界");
+    assert.equal(renderer.root.findAll((node) => node.type === "Text"
+      && node.props.children === "正在读取受信配置…").length, 0, "不永久读取中");
+    const alerts = renderer.root.findAll((node) => node.type === "Text"
+      && node.props.accessibilityRole === "alert");
+    assert.ok(alerts.some((node) => String(node.props.children).includes("版本尚未与当前设置同步")
+      || String(node.props.children).includes("有限次重试")), "显示可重试错误");
+    const retry = byLabel(renderer.root, "重试");
+    assert.equal(retry.length, 1, "提供重试按钮");
+    serverRevision = "rev-2";
+    await act(async () => { retry[0].props.onPress(pressEvent); });
+    await settle(act, 30);
+    assert.ok(calls > 10, "重试重新请求元数据");
+    assert.equal(byLabel(renderer.root, "保存").length, 1, "同步后恢复设置页");
+  } finally {
+    await close();
   }
 });

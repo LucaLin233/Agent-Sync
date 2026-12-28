@@ -160,6 +160,19 @@ export class ChineseTitlesEngine {
   /** Workspaces already swept for a stuck placeholder in this process. */
   private readonly repairScanned = new Set<string>();
   private readonly processingAgents = new Set<string>();
+  /**
+   * A real completed-turn hook that arrives while this engine already holds
+   * the per-agent claim (for example during a reconcile scan). Dropping it
+   * would lose the only event carrying the real turn id, so the latest event
+   * waits here and runs as soon as the claim is released.
+   */
+  private readonly pendingCompletedTurns = new Map<string, {
+    turnId: string;
+    paseo: PaseoApi;
+    phase: "before" | "after";
+    completed: boolean;
+    waiters: Array<() => void>;
+  }>();
   private readonly bootstrapWorkspaceIds = new Set<string>();
   private readonly regenerationJobs = new RegenerationJobs();
   private bootstrapSucceeded = false;
@@ -178,6 +191,18 @@ export class ChineseTitlesEngine {
 
   private async load(): Promise<void> {
     this.state = await loadState();
+    // A workspace left `generating` by an engine that was switched off can be
+    // recovered immediately by this fresh instance. A live engine never
+    // reloads its own state, so this only touches an interrupted run.
+    if (this.state) {
+      const at = now();
+      for (const entry of Object.values(this.state.workspaces)) {
+        if (entry.status === "generating") {
+          entry.status = "pending";
+          entry.at = at;
+        }
+      }
+    }
   }
 
   async dispose(): Promise<void> {
@@ -189,15 +214,33 @@ export class ChineseTitlesEngine {
     if (this.cliTimer) clearInterval(this.cliTimer);
     this.sdkTimer = null;
     this.cliTimer = null;
+    // Any turn waiting behind the current claim can never run here anymore.
+    for (const pending of this.pendingCompletedTurns.values()) {
+      for (const resolve of pending.waiters) resolve();
+    }
+    this.pendingCompletedTurns.clear();
   }
 
   private async currentSettings(): Promise<ChineseTitlesSettings | null> {
+    if (this.disposed) return null;
     const result = await this.settings.read();
+    // A stopped module must not proceed on a settings read that resolved late.
+    if (this.disposed) return null;
     if (result.status !== "ready") {
       console.warn("[paseo-chinese-titles] settings invalid");
       return null;
     }
     return result.values;
+  }
+
+  /**
+   * Saves the current state only while this engine is live. Passing the guard
+   * into `saveState` also stops a snapshot queued before dispose from landing
+   * after a fresh engine has already written its own state.
+   */
+  private save(): Promise<void> {
+    if (!this.state || this.disposed) return Promise.resolve();
+    return saveState(this.state, () => !this.disposed);
   }
 
   private attach(paseo: PaseoApi): void {
@@ -235,7 +278,7 @@ export class ChineseTitlesEngine {
     await this.ready;
     if (!this.state || this.state.initialized || this.disposed) return;
     markBaseline(this.state, projectIds, workspaceIds, agentIds);
-    await saveState(this.state);
+    await this.save();
   }
 
   /**
@@ -318,9 +361,16 @@ export class ChineseTitlesEngine {
         isCancelled: () => isCancelled() || this.disposed,
         diagnostics,
         generateConversation: (request, timeoutMs, generateDeadlineAt) =>
-          generateConversationTitle(paseo, settings, request, { timeoutMs, deadlineAt: generateDeadlineAt }),
+          generateConversationTitle(paseo, settings, request, {
+            timeoutMs,
+            deadlineAt: generateDeadlineAt,
+            isActive: () => !isCancelled() && !this.disposed,
+          }),
         listAgents: () => this.listAgents(paseo),
-        readConversation: (sessionId) => readSessionConversation(paseo, sessionId, { deadlineAt }),
+        readConversation: (sessionId) => readSessionConversation(paseo, sessionId, {
+          deadlineAt,
+          isActive: () => !isCancelled() && !this.disposed,
+        }),
         renameSession: async (sessionId, title, timeoutMs) => {
           // Use the engine's one substitutable rename (defaults to the CLI).
           const renamed = await this.renameAgent(settings, sessionId, title, timeoutMs);
@@ -419,7 +469,7 @@ export class ChineseTitlesEngine {
     diagnostics.budgetMs = undefined;
     diagnostics.timeoutSource = undefined;
     try {
-      await saveState(this.state);
+      await this.save();
       return result;
     } catch {
       return {
@@ -443,6 +493,7 @@ export class ChineseTitlesEngine {
   ): Promise<Array<{ id: string; title: string | null; lastActivityAt: string | null }>> {
     this.attach(paseo);
     const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    if (this.disposed) return [];
     // Never expose another workspace's sessions, a background workspace or the
     // plugin's own helper directory through this list.
     if (!workspace || workspace.archivingAt || workspace.background ||
@@ -450,6 +501,7 @@ export class ChineseTitlesEngine {
       return [];
     }
     const agents = await this.listAgents(paseo);
+    if (this.disposed) return [];
     return selectableSessionsFor(
       agents.filter((agent) => !isInsideDirectory(agent.cwd, helperDirectory())).map((agent) => ({
         id: agent.id,
@@ -469,11 +521,12 @@ export class ChineseTitlesEngine {
 
   async onWorkspaceCreated(workspace: { id: string; projectId: string | null }, paseo: PaseoApi): Promise<void> {
     await this.ready;
-    if (!this.state) return;
+    if (!this.state || this.disposed) return;
     this.attach(paseo);
     await this.ensureBaseline(paseo, { workspaceId: workspace.id });
+    if (this.disposed) return;
     const snapshot = await paseo.workspaces.ref(workspace.id).refresh();
-    if (!snapshot) return;
+    if (!snapshot || this.disposed) return;
     const isBootstrap =
       snapshot.background === true &&
       isExactDirectory(snapshot.workspaceDirectory, bootstrapDirectory()) &&
@@ -490,19 +543,21 @@ export class ChineseTitlesEngine {
     }
     if (snapshot.background || isInsideDirectory(snapshot.workspaceDirectory, helperDirectory())) return;
     this.state.workspaces[workspace.id] ??= { status: "pending", at: now() };
-    await saveState(this.state);
+    await this.save();
   }
 
   async onAgentCreated(agentId: string, paseo: PaseoApi): Promise<void> {
     await this.ready;
-    if (!this.state) return;
+    if (!this.state || this.disposed) return;
     this.attach(paseo);
     await this.ensureBaseline(paseo, { agentId });
+    if (this.disposed) return;
     const snapshot = await paseo.agents.ref(agentId).refresh();
+    if (this.disposed) return;
     const agent = snapshot?.agent;
     if (!agent || agent.background || isSubagent(agent) || isHelperAgent(agent) || isInsideDirectory(agent.cwd, helperDirectory())) return;
     this.state.agents[agentId] ??= { status: "pending", at: now() };
-    await saveState(this.state);
+    await this.save();
   }
 
   /**
@@ -511,9 +566,10 @@ export class ChineseTitlesEngine {
    */
   async onTurnBefore(agentId: string, turnId: string | null, paseo: PaseoApi): Promise<void> {
     await this.ready;
-    if (!this.state) return;
+    if (!this.state || this.disposed) return;
     this.attach(paseo);
     await this.ensureBaseline(paseo, { agentId });
+    if (this.disposed) return;
     await this.processAgent(agentId, turnId, paseo, "before", false);
   }
 
@@ -524,9 +580,10 @@ export class ChineseTitlesEngine {
    */
   async onTurnAfter(agentId: string, turnId: string | null, paseo: PaseoApi, completed: boolean): Promise<void> {
     await this.ready;
-    if (!this.state) return;
+    if (!this.state || this.disposed) return;
     this.attach(paseo);
     await this.ensureBaseline(paseo, { agentId });
+    if (this.disposed) return;
     await this.processAgent(agentId, turnId, paseo, "after", completed);
   }
 
@@ -546,7 +603,11 @@ export class ChineseTitlesEngine {
       if (!settings || this.disposed) return { ok: false, projects, workspaces, agents };
 
       const allProjects = await this.listProjects(paseo);
+      // Each list is a separate daemon read; a switch-off during one of them
+      // must stop the chain before the next request is issued.
+      if (this.disposed) return { ok: false, projects, workspaces, agents };
       const allWorkspaces = await this.listWorkspaces(paseo);
+      if (this.disposed) return { ok: false, projects, workspaces, agents };
       const allAgents = await this.listAgents(paseo);
       if (this.disposed) return { ok: false, projects, workspaces, agents };
       const workspaceById = new Map(allWorkspaces.map((workspace) => [workspace.id, workspace]));
@@ -576,8 +637,9 @@ export class ChineseTitlesEngine {
         if (this.disposed) break;
         if (agent.background || isSubagent(agent) || isHelperAgent(agent) || isInsideDirectory(agent.cwd, helperDirectory())) continue;
         if (!agent.workspaceId || !agent.lastUserMessageAt) continue;
-        // A reconcile scan has no turn id, so it may only make the first naming
-        // attempt. Retries need a provably different completed turn.
+        // A reconcile scan has no turn id and no outcome. It may still trigger
+        // workspace first-task naming, but session naming requires a real
+        // completed turn and is skipped inside processAgent/nameSession.
         if (this.state.agents[agent.id]?.status !== "pending") continue;
         if ((this.state.agents[agent.id]?.attempts ?? 0) > 0) continue;
         if (!workspaceById.has(agent.workspaceId)) continue;
@@ -589,7 +651,8 @@ export class ChineseTitlesEngine {
       if (!this.disposed && settings.autoNameWorkspaces) await this.repairPlaceholderWorkspaces(paseo, settings, allAgents);
 
       if (this.disposed) return { ok: false, projects, workspaces, agents };
-      await saveState(this.state);
+      await this.save();
+      if (this.disposed) return { ok: false, projects, workspaces, agents };
       return { ok: true, projects, workspaces, agents };
     } catch {
       console.warn("[paseo-chinese-titles] reconcile failed");
@@ -609,17 +672,21 @@ export class ChineseTitlesEngine {
         listWorkspaceIdsViaCli(settings),
         listAgentIdsViaCli(settings),
       ]);
+      if (this.disposed) return;
       if (projects && workspaces && agents) await this.initializeFromCli(projects, workspaces, agents);
       return;
     }
     const projects = await listProjectsViaCli(settings);
-    if (!projects) return;
+    // The CLI query can outlive a switch-off; never inspect or create after it.
+    if (!projects || this.disposed) return;
     const target = projects.find((project) =>
       !this.state?.projects[project.projectId] && !isInsideDirectory(project.path, helperDirectory()));
-    if (!target) return;
+    if (!target || this.disposed) return;
     const directory = safePluginPath("helper", "bootstrap");
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+    if (this.disposed) return;
     this.bootstrapProjectId = target.projectId;
+    if (this.disposed) return;
     const created = await createBootstrapWorkspaceViaCli(settings, target.projectId, directory, BOOTSTRAP_TITLE);
     if (!created.ok) {
       this.bootstrapProjectId = null;
@@ -632,7 +699,9 @@ export class ChineseTitlesEngine {
   private async ensureBaseline(paseo: PaseoApi, except?: { workspaceId?: string; agentId?: string }): Promise<void> {
     if (!this.state || this.state.initialized || this.disposed) return;
     const projects = await this.listProjects(paseo);
+    if (this.disposed) return;
     const workspaces = await this.listWorkspaces(paseo);
+    if (this.disposed) return;
     const agents = await this.listAgents(paseo);
     // The three reads above may outlive a switch-off; never seed or save then.
     if (this.disposed) return;
@@ -644,7 +713,7 @@ export class ChineseTitlesEngine {
     );
     if (except?.workspaceId) this.state.workspaces[except.workspaceId] ??= { status: "pending", at: now() };
     if (except?.agentId) this.state.agents[except.agentId] ??= { status: "pending", at: now() };
-    await saveState(this.state);
+    await this.save();
   }
 
   private async recoverStaleGenerating(): Promise<void> {
@@ -674,10 +743,14 @@ export class ChineseTitlesEngine {
     const out: PaseoAgent[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 50; page += 1) {
+      // A disposed engine must not page through the daemon after its owner
+      // has been switched off. Check both before and after the awaited page.
+      if (this.disposed) return [];
       const result = await paseo.agents.list({
         includeBackground: true,
         page: { limit: 200, ...(cursor ? { cursor } : {}) },
       });
+      if (this.disposed) return [];
       for (const entry of result.entries ?? []) out.push(entry.agent);
       if (!result.pageInfo?.hasMore || !result.pageInfo.nextCursor) break;
       cursor = result.pageInfo.nextCursor;
@@ -691,13 +764,13 @@ export class ChineseTitlesEngine {
     if (existing && existing.status !== "pending" && existing.status !== "error") return false;
     if (project.projectCustomName?.trim()) {
       this.state.projects[project.projectId] = { status: "skipped", at: now() };
-      await saveState(this.state);
+      await this.save();
       return false;
     }
     this.processingProjects.add(project.projectId);
     try {
       this.state.projects[project.projectId] = { status: "generating", at: now() };
-      await saveState(this.state);
+      await this.save();
       if (this.disposed) return false;
       const generated = await generateTitle(paseo, settings, {
         kind: "project",
@@ -705,6 +778,8 @@ export class ChineseTitlesEngine {
         baseName: basename(project.projectRootPath),
         projectId: project.projectId,
         maxChars: settings.projectMaxChars,
+      }, {
+        isActive: () => !this.disposed,
       });
       // A stopped module must not rename after its model call resolves.
       if (this.disposed) return false;
@@ -743,7 +818,7 @@ export class ChineseTitlesEngine {
       return false;
     } finally {
       this.processingProjects.delete(project.projectId);
-      if (!this.disposed && this.state) await saveState(this.state);
+      if (!this.disposed && this.state) await this.save();
     }
   }
 
@@ -754,7 +829,35 @@ export class ChineseTitlesEngine {
     phase: "before" | "after",
     completed: boolean,
   ): Promise<void> {
-    if (!this.state || this.processingAgents.has(agentId)) return;
+    if (this.disposed) return;
+    if (this.processingAgents.has(agentId)) {
+      // A real completion can arrive while reconcile or a hook already holds
+      // the agent claim. Keep the newest real turn and let its caller await
+      // the follow-up run instead of silently dropping the turn id.
+      if (phase === "after" && completed && typeof turnId === "string" && turnId.trim()) {
+        const existing = this.pendingCompletedTurns.get(agentId);
+        const waiter = new Promise<void>((resolve) => {
+          if (existing) {
+            existing.turnId = turnId.trim();
+            existing.paseo = paseo;
+            existing.phase = phase;
+            existing.completed = completed;
+            existing.waiters.push(resolve);
+          } else {
+            this.pendingCompletedTurns.set(agentId, {
+              turnId: turnId.trim(),
+              paseo,
+              phase,
+              completed,
+              waiters: [resolve],
+            });
+          }
+        });
+        return waiter;
+      }
+      return;
+    }
+    if (!this.state) return;
     // A finished entity does no more work on later turns: no extra refresh,
     // timeline read or model call. Only a not-yet-repaired legacy
     // `done + model_failed|provider_unavailable` entry is still inspected,
@@ -769,7 +872,7 @@ export class ChineseTitlesEngine {
       // first-task ownership are verified again before any write.
       const workspaceId = prior.workspaceId;
       const workspacePending = workspaceId !== undefined &&
-        this.state.workspaces[workspaceId]?.status === "pending";
+        this.isWorkspaceFirstTaskOpen(this.state.workspaces[workspaceId]);
       const repairable = workspaceId !== undefined &&
         this.needsTurnRepair(this.state.workspaces[workspaceId]) &&
         (prior.status === "done" || prior.status === "skipped");
@@ -779,8 +882,9 @@ export class ChineseTitlesEngine {
     this.processingAgents.add(agentId);
     try {
       const settings = await this.currentSettings();
-      if (!settings) return;
+      if (!settings || this.disposed) return;
       const refreshed = await paseo.agents.ref(agentId).refresh();
+      if (this.disposed) return;
       const agent = refreshed?.agent;
       if (!agent || agent.background || isSubagent(agent) || isHelperAgent(agent) || isInsideDirectory(agent.cwd, helperDirectory())) {
         this.state.agents[agentId] = { ...this.state.agents[agentId], status: "skipped", at: now() };
@@ -791,6 +895,7 @@ export class ChineseTitlesEngine {
         return;
       }
       const workspace = await paseo.workspaces.ref(agent.workspaceId).refresh();
+      if (this.disposed) return;
       if (!workspace || workspace.background || isInsideDirectory(workspace.workspaceDirectory, helperDirectory())) {
         this.state.agents[agentId] = { ...this.state.agents[agentId], status: "skipped", at: now() };
         return;
@@ -802,9 +907,9 @@ export class ChineseTitlesEngine {
         ...(this.state.agents[agentId] ?? { status: "pending", at: now() }),
         workspaceId: agent.workspaceId,
       };
-      if (!remembered) await saveState(this.state);
+      if (!remembered) await this.save();
       const prompt = await this.readFirstPrompt(paseo, agent.id);
-      if (!prompt) return;
+      if (!prompt || this.disposed) return;
 
       // The workspace keeps its existing first-task behaviour: it is named from
       // the workspace's first task, on that first turn (or a reconcile scan).
@@ -828,13 +933,34 @@ export class ChineseTitlesEngine {
         await this.repairWorkspaceFromSession(paseo, settings, agent, prompt, turnId, allowModelRetry);
       }
     } catch {
-      if (this.state) {
+      if (this.state && !this.disposed) {
         this.state.agents[agentId] = { ...this.state.agents[agentId], status: "error", at: now(), error: "internal_failed" };
-        await saveState(this.state);
+        await this.save();
       }
     } finally {
       this.processingAgents.delete(agentId);
+      this.drainPendingCompletedTurn(agentId);
     }
+  }
+
+  /**
+   * Runs the newest real completion that waited behind this engine's agent
+   * claim. A disposed engine only releases its waiters and runs nothing.
+   */
+  private drainPendingCompletedTurn(agentId: string): void {
+    const pending = this.pendingCompletedTurns.get(agentId);
+    if (!pending) return;
+    this.pendingCompletedTurns.delete(agentId);
+    const done = () => {
+      for (const resolve of pending.waiters) resolve();
+    };
+    if (this.disposed) {
+      done();
+      return;
+    }
+    void this.processAgent(agentId, pending.turnId, pending.paseo, pending.phase, pending.completed)
+      .catch(() => undefined)
+      .finally(done);
   }
 
   /** Workspace first-task naming; unchanged apart from living in its own step. */
@@ -845,14 +971,15 @@ export class ChineseTitlesEngine {
     workspace: PaseoWorkspace,
     prompt: { text: string; turnId: string | null; at: string },
   ): Promise<void> {
-    if (!this.state) return;
+    if (!this.state || this.disposed) return;
     if (this.processingWorkspaces.has(workspace.id)) return;
     const workspaceState = this.state.workspaces[workspace.id];
-    if (!settings.autoNameWorkspaces || workspaceState?.status !== "pending") return;
+    if (!settings.autoNameWorkspaces || !this.isWorkspaceFirstTaskOpen(workspaceState)) return;
     this.processingWorkspaces.add(workspace.id);
     let workspaceResult: GenerationResult | null = null;
     try {
       const winner = await this.pickWorkspaceFirstTask(paseo, workspace.id, agent.id, prompt);
+      if (this.disposed) return;
       const workspacePrompt = winner?.text ?? prompt.text;
       const seededTitle = seededWorkspaceTitle(workspace.metadata);
       const eligible = Boolean(
@@ -862,7 +989,8 @@ export class ChineseTitlesEngine {
       );
       if (!eligible) return;
       this.state.workspaces[workspace.id] = { status: "generating", at: now(), previousTitle: workspace.title ?? null };
-      await saveState(this.state);
+      await this.save();
+      if (this.disposed) return;
       // The first-task naming shares the hook's bounded budget: an explicit
       // model timeout and one absolute deadline keep a slow model from leaving
       // the workspace in `generating` past the transport timeout.
@@ -876,7 +1004,9 @@ export class ChineseTitlesEngine {
       }, {
         timeoutMs: SESSION_MODEL_TIMEOUT_MS,
         deadlineAt: Date.now() + SESSION_NAMING_BUDGET_MS,
+        isActive: () => !this.disposed,
       });
+      if (this.disposed) return;
       // Re-read the original override. Only one final write; no placeholder.
       const current = await paseo.workspaces.ref(workspace.id).refresh();
       // A stopped module must not write after its model/refresh awaits.
@@ -886,6 +1016,7 @@ export class ChineseTitlesEngine {
       if (current && (current.title === previous || current.title === null || current.title === "" || isProvisional(current.title, workspacePrompt))) {
         await paseo.workspaces.ref(workspace.id).setTitle(finalTitle);
         const verified = await paseo.workspaces.ref(workspace.id).refresh();
+        if (this.disposed) return;
         if (verified?.title !== finalTitle) {
           this.state.workspaces[workspace.id] = { status: "error", at: now(), error: "verification_failed" };
         } else {
@@ -903,7 +1034,7 @@ export class ChineseTitlesEngine {
       }
     } finally {
       this.processingWorkspaces.delete(workspace.id);
-      if (this.state) await saveState(this.state);
+      if (!this.disposed && this.state) await this.save();
     }
   }
 
@@ -945,34 +1076,41 @@ export class ChineseTitlesEngine {
     if (!provisional && !repairCandidate) {
       if (agentState?.status === "pending" || agentState?.status === "error" || agentState?.status === "generating") {
         this.state.agents[agent.id] = { ...agentState, status: "skipped", at: now() };
-        await saveState(this.state);
+        await this.save();
       } else if (isUnrepairedLegacyEntry(agentState)) {
         // The live title differs from the recorded fallback: the user renamed
         // it. Close the one-time repair question so later turns do no work.
         this.state.agents[agent.id] = { ...agentState, repairUsed: true, at: now() };
-        await saveState(this.state);
+        await this.save();
       }
       return;
     }
 
+    // Automatic session naming requires a real completed turn with a real turn
+    // id. A reconcile scan has neither, and a running, failed or canceled turn
+    // may still stream long text: none of them may read material or call the
+    // model, and none may infer success from text alone.
+    const realTurnId = typeof turnId === "string" && turnId.trim().length > 0 ? turnId.trim() : null;
+    if (this.disposed) return;
+    if (!completed || realTurnId === null) return;
+
     // One deadline covers the scan, the model and the single write, so a slow
     // step cannot push the others past the daemon's hook timeout.
     const namingDeadlineAt = Date.now() + SESSION_NAMING_BUDGET_MS;
-    let material: Awaited<ReturnType<typeof readSessionNamingMaterial>> = null;
-    if (completed || repairCandidate || turnId === null) {
-      material = await readSessionNamingMaterial(paseo, agent.id, { turnId, deadlineAt: namingDeadlineAt });
-    }
+    const material = await readSessionNamingMaterial(paseo, agent.id, {
+      turnId: realTurnId,
+      deadlineAt: namingDeadlineAt,
+      isActive: () => !this.disposed,
+    });
+    if (this.disposed) return;
     const hasAnswer = Boolean(material?.answer);
-    // A reconcile scan has no turn id and no outcome. A readable substantive
-    // answer is enough evidence that the first turn finished, but such a scan
-    // may still only make the first attempt (see planSessionNaming).
     const plan = planSessionNaming({
       state: agentState,
       currentTitle: agent.title,
       prompt: prompt.text,
       hasAnswer,
-      turnId,
-      completed: completed || (turnId === null && hasAnswer),
+      turnId: realTurnId,
+      completed,
       maxAttempts: MAX_SESSION_ATTEMPTS,
       provisional,
     });
@@ -984,11 +1122,12 @@ export class ChineseTitlesEngine {
         status: "pending",
         at: now(),
         attempts: plan.attempt,
-        lastTurnId: turnId,
+        lastTurnId: realTurnId,
         workspaceId: agent.workspaceId,
         ...(plan.repair ? { repairUsed: true } : {}),
       };
-      await saveState(this.state);
+      await this.save();
+      if (this.disposed) return;
       const generated = await generateSessionTitle(paseo, settings, {
         question: material?.question ?? prompt.text,
         answer: material?.answer ?? "",
@@ -999,7 +1138,9 @@ export class ChineseTitlesEngine {
       }, {
         timeoutMs: SESSION_MODEL_TIMEOUT_MS,
         deadlineAt: namingDeadlineAt,
+        isActive: () => !this.disposed,
       });
+      if (this.disposed) return;
       // Keep the workspace on every recorded outcome so a finished session can
       // skip later turns without another refresh.
       const record = (state: SessionNamingState) => {
@@ -1011,17 +1152,18 @@ export class ChineseTitlesEngine {
           errorCode: generated.errorCode ?? "model_failed",
           attempt: plan.attempt,
           maxAttempts: MAX_SESSION_ATTEMPTS,
-          turnId,
+          turnId: realTurnId,
           repair: plan.repair,
           at: now(),
         }));
-        await saveState(this.state);
+        await this.save();
         return;
       }
       // Re-read immediately before the only write: a manual rename that landed
       // during generation must win, and an agent that disappeared, was archived
       // or moved to another workspace must not be renamed through a stale ref.
       const current = (await paseo.agents.ref(agent.id).refresh())?.agent;
+      if (this.disposed) return;
       const liveTitle = current?.title?.trim() ?? "";
       // A missing agent refreshes to `undefined`; the provisional check would
       // treat that as "still ours", so existence is checked first.
@@ -1035,11 +1177,11 @@ export class ChineseTitlesEngine {
           status: "skipped",
           at: now(),
           attempts: plan.attempt,
-          lastTurnId: turnId,
+          lastTurnId: realTurnId,
           workspaceId: agent.workspaceId,
           ...(plan.repair ? { repairUsed: true } : {}),
         };
-        await saveState(this.state);
+        await this.save();
         return;
       }
       // The whole naming step shares one deadline. If the refresh and the model
@@ -1051,11 +1193,11 @@ export class ChineseTitlesEngine {
           errorCode: "timeout",
           attempt: plan.attempt,
           maxAttempts: MAX_SESSION_ATTEMPTS,
-          turnId,
+          turnId: realTurnId,
           repair: plan.repair,
           at: now(),
         }));
-        await saveState(this.state);
+        await this.save();
         return;
       }
       const renameTimeoutMs = Math.min(remainingMs - RENAME_VERIFY_RESERVE_MS, RENAME_MAX_TIMEOUT_MS);
@@ -1063,6 +1205,7 @@ export class ChineseTitlesEngine {
       if (this.disposed) return;
       const renamed = await this.renameAgent(settings, agent.id, generated.title, renameTimeoutMs);
       const verified = renamed.ok ? await paseo.agents.ref(agent.id).refresh() : null;
+      if (this.disposed) return;
       if (!renamed.ok || verified?.agent.title?.trim() !== generated.title) {
         // A failed or unverified write is not a model failure: spend this
         // attempt but keep the remaining one for a later completed turn, so a
@@ -1072,27 +1215,28 @@ export class ChineseTitlesEngine {
           errorCode: error,
           attempt: plan.attempt,
           maxAttempts: MAX_SESSION_ATTEMPTS,
-          turnId,
+          turnId: realTurnId,
           repair: plan.repair,
           at: now(),
         }));
         if (!renamed.ok) {
           console.warn("[paseo-chinese-titles] agent rename CLI failed", { agentId: agent.id, code: error });
         }
-        await saveState(this.state);
+        await this.save();
         return;
       }
       record(afterSessionSuccess({
         title: generated.title,
         attempt: plan.attempt,
-        turnId,
+        turnId: realTurnId,
         repair: plan.repair,
         at: now(),
       }));
-      await saveState(this.state);
+      await this.save();
       return;
     }
     if (plan.kind === "blocked" && plan.reason === "exhausted") {
+      if (this.disposed) return;
       // Both attempts are spent: stop looking at this session.
       this.state.agents[agent.id] = {
         status: "skipped",
@@ -1102,7 +1246,7 @@ export class ChineseTitlesEngine {
         ...(agentState?.attempts !== undefined ? { attempts: agentState.attempts } : {}),
         ...(agentState?.lastTurnId !== undefined ? { lastTurnId: agentState.lastTurnId } : {}),
       };
-      await saveState(this.state);
+      await this.save();
     }
   }
 
@@ -1122,7 +1266,7 @@ export class ChineseTitlesEngine {
     turnId: string | null,
     allowModelRetry: boolean,
   ): Promise<boolean> {
-    if (!this.state || !agent.workspaceId) return false;
+    if (!this.state || this.disposed || !agent.workspaceId) return false;
     const workspaceId = agent.workspaceId;
     const workspaceState = this.state.workspaces[workspaceId];
     if (!workspaceState || !this.adoptableFallback(workspaceState)) return false;
@@ -1130,11 +1274,13 @@ export class ChineseTitlesEngine {
     this.processingWorkspaces.add(workspaceId);
     try {
       const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+      if (this.disposed) return false;
       if (!workspace || workspace.background || workspace.archivingAt ||
         isInsideDirectory(workspace.workspaceDirectory, helperDirectory())) return false;
       // The same turn may have just renamed the session, so the caller's copy
       // can still hold the provisional title. Read the live one.
       const session = (await paseo.agents.ref(agent.id).refresh())?.agent;
+      if (this.disposed) return false;
       if (!session || session.archivedAt || session.workspaceId !== workspaceId) return false;
       // Cheap metadata pre-check: a session created after the fallback was
       // recorded cannot own the task that produced it, so its later turns skip
@@ -1150,6 +1296,7 @@ export class ChineseTitlesEngine {
       // cannot have owned the task that produced it, and an unprovable owner
       // leaves the placeholder alone.
       const owner = await this.firstTaskOwnerOf(paseo, workspaceId, workspaceState.at);
+      if (this.disposed) return false;
       const isOwner = owner.kind === "owner" && owner.id === agent.id;
       const firstTask = isOwner ? ownPrompt?.text ?? null : null;
       const decision = planWorkspaceRepair({
@@ -1183,10 +1330,12 @@ export class ChineseTitlesEngine {
       // writable in the same form, and still show exactly the placeholder this
       // run confirmed; the donating session must still be live and unchanged.
       const current = await paseo.workspaces.ref(workspaceId).refresh().catch(() => null);
+      if (this.disposed) return false;
       if (!current || current.background || current.archivingAt ||
         isInsideDirectory(current.workspaceDirectory, helperDirectory())) return false;
       if ((current.title ?? null) !== expectedTitle || expectedTitle !== workspaceState.title?.trim()) return false;
       const liveSession = (await paseo.agents.ref(agent.id).refresh().catch(() => null))?.agent;
+      if (this.disposed) return false;
       if (!liveSession || liveSession.archivedAt || liveSession.workspaceId !== workspaceId) return false;
       if (liveSession.title?.trim() !== decision.title) return false;
       if (this.disposed) return false;
@@ -1199,6 +1348,7 @@ export class ChineseTitlesEngine {
         return false;
       }
       const verified = await paseo.workspaces.ref(workspaceId).refresh().catch(() => null);
+      if (this.disposed) return false;
       if (verified?.title !== decision.title) {
         this.state.workspaces[workspaceId] = { status: "error", at: now(), error: "verification_failed", previousTitle: previous };
         return false;
@@ -1210,7 +1360,7 @@ export class ChineseTitlesEngine {
         previousTitle: previous,
         repairUsed: true,
       };
-      await saveState(this.state);
+      await this.save();
       return true;
     } finally {
       this.processingWorkspaces.delete(workspaceId);
@@ -1228,14 +1378,17 @@ export class ChineseTitlesEngine {
     workspace: PaseoWorkspace,
     firstTask: string,
   ): Promise<boolean> {
-    if (!this.state) return false;
+    if (!this.state || this.disposed) return false;
     const entry = this.state.workspaces[workspace.id];
     if (!entry) return false;
     // Spending the retry closes the turn path: later turns must not re-read
     // this workspace's timelines on every prompt. A verified session title that
     // appears later is still adopted by the reconcile sweep.
     this.state.workspaces[workspace.id] = { ...entry, retryUsed: true };
-    await saveState(this.state);
+    await this.save();
+    // A switch-off while the bookkeeping save was queued must not reach the
+    // model (or let a freshly reopened engine's helper run be duplicated).
+    if (this.disposed) return false;
     const deadlineAt = Date.now() + WORKSPACE_RETRY_BUDGET_MS;
     const generated = await generateTitle(paseo, settings, {
       kind: "workspace",
@@ -1247,8 +1400,11 @@ export class ChineseTitlesEngine {
     }, {
       timeoutMs: WORKSPACE_RETRY_MODEL_MS,
       deadlineAt: deadlineAt - WORKSPACE_RETRY_WRITE_RESERVE_MS,
+      isActive: () => !this.disposed,
     });
+    if (this.disposed) return false;
     const current = await paseo.workspaces.ref(workspace.id).refresh().catch(() => null);
+    if (this.disposed) return false;
     // A manual rename (or any other writer) during the model call wins.
     if (!current || current.title !== entry.title) return false;
     if (!generated.title || generated.errorCode) return false;
@@ -1261,9 +1417,10 @@ export class ChineseTitlesEngine {
       return false;
     }
     const verified = await paseo.workspaces.ref(workspace.id).refresh().catch(() => null);
+    if (this.disposed) return false;
     if (verified?.title !== finalTitle) {
       this.state.workspaces[workspace.id] = { ...entry, status: "error", at: now(), error: "verification_failed", retryUsed: true };
-      await saveState(this.state);
+      await this.save();
       return false;
     }
     this.state.workspaces[workspace.id] = {
@@ -1273,7 +1430,7 @@ export class ChineseTitlesEngine {
       previousTitle: entry.title ?? null,
       retryUsed: true,
     };
-    await saveState(this.state);
+    await this.save();
     return true;
   }
 
@@ -1289,11 +1446,11 @@ export class ChineseTitlesEngine {
     settings: ChineseTitlesSettings,
     allAgents: readonly PaseoAgent[],
   ): Promise<void> {
-    if (!this.state) return;
+    if (!this.state || this.disposed) return;
     const deadlineAt = Date.now() + SWEEP_BUDGET_MS;
     let budget = SWEEP_WORKSPACE_CAP;
     for (const [workspaceId, entry] of Object.entries(this.state.workspaces)) {
-      if (budget <= 0 || Date.now() >= deadlineAt) break;
+      if (this.disposed || budget <= 0 || Date.now() >= deadlineAt) break;
       if (!this.adoptableFallback(entry) || this.repairScanned.has(workspaceId)) continue;
       const owners = ownershipCandidates(allAgents, workspaceId);
       // Only the one session metadata proves to own the first task may donate,
@@ -1322,6 +1479,11 @@ export class ChineseTitlesEngine {
       // verified session title, and it has no prompt to compare it against.
       await this.repairWorkspaceFromSession(paseo, settings, donor, null, null, false);
     }
+  }
+
+  /** A workspace whose first-task naming has not reached a terminal state. */
+  private isWorkspaceFirstTaskOpen(entry: ChineseTitlesState["workspaces"][string] | undefined): boolean {
+    return entry?.status === "pending" || entry?.status === "generating";
   }
 
   /** A workspace still showing the fallback this plugin wrote, not yet adopted. */
@@ -1370,19 +1532,25 @@ export class ChineseTitlesEngine {
     currentAgentId: string,
     currentPrompt: { text: string; turnId: string | null; at: string },
   ): Promise<FirstTaskFact | null> {
+    if (this.disposed) return null;
     const agents = (await this.listAgents(paseo)).filter((candidate) =>
       candidate.workspaceId === workspaceId &&
       !candidate.background &&
       !isSubagent(candidate) &&
       !isHelperAgent(candidate));
+    if (this.disposed) return null;
     const facts: FirstTaskFact[] = [];
     for (const candidate of agents) {
+      if (this.disposed) return null;
       if (candidate.id === currentAgentId) {
         facts.push({ id: candidate.id, text: currentPrompt.text, turnId: currentPrompt.turnId, at: currentPrompt.at });
         continue;
       }
       if (!candidate.lastUserMessageAt) continue;
       const first = await this.readFirstPrompt(paseo, candidate.id);
+      // A switch-off stops the scan; an unreadable candidate (for example a
+      // reset timeline) is skipped so it cannot hide the real first task.
+      if (this.disposed) return null;
       if (!first) continue;
       facts.push({ id: candidate.id, text: first.text, turnId: first.turnId, at: first.at });
     }
@@ -1400,6 +1568,7 @@ export class ChineseTitlesEngine {
     const deadlineAt = Date.now() + 5_000;
     let cursor: { epoch: string; seq: number } | undefined;
     for (let page = 0; page < 50; page += 1) {
+      if (this.disposed) return null;
       if (Date.now() >= deadlineAt) return null;
       const result = await timeline.refetch({
         direction: "after",
@@ -1407,6 +1576,8 @@ export class ChineseTitlesEngine {
         limit: 20,
         ...(cursor ? { cursor } : {}),
       });
+      // A page that resolved after dispose must not trigger another page.
+      if (this.disposed) return null;
       if (result.error) return null;
       // A stale cursor or sequence gap makes the daemon return a tail page.
       // That page may start mid-session, so it can never prove the real first

@@ -38,7 +38,9 @@ export default function contribute(server: PluginServerContext) {
   // 受信配置决定桥接脚本与所有认证目标；设置文档改不了它，所以桥接器只建一次。
   const bridges = createBridgeSockets(base.mcp.bridgeEntry);
 
-  // 有机会话使用的合并结果。设置保存后由订阅就地替换；已打开的会话保持原指令。
+  // 有机会话使用的合并结果。设置保存后由订阅就地替换；不中断正在运行的会话，
+  // 新设置在下一次交互式打开会话时装配（旧会话重开也可能采用、切换提供方后按目标 provider 重开；
+  // 历史打开 purpose=history 不注入）。
   let config: SetupConfig = resolveSettings(base, {}).config;
   // 保存过的设置值；元数据用它给出当前生效值与首次表单值。
   let stored: AgentSetupSettings = {};
@@ -75,7 +77,7 @@ export default function contribute(server: PluginServerContext) {
     if (reload) await readSettings();
     const meta = setupMetadata(base, stored);
     return {
-      ...meta, settingsError: diagnostic,
+      ...meta, configured: true, settingsError: diagnostic,
       settingsAvailable: appliedRevision !== null, settingsRevision: appliedRevision,
     };
   });
@@ -133,6 +135,11 @@ export default function contribute(server: PluginServerContext) {
     const before = snapshotRequestForCapture(request);
     if (!expectsManaged(request)) {
       tracker.capture(request, before, before, false);
+      return request;
+    }
+    // 打开请求明确不支持 MCP 时不等待设置、不创建桥、不贡献 MCP，原请求与能力捕获保持不变。
+    if (request.capabilities?.mcpServers === false) {
+      tracker.capture(request, before, { ...before, mcpApplied: [] }, true);
       return request;
     }
     await initialized;
