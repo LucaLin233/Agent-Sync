@@ -131,13 +131,31 @@ test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
     const metadata = (await create(marked, prompt)).metadata;
     const snapshot = { id, provider, metadata, workspaceId: "wks_test", status: "idle",
       capabilities: {}, persistence: { metadata: { systemPrompt: prompt } } };
+    // 0.22.4 插件连接看不到无项目会话的普通快照。只让第二组通过备用接口取得快照。
+    const projectless = target === "claude-cch";
+    let pages = 0;
     const paseo = {
-      agents: { ref: () => ({ refresh: async () => ({ agent: snapshot }), commands: async () => ({ commands: [] }) }) },
+      agents: { ref: () => ({
+        refresh: async () => projectless ? null : { agent: snapshot },
+        commands: async () => ({ commands: [] }),
+        timeline: { refetch: async (options) => {
+          assert.deepEqual(options, { direction: "tail", limit: 1, wholeTurns: false });
+          pages++;
+          return { agentId: id, agent: snapshot, error: null,
+            get entries() { throw Error("不能读取时间线内容"); } };
+        } },
+      }) },
       config: { get: async () => ({ config: {} }) }, providers: { snapshot: async () => ({ entries: [] }) },
     };
     const info = async () => sessionInfoSchema.parse(await handlers.get("session-info")({ agentId: id }, { paseo }));
     await open(id, metadata);
     await invoke("agent.create.after", { agent: snapshot }, paseo);
+    assert.equal((await info()).roleCheck?.persisted, "matched");
+    assert.equal(pages, projectless ? 2 : 0);
+    await assert.rejects(open(id, metadata, { provider: target, workspaceId: "wks_other" }, paseo),
+      /workspace_profile_expired/);
+    await assert.rejects(open(id, { paseoAgentSetupDraft: "create:stale" }, { provider: target }, paseo),
+      /workspace_profile_expired/);
     await assert.rejects(open("other", metadata, { provider: target }, paseo), /workspace_profile_expired/);
     // 执行宿主的实际切换函数，隔离历史、网络和模型调用。目标配置由宿主生成。
     const manager = Object.assign(Object.create(AgentManager.prototype), {

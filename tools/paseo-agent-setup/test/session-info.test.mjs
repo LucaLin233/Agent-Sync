@@ -10,6 +10,7 @@ import "./support/ts-resolve.mjs";
 
 const {
   collectSessionInfo,
+  readAgentSnapshot,
   createContributionTracker,
   snapshotRequestForCapture,
   snapshotResultForCapture,
@@ -69,9 +70,9 @@ function requestFor(overrides = {}) {
   };
 }
 
-function fakePaseo(overrides = {}) {
+function fakePaseo(overrides = {}, id = "agent_1") {
   const agent = {
-    id: "agent_1",
+    id,
     title: "测试会话",
     provider: "codex-cchp",
     model: "deepseek-flash",
@@ -821,7 +822,7 @@ test("SI-12a 同名既有目标被覆盖计入贡献：无关原有目标不计�
     ],
     tools: [],
   }, true);
-  const mismatchInfo = await collectSessionInfo(fakePaseo(), "agent_2", context("", {
+  const mismatchInfo = await collectSessionInfo(fakePaseo({}, "agent_2"), "agent_2", context("", {
     tracker,
     mcpServers: declared,
   }));
@@ -1143,4 +1144,27 @@ test("SI-A06 Profile 先按 ID 与 provider 唯一定位，再判正文缺失，
   assert.equal(info.prompt.profile, null);
   info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cch", model: "m", modeId: "full-access", systemPrompt: BODY }]);
   assert.equal(info.prompt.profile, null);
+});
+
+test("快照补读仅用于空结果，核对请求及会话 ID，不读取消息", async () => {
+  const agent = { id: "a" };
+  let calls = 0;
+  let page = { agentId: "a", agent, error: null,
+    get entries() { throw new Error("消息不属于核验范围"); } };
+  const read = (refresh) => readAgentSnapshot({ agents: { ref: () => ({
+    refresh, timeline: { refetch: async () => { calls++; return page; } },
+  }) } }, "a");
+  assert.equal(await read(async () => ({ agent })), agent);
+  assert.equal(await read(async () => ({ agent: { id: "b" } })), null);
+  await assert.rejects(read(async () => { throw new Error("read failed"); }), /read failed/);
+  assert.equal(calls, 0);
+  const empty = async () => null;
+  assert.equal(await read(empty), agent);
+  page = { agentId: "b", agent, error: null };
+  assert.equal(await read(empty), null);
+  page = { agentId: "a", agent: { id: "b" }, error: null };
+  assert.equal(await read(empty), null);
+  page = { agentId: "a", agent, error: "failed" };
+  assert.equal(await read(empty), null);
+  assert.equal(calls, 4);
 });
