@@ -204,7 +204,7 @@ python3 -I -B tools/minis-verify.py --repo REPO \
 | --- | --- | --- |
 | 技能，`minis.kind=file` | `minis.path`全文及登记资源原字节；枚举该技能包集合 | 不检查 App登记元数据、启用或加载 |
 | SOUL，`minis.kind=field`且有 `alsoFile` | `alsoFile` 经 `body_bytes` 提取的正文；不比较其 App frontmatter | 登记指定字段与 Git源文件正文严格比较 |
-| 子代理，`minis.kind=field` | 无登记文件则不另找文件 | 只比较登记指定 instructions字段 |
+| 子代理，`minis.kind=field` | 无登记文件则不另找文件 | 按所选对象分别核对 `instructions` 和专业角色的 `description`，后者严格比较，不忽略尾换行 |
 
 技能资源从登记 `source` 所在仓库目录转为包内相对路径；不得逃出该目录、重复或指向别的对象。技能主文件亦计入包集合。二进制、空文件、CRLF及末尾换行保持，不将资源套入 UTF-8正文契约。
 
