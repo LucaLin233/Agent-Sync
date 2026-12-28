@@ -432,6 +432,18 @@ function emptyMcpConfigNote(): string {
   return "旧 mcp.enabled 仅作兼容配置；0.22.4 公共 API 不据此证明第三方 MCP 已加载。";
 }
 
+// 0.22.4 插件连接未声明 projectless_workspaces，普通查询会对无项目会话返回 null。
+// 仅空结果时使用官方时间线接口的附带快照。limit 为 0 会读取全部，不能用作空页。
+export async function readAgentSnapshot(paseo: PaseoApi, id: string) {
+  const ref = paseo.agents.ref(id);
+  const result = await ref.refresh();
+  if (result) return result.agent?.id === id ? result.agent : null;
+  if (!ref.timeline) return null;
+  const page = await ref.timeline.refetch({ direction: "tail", limit: 1, wholeTurns: false });
+  if (page.error || page.agentId !== id || page.agent?.id !== id) return null;
+  return page.agent;
+}
+
 export async function collectSessionInfo(
   paseo: PaseoApi,
   agentId: string,
@@ -440,7 +452,7 @@ export async function collectSessionInfo(
   const generatedAt = new Date().toISOString();
 
   // 各分段独立容错：任一段失败只填该段 ok:false/error，不让整个 RPC 失败。
-  const agentPromise = paseo.agents.ref(agentId).refresh()
+  const agentPromise = readAgentSnapshot(paseo, agentId)
     .then((value) => ({ ok: true as const, value }))
     .catch(() => ({ ok: false as const }));
   const commandsPromise = paseo.agents.ref(agentId).commands()
@@ -452,7 +464,7 @@ export async function collectSessionInfo(
   const providersPromise = Promise.resolve()
     .then(async () => {
       const agent = await agentPromise;
-      const cwd = agent.ok ? agent.value?.agent?.cwd : undefined;
+      const cwd = agent.ok ? agent.value?.cwd : undefined;
       return paseo.providers.snapshot(cwd ? { cwd } : undefined);
     })
     .then((value) => ({ ok: true as const, value }))
@@ -462,7 +474,7 @@ export async function collectSessionInfo(
     agentPromise, commandsPromise, configPromise, providersPromise,
   ]);
 
-  const agentSnapshot = agentRes.ok ? agentRes.value?.agent ?? null : null;
+  const agentSnapshot = agentRes.ok ? agentRes.value : null;
   const persistedPrompt = typeof agentSnapshot?.persistence?.metadata?.systemPrompt === "string"
     ? agentSnapshot.persistence.metadata.systemPrompt
     : null;

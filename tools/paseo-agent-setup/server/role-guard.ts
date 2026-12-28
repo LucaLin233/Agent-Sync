@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { PluginSessionOpenRequest, PluginServerContext } from "@getpaseo/plugin/server";
 import type { SessionInfo } from "../shared/session-info";
 import type { AgentSetupSettings } from "../shared/settings";
-import { inspectWorkspaceProfile, verifyWorkspaceProfile } from "./session-info";
+import { inspectWorkspaceProfile, readAgentSnapshot, verifyWorkspaceProfile } from "./session-info";
 import { guardMarker } from "../shared/settings";
 
 type Guard = NonNullable<AgentSetupSettings["roleGuard"]>;
@@ -115,8 +115,7 @@ export function registerRoleGuard(
     // 0.22.4 的跨提供方切换也以 create 打开。原会话在目标启动前仍可读。
     // 只接受同一工作区、同一会话、同一标记且来源不同的快照。
     if (!entry && paseo?.agents && (guard.enabled || guard.diagnostics) && guard.providers.includes(request.provider)) {
-      const source = await paseo.agents.ref(request.agentId).refresh().catch(() => null);
-      const agent = source?.agent;
+      const agent = await readAgentSnapshot(paseo, request.agentId).catch(() => null);
       if (agent && agent.id === request.agentId && agent.workspaceId === request.workspaceId &&
           agent.provider !== request.provider && agent.metadata?.[guardMarker] === token) {
         const prompt = agent.persistence?.metadata?.systemPrompt;
@@ -162,8 +161,8 @@ export function registerRoleGuard(
       if (!(guard.enabled || guard.diagnostics) || !guard.providers.includes(agent.provider) ||
           reports.get(agent.id)?.check !== check) return;
       try {
-        const snapshot = (await paseo.agents.ref(agent.id).refresh())?.agent;
-        if (!snapshot || snapshot.id !== agent.id || snapshot.provider !== agent.provider) {
+        const snapshot = await readAgentSnapshot(paseo, agent.id);
+        if (!snapshot || snapshot.workspaceId !== entry.workspaceId || snapshot.provider !== agent.provider) {
           check.persisted = "unavailable";
           continue;
         }
