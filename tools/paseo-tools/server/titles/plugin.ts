@@ -32,8 +32,8 @@ export function createChineseTitles(server: PluginServerContext) {
     const current = engine ?? new ChineseTitlesEngine(settings, { longLivedPaseo: server.paseo });
     engine = current;
     current.startCliPolling();
-    // The server contribution has no PaseoApi at load. Baseline through the
-    // official CLI when possible; otherwise the first hook/RPC does it.
+    // Baseline through the official CLI when possible; otherwise the first
+    // hook/RPC does it.
     void (async () => {
       const state = await settings.read();
       // A stop or immediate restart while the settings read was pending must

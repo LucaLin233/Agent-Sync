@@ -94,7 +94,7 @@ Paseo 的插件设置按**插件 ID** 分目录存放（`plugin-settings/<插件
 - 插件按 client / server / shared 分目录打包：`client/**`、`server/**`、`shared/**`，入口是 `index.client.tsx` 与 `index.server.ts`。
 - 客户端验收：先在目标宿主批准该插件的客户端执行（客户端按宿主 `serverId` 与插件 ID 记录批准），再核对设置页、工作区面板、命令中心项、斜杠命令和输入框按钮等贡献是否出现。宿主或插件未批准时页面与贡献不出现，不算插件故障。
 - 无项目工作区限制：0.23.0 中，同一无项目工作区及会话在官方 `createHostClient` 默认连接配置下，`workspaces.ref` 与 `agents.ref` 的 `refresh()` 均返回空；连接配置包含 `capabilities: {projectless_workspaces:true}` 后两者均可读到（`projectId === null`）。官方服务端 `plugins/plugin-process.js` 固定使用不含该声明的 `SDK_CLIENT_CAPABILITIES`，而工具箱标题列表与累计用量依赖 `refresh()`，因此实测该无项目工作区列表为空、指定会话显示 unavailable。插件不绕过权限、不直连或修改主程序，也不扩大数据访问范围。
-- 后台对账与调用方作用域：Paseo 0.23.0 的 RPC handler 收到调用方作用域 `context.paseo`，handler 返回即销毁；中文标题的 20 秒后台对账定时器固定使用插件长期 `server.paseo`，不再保存该 scoped 客户端，避免定时对账持续报 `reconcile failed`。
+- 后台对账与调用方作用域：Paseo 0.23.0 的 RPC handler 收到调用方作用域 `context.paseo`，handler 返回即销毁；中文标题的 20 秒后台对账定时器固定使用插件长期 `server.paseo`，定时对账不再复用已销毁的调用方客户端（`attach` 仍保存），避免定时对账持续报 `reconcile failed`。
 - 标题列表与基线分页：插件通过 SDK 的 `page: {limit: 200, cursor}` 读取全部工作区（保持原工作区过滤，不传 `includeBackground`）和全部会话（`includeBackground: true`）；`hasMore` 为 true 却缺少/重复游标，或 50 页后仍未结束，按读取失败处理，不会把部分列表标记为基线。`paseo` CLI 的 JSON 输出按原始字节累积并在完整读取后统一解码，8 MiB 上限（超限报 `too_large`），大列表不会在 16 KiB 处截断或切坏 UTF-8。
 - manifest 下限保持 `>=0.17.3`；不要添加 `requirements.app`，旧 daemon 的严格 schema 会拒绝这个新字段。
 
