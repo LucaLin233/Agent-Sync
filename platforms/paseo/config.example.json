@@ -2,7 +2,7 @@
   "$schema": "https://paseo.sh/schemas/paseo.config.v1.json",
   "version": 1,
   "daemon": {
-    "mcp": {"enabled": true, "injectIntoAgents": true},
+    "tools": {"enabled": true},
     "agentProfiles": [
       {
         "id": "cchp-dispatch",

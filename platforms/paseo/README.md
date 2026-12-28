@@ -28,7 +28,7 @@
 
 ## 配置内容
 
-`config.example.json` 为 CCHP 与 CCH 各登记一个 Codex 和一个 Claude Code provider。示例沿用旧版也认识的 `daemon.mcp` 字段；Paseo 0.19.0 优先读 `daemon.tools`，缺省时按 `mcp.enabled`/`injectIntoAgents` 兼容映射，示例在 0.19.0 上仍表达「agent 工具与 MCP 注入都开启」。两条 Codex 入口用同一个 mise 管理的官方 `codex` 绝对路径，共用显式 `PATH` 和 `CODEX_HOME`，分别用 `-c model_provider="cchp"` 和 `-c model_provider="cch"` 选择网关。部署时将 `/home/example/agent/runtime/bin/codex` 替换为实际 CLI 路径，并为两个入口填写相同的 `PATH`，包含运行该 CLI 所需的 Node 可执行文件目录。
+`config.example.json` 为 CCHP 与 CCH 各登记一个 Codex 和一个 Claude Code provider。示例使用 `daemon.tools.enabled: true`，等价于旧示例的 `daemon.mcp: {"enabled": true, "injectIntoAgents": true}`（Paseo 0.19.0 起优先读 `daemon.tools`，缺省时才按 `mcp.enabled`/`injectIntoAgents` 兼容映射），工具组保持默认 `orchestration`、`schedules`、`changeRequests` 开、`browser` 关。两条 Codex 入口用同一个 mise 管理的官方 `codex` 绝对路径，共用显式 `PATH` 和 `CODEX_HOME`，分别用 `-c model_provider="cchp"` 和 `-c model_provider="cch"` 选择网关。部署时将 `/home/example/agent/runtime/bin/codex` 替换为实际 CLI 路径，并为两个入口填写相同的 `PATH`，包含运行该 CLI 所需的 Node 可执行文件目录。
 
 `claude-cchp` 从禁用的 `claude` 基座继承 `command`，启动 `bin/claude-cchp`。`claude-cch` 显式指定 `command`，启动 `bin/claude-cch`。合并既有配置时，移除 `claude-cchp` 残留的 `command`，使其使用基座命令。两条入口共用 `CLAUDE_CONFIG_DIR`，各自在 provider 的 `env` 中声明 `ANTHROPIC_BASE_URL`。原生委派与工作流限制见[下文](#运行时原生委派与工作流入口)，不改网关、模型和权限模式。
 
@@ -116,7 +116,7 @@ enabled = false
 ## 合并、安装与迁移
 
 1. 在同版本隔离实例先合并示例。核对 Codex 家目录中两组的 `model_providers` 配置，以及每个 Claude Code 入口实际使用的网关和指令来源。按各自启动方式注入获准的鉴权，Paseo 示例只放非秘密设置。
-2. 隔离验收通过后，在目标实例按字段合并 `daemon.tools`（总开关与 `groups.orchestration` 等工具组）和 `agents.providers`。目标 daemon 仍只认旧字段时保留 `daemon.mcp`，并按 `mcp.enabled`/`injectIntoAgents` 的兼容映射核对；不要在旧版严格 schema 上写入它不认识的 `daemon.tools`。MCP 服务定义、注入范围和认证不因这次合并改变。十二条 Profile 按〈现行部署〉的 Profile 分工取值，不直接照搬示例。**模型来源**与**权限模板来源**分开核对：按同角色现场配置与可用目录核对模型、思考档及服务档，现场目录不同或思考档不受支持就停相应 Profile 交负责人。**权限模板来源**是同网关、同角色经核准的六角色配置，逐项核对 `modeId`、`options` 与权限上限。不得以模型矩阵、示例值或其他角色推导权限。没有可核基线时停下确认。部署前由获准主体核对父会话实际权限，模板不得扩大权限，实际权限扩大或无法验明即停依赖派发。保留其他 Profile，并核对每个新角色 ID `<网关>-<键>` 只出现一次。保留监听、认证、其他插件及 MCP 设置。退役角色不参与新建或派发，历史引用不作权限模板。不自动改删现场条目或历史。旧 provider ID 仅在确认不再承接新协议后才退出，现役 `codex-cchp`、`codex-cch` 继续使用。旧 CCHP/CCH 不自动接新协议单。已有会话的续聊能力须单独验证。由 daemon 提供的私人提示词按 [sync-host](../../skills/luno-core/references/sync.md#branch-sync-host) 维护。
+2. 隔离验收通过后，在目标实例按字段合并 `daemon.tools`（总开关与 `groups.orchestration` 等工具组）和 `agents.providers`。目标 daemon 仍只认旧字段时保留 `daemon.mcp`，并按 `mcp.enabled`/`injectIntoAgents` 的兼容映射核对；不要在旧版严格 schema 上写入它不认识的 `daemon.tools`。示例的 `daemon.tools.enabled: true` 对应旧 `daemon.mcp.enabled/injectIntoAgents` 均为 true，不新增 `browserTools` 或扩大默认工具组。MCP 服务定义、注入范围和认证不因这次合并改变。十二条 Profile 按〈现行部署〉的 Profile 分工取值，不直接照搬示例。**模型来源**与**权限模板来源**分开核对：按同角色现场配置与可用目录核对模型、思考档及服务档，现场目录不同或思考档不受支持就停相应 Profile 交负责人。**权限模板来源**是同网关、同角色经核准的六角色配置，逐项核对 `modeId`、`options` 与权限上限。不得以模型矩阵、示例值或其他角色推导权限。没有可核基线时停下确认。部署前由获准主体核对父会话实际权限，模板不得扩大权限，实际权限扩大或无法验明即停依赖派发。保留其他 Profile，并核对每个新角色 ID `<网关>-<键>` 只出现一次。保留监听、认证、其他插件及 MCP 设置。退役角色不参与新建或派发，历史引用不作权限模板。不自动改删现场条目或历史。旧 provider ID 仅在确认不再承接新协议后才退出，现役 `codex-cchp`、`codex-cch` 继续使用。旧 CCHP/CCH 不自动接新协议单。已有会话的续聊能力须单独验证。由 daemon 提供的私人提示词按 [sync-host](../../skills/luno-core/references/sync.md#branch-sync-host) 维护。
 3. 从插件派发和技能索引切换至原生入口的步骤按下节处理。确认现有十二条 Profile、provider 原生技能入口与 MCP 已符合目标后，按目标版本更新受管检出和装配插件；现有完整 Profile、模型、权限与私人追加不变，确需变更时按已核前态处理。
 
 ### 更新与回滚

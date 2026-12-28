@@ -905,8 +905,7 @@ module.main(sys.argv[2:])
     def test_paseo_official_example_and_install(self):
         config = json.loads((ROOT / "platforms/paseo/config.example.json").read_text())
         self.assertNotIn("listen", config["daemon"])
-        self.assertEqual(config["daemon"]["mcp"],
-                         {"enabled": True, "injectIntoAgents": True})
+        self.assertEqual(config["daemon"]["tools"], {"enabled": True})
         providers = config["agents"]["providers"]
         enabled = {name: entry for name, entry in providers.items() if entry.get("enabled", True)}
         gateways = {}
@@ -961,7 +960,7 @@ module.main(sys.argv[2:])
 
         # 角色启动段改由受管生成入口渲染：示例不再承载私人或其他正文，也不留占位路径。
         self.assertNotIn("appendSystemPrompt", config["daemon"])
-        self.assertEqual(set(config["daemon"]), {"mcp", "agentProfiles"})
+        self.assertEqual(set(config["daemon"]), {"tools", "agentProfiles"})
         self.assertNotIn("<AGENT_SYNC_CHECKOUT>", json.dumps(config))
         self.assertNotIn("paseo_role", json.dumps(config))
         self.assertNotIn("paseo_upstream", json.dumps(config))

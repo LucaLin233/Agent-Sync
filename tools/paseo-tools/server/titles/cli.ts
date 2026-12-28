@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process";
 import type { ChineseTitlesSettings } from "../../shared/titles/settings";
 
-export type CliFailure = "cli_missing" | "paseo_home_missing" | "timeout" | "failed" | "rejected";
+export type CliFailure = "cli_missing" | "paseo_home_missing" | "timeout" | "too_large" | "failed" | "rejected";
+
+/** Bound the complete JSON read so one huge CLI response cannot grow the plugin process without limit. */
+const MAX_CLI_STDOUT_BYTES = 8 * 1024 * 1024;
 
 export interface CliResult {
   ok: boolean;
@@ -28,7 +31,9 @@ async function runPaseo(args: readonly string[], settings: ChineseTitlesSettings
   const bin = settings.paseoBin.trim() || "paseo";
   return await new Promise<CliResult>((resolve) => {
     let settled = false;
-    let stdout = "";
+    const stdoutChunks: Buffer[] = [];
+    let stdoutBytes = 0;
+    let overflow = false;
     const finish = (result: CliResult) => {
       if (settled) return;
       settled = true;
@@ -52,20 +57,34 @@ async function runPaseo(args: readonly string[], settings: ChineseTitlesSettings
     child.on("error", (error: NodeJS.ErrnoException) => {
       finish({ ok: false, failure: error.code === "ENOENT" ? "cli_missing" : "failed" });
     });
-    child.stdout?.setEncoding("utf8");
-    child.stderr?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk: string) => {
-      if (stdout.length < 16_384) stdout += chunk;
-    });
-    // Drain stderr without keeping or logging it: provider or daemon details
-    // must not enter plugin logs or state.
+    const finishOverflow = () => {
+      if (overflow) return;
+      overflow = true;
+      child.kill("SIGKILL");
+      finish({ ok: false, failure: "too_large" });
+    };
+    // Keep raw bytes first and decode once at close, so a multi-byte UTF-8
+    // character split across chunks is never replaced or truncated.
     child.stderr?.resume();
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (overflow) return;
+      if (stdoutBytes + chunk.length > MAX_CLI_STDOUT_BYTES) {
+        finishOverflow();
+        return;
+      }
+      stdoutBytes += chunk.length;
+      stdoutChunks.push(chunk);
+    });
     child.on("close", (code) => {
+      if (overflow) {
+        finish({ ok: false, failure: "too_large" });
+        return;
+      }
       if (code !== 0) {
         finish({ ok: false, failure: "failed" });
         return;
       }
-      const text = stdout.trim();
+      const text = Buffer.concat(stdoutChunks).toString("utf8").trim();
       if (!text) {
         finish({ ok: true });
         return;

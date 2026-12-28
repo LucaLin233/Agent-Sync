@@ -148,6 +148,53 @@ function isSubagent(agent: { labels?: Readonly<Record<string, string>> }): boole
   return typeof parent === "string" && parent.length > 0;
 }
 
+const LIST_PAGE_LIMIT = 200;
+const MAX_LIST_PAGES = 50;
+
+interface ListPage {
+  pageInfo?: {
+    hasMore?: boolean;
+    nextCursor?: string | null;
+  };
+}
+
+/**
+ * Reads every page of a directory list. Legacy daemons without pageInfo are
+ * treated as one complete page; any pagination that cannot prove completion is
+ * an error, so callers never record a partial directory as the baseline.
+ */
+async function collectListPages<TEntry, T>(
+  label: string,
+  isDisposed: () => boolean,
+  fetchPage: (page: { limit: number; cursor?: string }) => Promise<ListPage & { entries?: readonly TEntry[] }>,
+  unwrap: (entry: TEntry) => T,
+): Promise<T[]> {
+  const out: T[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; ; page += 1) {
+    if (isDisposed()) return [];
+    if (page >= MAX_LIST_PAGES) {
+      throw new Error(`${label} pagination did not finish within ${MAX_LIST_PAGES} pages`);
+    }
+    const result = await fetchPage({ limit: LIST_PAGE_LIMIT, ...(cursor ? { cursor } : {}) });
+    if (isDisposed()) return [];
+    for (const entry of result.entries ?? []) out.push(unwrap(entry));
+    const info = result.pageInfo;
+    if (!info?.hasMore) return out;
+    const next = info.nextCursor;
+    if (typeof next !== "string" || !next) {
+      throw new Error(`${label} pagination has more pages without a next cursor`);
+    }
+    if (seenCursors.has(next)) {
+      throw new Error(`${label} pagination repeated a cursor`);
+    }
+    seenCursors.add(next);
+    cursor = next;
+  }
+}
+
+
 export class ChineseTitlesEngine {
   private state: ChineseTitlesState | null = null;
   private readonly ready: Promise<void>;
@@ -735,27 +782,23 @@ export class ChineseTitlesEngine {
   }
 
   private async listWorkspaces(paseo: PaseoApi): Promise<PaseoWorkspace[]> {
-    const result = await paseo.workspaces.list();
-    return [...(result.entries ?? [])] as PaseoWorkspace[];
+    // Keep the SDK's original workspace filter: includeBackground would widen
+    // the directory query and requires a host capability this plugin cannot add.
+    return await collectListPages(
+      "workspace",
+      () => this.disposed,
+      (page) => paseo.workspaces.list({ page }),
+      (entry) => entry as PaseoWorkspace,
+    );
   }
 
   private async listAgents(paseo: PaseoApi): Promise<PaseoAgent[]> {
-    const out: PaseoAgent[] = [];
-    let cursor: string | undefined;
-    for (let page = 0; page < 50; page += 1) {
-      // A disposed engine must not page through the daemon after its owner
-      // has been switched off. Check both before and after the awaited page.
-      if (this.disposed) return [];
-      const result = await paseo.agents.list({
-        includeBackground: true,
-        page: { limit: 200, ...(cursor ? { cursor } : {}) },
-      });
-      if (this.disposed) return [];
-      for (const entry of result.entries ?? []) out.push(entry.agent);
-      if (!result.pageInfo?.hasMore || !result.pageInfo.nextCursor) break;
-      cursor = result.pageInfo.nextCursor;
-    }
-    return out;
+    return await collectListPages(
+      "agent",
+      () => this.disposed,
+      (page) => paseo.agents.list({ includeBackground: true, page }),
+      (entry) => entry.agent as PaseoAgent,
+    );
   }
 
   private async processProject(project: PaseoProject, settings: ChineseTitlesSettings, paseo: PaseoApi): Promise<boolean> {
