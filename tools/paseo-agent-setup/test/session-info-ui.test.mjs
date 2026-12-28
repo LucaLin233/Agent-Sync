@@ -836,7 +836,7 @@ test("Prism 首屏：横向概览、蓝青上下文条、双列技能、双配�
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   const text = textOf(renderer.root);
   for (const expected of [
-    "编码实施", "已匹配", "运行中", "/tmp/work",
+    "编码实施", "运行中", "/tmp/work",
     localStamp("2026-12-27T10:30:00.000Z"), "上下文", "12,000 / 128,000 Token", "9%",
     "技能", "luno-core", "MCP", "1/2 已启用", "OnlyBoxes", "已启用", "Exa", "已停用",
     "原生工具", "2/3 已启用", "会话派发", "定时任务与心跳", "浏览器",
@@ -850,7 +850,7 @@ test("Prism 首屏：横向概览、蓝青上下文条、双列技能、双配�
   ]) {
     assert.equal(text.includes(hidden), false, "首屏不应出现：" + hidden + "\n" + text);
   }
-  assert.equal(text.split("已匹配").length - 1, 1, "匹配徽标只出现一次");
+  assert.ok(!text.includes("已匹配"), "正常角色只显示名称");
   const summary = cardOf(renderer.root, "card-overview");
   assert.equal(summary.findAll((node) => node.type === "View" && node.props.testID === "session-info-content").length, 0);
   const fields = renderer.root.findAll((node) => node.type === "View" && node.props.testID === "overview-fields")[0];
@@ -963,8 +963,7 @@ test("390 宽单列：概览纵向、技能单列、配置卡纵向、手机字�
   assert.equal(roleLabel.props.style.fontSize, 14, "辅助标签 14");
   const bodyText = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "运行中")[0];
   assert.equal(bodyText.props.style.fontSize, 16, "概览状态值随正文 16");
-  const matchBadge = byTestID(renderer.root, "role-match").findAll((node) => node.type === "Text")[0];
-  assert.equal(matchBadge.props.style.fontSize, 14, "状态徽标 14");
+  assert.equal(renderer.root.findAll((node) => node.props.testID === "role-match").length, 0);
   const skillName = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "luno-core")[0];
   assert.equal(skillName.props.style.fontSize, 16, "移动技能名称 16");
   const scroll = renderer.root.findAll((node) => node.type === "ScrollView")[0];
@@ -1098,8 +1097,8 @@ test("角色严格黄红：trimmed 绿、older 黄、mismatch 红，异常提示
     const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => info, 960);
     await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
     const text = textOf(renderer.root);
-    const matchBox = cardOf(renderer.root, "role-match");
-    assert.equal(rowStatusColor(matchBox, variant.label), variant.color, variant.label + " 颜色不匹配");
+    if (variant.match === "trimmed") assert.ok(!text.includes(variant.label));
+    else assert.equal(rowStatusColor(cardOf(renderer.root, "role-match"), variant.label), variant.color);
     assert.equal(text.includes("需要留意"), variant.alert, variant.label + " 告警重复");
     if (variant.match === "mismatch") {
       assert.ok(text.includes("角色提示词与当前部署不一致。"), "错配短提示保留");
@@ -1671,7 +1670,7 @@ test("真实链路：官方快照 → 采集器 → schema → 四区 UI；切�
   let mounted = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => codex.info, 960);
   await mounted.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   let text = textOf(mounted.renderer.root);
-  assert.ok(text.includes("已匹配"));
+  assert.ok(!text.includes("已匹配"));
   assert.ok(text.includes(localStamp("2026-12-27T10:30:00.000Z")));
   assert.ok(text.includes("6,400 / 128,000 Token"));
   assert.ok(text.includes("5%"));

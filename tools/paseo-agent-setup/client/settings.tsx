@@ -401,7 +401,7 @@ function ReadySettings({
       {guard && (
         <SettingsSection title="受管角色">
           <SettingsCard>
-            <SettingsSwitch label="创建保护" hint="新工作区和已标记的聊天草稿必须提供完整角色正文"
+            <SettingsSwitch label="创建保护" hint="检查受管角色正文，Claude 普通会话仍可使用"
               disabled={editDisabled} value={guard.enabled}
               onValueChange={(enabled) => changeGuard({ enabled })} />
             <SettingsSwitch label="装配诊断" hint="核对创建阶段与持久化结果，记录状态，不保存正文"

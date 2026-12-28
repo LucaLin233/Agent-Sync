@@ -27,7 +27,8 @@ test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
     await rm(dir, { recursive: true, force: true });
   });
   const provider = "codex-cchp";
-  await writeFile(path, JSON.stringify({ version: 1, providers: [provider], shared: { checkout } }));
+  const providers = [provider, "codex-cch", "claude-cchp", "claude-cch"];
+  await writeFile(path, JSON.stringify({ version: 1, providers, shared: { checkout } }));
   process.env.PASEO_AGENT_SETUP_CONFIG = path;
   let update;
   const cleanup = contribute({
@@ -41,7 +42,7 @@ test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
   t.after(cleanup);
   const meta = () => handlers.get("setup-metadata")({});
   assert.equal((await meta()).settings.roleGuard.enabled, false);
-  const guard = { enabled: true, providers: [provider], diagnostics: false };
+  const guard = { enabled: true, providers, diagnostics: false };
   update({ status: "ready", revision: "1", values: { roleGuard: guard } });
   assert.deepEqual((await meta()).settings.roleGuard, guard);
   const invoke = (name, value, api = {}) => hooks.invoke(name, name, value, api);
@@ -52,11 +53,11 @@ test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
     workspaceId: "wks_test", config: { ...config, systemPrompt }, metadata,
   });
   await create({});
-  const open = (agentId, metadata, extra = {}) => invoke("agent.open.before", {
+  const open = (agentId, metadata, extra = {}, api = {}) => invoke("agent.open.before", {
     agentId, provider, metadata, workspaceId: "wks_test", reason: "create", purpose: "interactive",
     background: false, labels: {}, cwd: dir, title: null, tools: [], mcpServers: {}, env: {},
     capabilities: { mcpServers: false }, ...extra,
-  });
+  }, api);
   const marked = { paseoAgentSetupDraft: "draft:abcdefgh" };
   await assert.rejects(open("missing", (await create(marked)).metadata), /workspace_profile_missing/);
   await open("bg", (await create(marked)).metadata, { background: true });
@@ -123,6 +124,80 @@ test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
       source: "new-workspace", workspace: agent.id.startsWith("dup") ? "unavailable" : "matched", creation: "matched",
       persisted: mismatch ? "mismatch" : "matched",
     });
+  }
+  const { AgentManager } = await import(join(store, "../../../agent/agent-manager.js"));
+  for (const target of providers.slice(2)) {
+    const id = "switch-" + target;
+    const metadata = (await create(marked, prompt)).metadata;
+    const snapshot = { id, provider, metadata, workspaceId: "wks_test", status: "idle",
+      capabilities: {}, persistence: { metadata: { systemPrompt: prompt } } };
+    const paseo = {
+      agents: { ref: () => ({ refresh: async () => ({ agent: snapshot }), commands: async () => ({ commands: [] }) }) },
+      config: { get: async () => ({ config: {} }) }, providers: { snapshot: async () => ({ entries: [] }) },
+    };
+    const info = async () => sessionInfoSchema.parse(await handlers.get("session-info")({ agentId: id }, { paseo }));
+    await open(id, metadata);
+    await invoke("agent.create.after", { agent: snapshot }, paseo);
+    await assert.rejects(open("other", metadata, { provider: target }, paseo), /workspace_profile_expired/);
+    // 执行宿主的实际切换函数，隔离历史、网络和模型调用。目标配置由宿主生成。
+    const manager = Object.assign(Object.create(AgentManager.prototype), {
+      paseoToolPolicies: new Map(),
+      assertAcceptingAgentRegistrations() {}, reconcilePendingProviderSwitchUnlocked() {},
+      ensureSourceAgentReadyForSwitch: () => ({ ...snapshot, labels: {}, background: false, cwd: dir, config: { systemPrompt: prompt } }),
+      resolveInitialPersistedTitle: () => null, requireEnabledProvider() {},
+      requireAvailableClient: () => ({ createSession: async (config) => ({
+        getRuntimeInfo: async () => ({}),
+        describePersistence: () => ({ provider: config.provider, sessionId: id,
+          metadata: { systemPrompt: config.systemPrompt } }),
+      }) }),
+      prepareSessionConfig: (config) => ({ storedConfig: config, launchConfig: config }),
+      buildLaunchContext: async (agentId, client, config, policy, env, opening) => {
+        await open(agentId, opening.metadata, { ...opening, provider: config.provider }, paseo);
+        return { launchContext: {} };
+      },
+      resolveProviderLaunchConfig: (config) => config, launchOptionsFor: () => ({}),
+      requireExternalMcpSupport() {}, assertSourceAgentIdleForSwitch() {},
+      reserveProviderSwitch: () => ({ release() {} }), buildActiveSwitchHandoff: () => ({}),
+      timeline: { beginProviderSwitch: () => ({ id }), completeProviderSwitch() {}, abandonProviderSwitch: async () => {} },
+      closeLiveSessionForSwitch() {}, commitProviderSwitchMarker() {}, syncAgentMcpTokenAfterLaunch() {},
+      cleanupFailedProviderSwitch() {},
+      registerSession(session, config, agentId, options) {
+        assert.equal(agentId, id);
+        assert.equal(config.systemPrompt, prompt);
+        Object.assign(snapshot, { provider: config.provider, metadata: options.metadata, persistence: session.describePersistence() });
+        return snapshot;
+      },
+    });
+    const change = (toProvider) => manager.switchAgentProviderUnlocked(id, { toProvider, prompt: "test" }, () => {});
+    await change(target);
+    assert.equal(snapshot.provider, target);
+    assert.equal((await info()).roleCheck?.source, "switch");
+    assert.equal((await info()).roleCheck?.persisted, "matched");
+    snapshot.persistence.metadata.systemPrompt = await readFile(join(checkout, "prompt/DISPATCH.md"), "utf8");
+    assert.equal((await info()).roleCheck?.persisted, "mismatch", "不能将丢失角色声明的正文当作完整 Profile");
+    const original = manager.requireAvailableClient;
+    manager.requireAvailableClient = () => ({ createSession: async () => { throw new Error("launch failed"); } });
+    await assert.rejects(change("codex-cch"), /launch failed/);
+    assert.equal(snapshot.provider, target);
+    assert.equal((await info()).roleCheck?.persisted, "mismatch", "失败切换不覆盖原网关记录");
+    manager.requireAvailableClient = original;
+    snapshot.persistence.metadata.systemPrompt = review;
+    assert.equal((await info()).roleCheck?.persisted, "mismatch");
+    snapshot.persistence.metadata.systemPrompt = "";
+    assert.equal((await info()).roleCheck?.persisted, "missing");
+    snapshot.persistence.metadata.systemPrompt = prompt;
+    await change(provider);
+    assert.equal(snapshot.provider, provider);
+    assert.equal((await info()).roleCheck?.persisted, "matched");
+    for (const systemPrompt of [undefined, "custom", prompt]) {
+      const config2 = { ...config, provider: target, systemPrompt };
+      await submit({ config: config2, metadata: marked });
+      const result = await invoke("agent.create.before", { workspaceId: "wks_test", config: config2, metadata: marked });
+      await open("ordinary", result.metadata, { provider: target });
+      assert.equal(result.metadata.paseoAgentSetupDraft.startsWith("create:"), systemPrompt === prompt);
+    }
+    await assert.rejects(submit({ config: { ...config, provider: target, systemPrompt: prompt + "!" },
+      metadata: marked }), /workspace_profile_mismatch/);
   }
   update({ status: "ready", revision: "2", values: { roleGuard: { ...guard, enabled: false } } });
   await submit({ config, clientMessageId: "draft:initial-message" });

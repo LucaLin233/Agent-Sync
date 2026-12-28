@@ -33,7 +33,7 @@ export const mcpContribution = z.object({
 export const sessionInfoSchema = z.object({
   generatedAt: z.string(),
   roleCheck: z.object({
-    source: z.enum(["draft", "new-workspace"]),
+    source: z.enum(["draft", "new-workspace", "switch"]),
     workspace: z.enum(["matched", "missing", "mismatch", "unavailable"]).optional(),
     creation: z.enum(["matched", "missing", "mismatch", "unavailable"]),
     persisted: z.enum(["pending", "matched", "missing", "mismatch", "unavailable"]),

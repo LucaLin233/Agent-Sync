@@ -1,3 +1,5 @@
+import type { PaseoApi } from "@getpaseo/client";
+import { PROFILE_PREFIX } from "./roles";
 import { randomUUID } from "node:crypto";
 import type { PluginSessionOpenRequest, PluginServerContext } from "@getpaseo/plugin/server";
 import type { SessionInfo } from "../shared/session-info";
@@ -31,7 +33,24 @@ export function registerRoleGuard(
   const workspaces = new Map<string, Pending>();
   const creations = new Map<string, Entry>();
   const opened = new Map<string, Entry>();
-  const reports = new Map<string, { provider: string; check: Check }>();
+  // Claude 允许普通会话。只有显式声明或工作区已见到受管正文才执行严格检查。
+  function ordinary(provider: string, prompt?: string) {
+    return provider.startsWith("claude-") && !prompt?.trimStart().startsWith(PROFILE_PREFIX);
+  }
+  type Switch = { provider: string; role?: string; status: Result["status"] };
+  const switches = new Map<string, Switch>();
+  const attempts = new Map<string, Switch>();
+  // 打开钩子返回后，目标启动仍可能失败。只有真实快照能确认切换。
+  function confirmed(id: string, provider: string | null) {
+    const attempt = attempts.get(id);
+    if (attempt && attempt.provider === provider) {
+      keep(switches, id, attempt);
+      attempts.delete(id);
+    }
+    const active = switches.get(id);
+    return active?.provider === provider ? active : undefined;
+  }
+  const reports = new Map<string, { provider: string; check: Check; role?: string }>();
 
   const workspace = server.addHook("workspace.create.before", async ({ request }) => {
     const { agent } = request;
@@ -42,6 +61,7 @@ export function registerRoleGuard(
     const guard = current();
     const provider = agent.config.provider;
     if (!(guard.enabled || guard.diagnostics) || !guard.providers.includes(provider)) return request;
+    if (ordinary(provider, agent.config.systemPrompt)) return request;
     const excluded = Boolean(request.background || request.callerAgentId || agent.background ||
       agent.callerAgentId || agent.labels?.["paseo.parent-agent-id"]);
     const result = excluded ? undefined : inspectWorkspaceProfile(checkout, agent.config.systemPrompt);
@@ -68,6 +88,7 @@ export function registerRoleGuard(
     const pending = workspaces.get(key);
     if (pending && --pending.count === 0) workspaces.delete(key);
     const first = pending?.result;
+    if (!first && ordinary(provider, systemPrompt)) return request;
     const result = inspectWorkspaceProfile(checkout, systemPrompt);
     const changed = first?.role && result.role && first.role !== result.role;
     const check: Check = {
@@ -82,14 +103,34 @@ export function registerRoleGuard(
   });
 
   // create.before 尚无父会话和后台字段。等到 provider 启动前才能决定是否拦截。
-  function verifyOpen(request: PluginSessionOpenRequest) {
+  async function verifyOpen(request: PluginSessionOpenRequest, paseo?: PaseoApi) {
     if (request.reason !== "create" || request.purpose !== "interactive") return;
     const token = request.metadata?.[guardMarker];
     if (typeof token !== "string" || !token.startsWith("create:")) return;
+    await initialized;
     const entry = creations.get(token);
     const guard = current();
     // 排除条件只使用当前打开请求。已标记前台创建丢失记录时不能静默启动。
     if (request.background || request.labels?.["paseo.parent-agent-id"]) return;
+    // 0.22.4 的跨提供方切换也以 create 打开。原会话在目标启动前仍可读。
+    // 只接受同一工作区、同一会话、同一标记且来源不同的快照。
+    if (!entry && paseo?.agents && (guard.enabled || guard.diagnostics) && guard.providers.includes(request.provider)) {
+      const source = await paseo.agents.ref(request.agentId).refresh().catch(() => null);
+      const agent = source?.agent;
+      if (agent && agent.id === request.agentId && agent.workspaceId === request.workspaceId &&
+          agent.provider !== request.provider && agent.metadata?.[guardMarker] === token) {
+        const prompt = agent.persistence?.metadata?.systemPrompt;
+        const result = agent.persistence
+          ? inspectWorkspaceProfile(checkout, typeof prompt === "string" ? prompt : undefined)
+          : { status: "unavailable" as const };
+        const previous = confirmed(agent.id, agent.provider);
+        const role = previous?.role ?? reports.get(agent.id)?.role ?? result.role;
+        const status = role && result.role && role !== result.role ? "mismatch" : result.status;
+        keep(attempts, agent.id, { provider: request.provider, role, status });
+        if (guard.diagnostics) console.info("paseo-agent-setup role", "switch", status);
+        return;
+      }
+    }
     if (!entry || entry.provider !== request.provider || entry.workspaceId !== request.workspaceId) {
       if (guard.enabled && guard.providers.includes(request.provider)) {
         throw new Error("角色核验记录失效，请重新选择 Profile（workspace_profile_expired）");
@@ -100,6 +141,8 @@ export function registerRoleGuard(
     if (!guard.providers.includes(request.provider) || !(guard.enabled || guard.diagnostics)) return;
     if (guard.diagnostics) console.info("paseo-agent-setup role", "agent", entry.check.creation);
     if (guard.enabled) verifyWorkspaceProfile({ status: entry.check.creation });
+    attempts.delete(request.agentId);
+    switches.delete(request.agentId);
     keep(opened, request.agentId, entry);
   }
 
@@ -111,7 +154,7 @@ export function registerRoleGuard(
     const active = current();
     if (!(active.enabled || active.diagnostics) || !active.providers.includes(agent.provider)) return;
     const { check } = entry;
-    keep(reports, agent.id, { provider: agent.provider, check });
+    keep(reports, agent.id, { provider: agent.provider, check, role: entry.role });
     // provider 首轮可能尚未写入 persistence，有限次回读，不阻塞会话。
     for (const delay of [0, 400, 1600]) {
       if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -146,18 +189,33 @@ export function registerRoleGuard(
     workspaces.clear();
     creations.clear();
     opened.clear();
+    switches.clear();
+    attempts.clear();
     reports.clear();
   }
   return {
     verifyOpen,
-    read(id: string) {
+    read(id: string, info: SessionInfo): Check | undefined {
       const guard = current();
+      const target = confirmed(id, info.agent.provider);
+      if (target && target.provider === info.agent.provider && guard.providers.includes(target.provider) &&
+          (guard.enabled || guard.diagnostics)) {
+        // 切换不触发 create.after。使用本次面板刷新读到的目标端持久化结果。
+        const { roleKey, roleMatch } = info.prompt;
+        const persisted = roleMatch === "missing" ? "missing"
+          : !info.prompt.ok || roleMatch === "unverified" ? "unavailable"
+          : !target.role ? "unavailable"
+          : (roleMatch === "exact" || roleMatch === "trimmed") && info.prompt.roleMatchSource === "wrapped" && roleKey === target.role
+          ? "matched" : "mismatch";
+        return { source: "switch", creation: target.status, persisted };
+      }
       const report = reports.get(id);
+      if (info.agent.provider !== report?.provider) return;
       if ((guard.enabled || guard.diagnostics) && report && guard.providers.includes(report.provider)) {
         return { ...report.check };
       }
     },
-    clearReports: () => reports.clear(),
+    clearReports() { reports.clear(); switches.clear(); attempts.clear(); },
     close() { clear(); after(); before(); workspace(); },
   };
 }
