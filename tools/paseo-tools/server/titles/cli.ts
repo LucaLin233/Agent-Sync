@@ -103,13 +103,14 @@ export function renameAgentViaCli(
   return runPaseo(["agent", "update", agentId, "--name", title, "--json"], settings, timeoutMs);
 }
 
-function idsFrom(value: unknown, key: "projectId" | "id"): string[] | null {
+function idsFrom(value: unknown, keys: readonly string[]): string[] | null {
   if (!Array.isArray(value)) return null;
   const ids: string[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== "object") return null;
-    const id = (entry as Record<string, unknown>)[key];
-    if (typeof id !== "string" || !id) return null;
+    const record = entry as Record<string, unknown>;
+    const id = keys.map((key) => record[key]).find((candidate) => typeof candidate === "string" && candidate);
+    if (typeof id !== "string") return null;
     ids.push(id);
   }
   return ids;
@@ -117,17 +118,18 @@ function idsFrom(value: unknown, key: "projectId" | "id"): string[] | null {
 
 export async function listProjectIdsViaCli(settings: ChineseTitlesSettings): Promise<string[] | null> {
   const result = await runPaseo(["project", "ls", "--json"], settings);
-  return result.ok ? idsFrom(result.data, "projectId") : null;
+  return result.ok ? idsFrom(result.data, ["projectId"]) : null;
 }
 
 export async function listWorkspaceIdsViaCli(settings: ChineseTitlesSettings): Promise<string[] | null> {
   const result = await runPaseo(["workspace", "ls", "--background", "--json"], settings);
-  return result.ok ? idsFrom(result.data, "id") : null;
+  // Accept the current `workspaceId` field and the existing `id` field.
+  return result.ok ? idsFrom(result.data, ["workspaceId", "id"]) : null;
 }
 
 export async function listAgentIdsViaCli(settings: ChineseTitlesSettings): Promise<string[] | null> {
   const result = await runPaseo(["agent", "ls", "--all", "--json"], settings);
-  return result.ok ? idsFrom(result.data, "id") : null;
+  return result.ok ? idsFrom(result.data, ["id"]) : null;
 }
 
 export interface CliProject {
