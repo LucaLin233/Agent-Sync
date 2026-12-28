@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""luno-surge 脚本离线回归：只连 127.0.0.1 夹具、用哑凭据，按 `python3 脚本 参数` 的入口边界执行
+"""luca-surge 脚本离线回归：只连 127.0.0.1 夹具、用哑凭据，按 `python3 脚本 参数` 的入口边界执行
 scripts/*。多数用例在本进程内执行入口（见 run_entry），每个入口脚本至少保留一个真实子进程用例。
 
 覆盖：输出脱敏（_privacy 语料＋各入口全部输出路径）、3xx 不外泄 X-Key、出网门禁、安全分节
@@ -45,7 +45,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL = ROOT / 'skills/luno-surge'
+SKILL = ROOT / 'skills/luca-surge'
 SCRIPTS = SKILL / 'scripts'
 SURGE_IOS = SCRIPTS / 'surge_ios.py'
 POLICY_DESCRIPTOR = SCRIPTS / 'test_policy_descriptor.py'
@@ -775,9 +775,9 @@ class PackerTest(unittest.TestCase):
             'agents/openai.yaml', 'assets/logo.png')
 
     def isolated(self, tmp):
-        """按 repo/tools ＋ repo/skills/luno-surge 布局复制打包器（SOURCE 由脚本位置推导）。"""
+        """按 repo/tools ＋ repo/skills/luca-surge 布局复制打包器（SOURCE 由脚本位置推导）。"""
         base = Path(tmp) / 'repo'
-        skill = base / 'skills/luno-surge'
+        skill = base / 'skills/luca-surge'
         (skill / 'references').mkdir(parents=True)
         (base / 'tools').mkdir()
         script = base / 'tools/package_release.py'

@@ -7,7 +7,7 @@
   （env／printenv／cat／SELECT * 等）只能出现在禁止语境里。
 
 两类都只核离线夹具与模板文本，不证明自由 Shell 已被机械限制；读取侧关口仍由执行者按
-`luno-core/references/execution.md`〈秘密面〉与各模板遵守。标记 `ZMARK` 为合成低熵串。
+`luca-core/references/execution.md`〈秘密面〉与各模板遵守。标记 `ZMARK` 为合成低熵串。
 """
 import importlib.util
 import json
@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 _SPEC = importlib.util.spec_from_file_location(
-    'luno_shared_privacy', str(ROOT / 'skills/luno-surge/scripts/_privacy.py'))
+    'luca_shared_privacy', str(ROOT / 'skills/luca-surge/scripts/_privacy.py'))
 PRIVACY = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(PRIVACY)
 redact = PRIVACY.redact_text
@@ -31,18 +31,18 @@ LONG_BLOB = M * 9 + '0123456789abcdef'                 # 40+ 字符不透明串
 JWT = 'eyJ' + M + 'abc.' + M + 'def.' + M + 'gh'
 SK_KEY = 'sk-' + M + '0123456789abcdef'
 
-OPS, MINIS = ROOT / 'skills/luno-ops', ROOT / 'skills/luno-platform'
+WORK, AGENT = ROOT / 'skills/luca-work', ROOT / 'skills/luca-agent'
 TEMPLATE_FILES = {
-    'platform-entry': MINIS / 'SKILL.md',
-    'ops-entry': OPS / 'SKILL.md',
-    'ops-runtime': OPS / 'references/service-runtime.md',
-    'minis-config': MINIS / 'references/minis.md',
-    'sync-workflow': ROOT / 'skills/luno-core/references/sync.md',
+    'platform-entry': AGENT / 'SKILL.md',
+    'ops-entry': WORK / 'SKILL.md',
+    'ops-runtime': WORK / 'references/service-runtime.md',
+    'minis-config': AGENT / 'references/minis.md',
+    'sync-workflow': ROOT / 'skills/luca-agent/references/sync.md',
 }
 TEMPLATE_BRANCHES = {
-    OPS / 'references/service-runtime.md': 'service-runtime',
-    MINIS / 'references/minis.md': 'minis-configuration',
-    ROOT / 'skills/luno-core/references/sync.md': 'sync-workflow',
+    WORK / 'references/service-runtime.md': 'service-runtime',
+    AGENT / 'references/minis.md': 'minis-configuration',
+    ROOT / 'skills/luca-agent/references/sync.md': 'sync-workflow',
 }
 OPS_RUNTIME = TEMPLATE_FILES['ops-runtime']
 FORBIDDEN = (

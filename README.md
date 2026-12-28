@@ -1,6 +1,6 @@
 # Agent-Sync
 
-Agent-Sync 管理六角色提示词、技能与子代理，并提供 Minis 验收工具、宿主端安装器和 Paseo 工具箱。Paseo、Minis 与已授权宿主 CLI 是运行端，记忆各端自持。部署状态以各端实际回读为准。
+Agent-Sync 管理三角色提示词、四个技能与子代理，并提供 Minis 验收工具、宿主端安装器和 Paseo 工具箱。Paseo、Minis 与已授权宿主 CLI 是运行端，记忆各端自持。部署状态以各端实际回读为准。
 
 ## 入口与许可
 
@@ -8,14 +8,14 @@ Agent-Sync 管理六角色提示词、技能与子代理，并提供 Minis 验�
 - `tools/sync-targets.json`：对象身份、资源与落点的唯一登记；`PENDING.md`：活动未决项。
 - Paseo 现行中央部署见 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式)；宿主安装器流程见 [Paseo 宿主配置](platforms/paseo/README.md) 和 [原生 Codex 安装](#独立原生-codex01700)，后者用于独立原生 CLI 与历史迁移，不是现行插件会话装配步骤。
 - [Paseo 工具箱](tools/paseo-tools/README.md) 提供中文标题、工作区用量和宿主机资源。观测台报告与反馈使用[观测台窄入口](#观测台窄入口)。
-- 根 `LICENSE`（MIT，Copyright (c) 2026 LucaLin233）仅覆盖自有内容；第三方版权、固定版本、取材边界见 `skills-sources.md`，完整许可随技能包分发，不以根许可替代。Surge 官方原件和 logo 不分发，其边界见 `skills/luno-surge/references/SOURCE.md`。
+- 根 `LICENSE`（MIT，Copyright (c) 2026 LucaLin233）仅覆盖自有内容；第三方版权、固定版本、取材边界见 `skills-sources.md`，完整许可随技能包分发，不以根许可替代。Surge 官方原件和 logo 不分发，其边界见 `skills/luca-surge/references/SOURCE.md`。
 - 内置技能不是同步对象；模型分组、记忆、设备与环境配置不在备份范围。
 
 ## 授权、同步与恢复
 
-操作前完整读取现役 `luno-core/references/sync.md`〔分支 sync、sync-workflow〕及命中资源。主工作副本、独立候选和受管检出的分工见[同步顺序](skills/luno-core/references/sync.md#同步顺序)；分级、独审、合并部署和恢复按现役流程，候选和工具不授权。
+操作前完整读取现役 `luca-agent/references/sync.md`〔分支 sync、sync-workflow〕及命中资源。主工作副本、独立候选和受管检出的分工见[同步顺序](skills/luca-agent/references/sync.md#同步顺序)；分级、独审、合并部署和恢复按现役流程，候选和工具不授权。
 
-官方 CCHP 技能原文按 `skills/luno-platform/references/cchp.md` 从本机 CLI 或对应的官方发行提交读取。本端约定保存在同一资源，来源和历史见 `skills-sources.md`。
+官方 CCHP 技能原文按 `skills/luca-work/references/cchp.md` 从本机 CLI 或对应的官方发行提交读取。本端约定保存在同一资源，来源和历史见 `skills-sources.md`。
 
 ## 秘密与公开边界
 
@@ -165,24 +165,24 @@ python3 -B tools/paseo-query.py \
 
 退出码：`0` 成功、`1` 输入不合法、`2` 环境/工具/超时（含时间线读取或桥接失败，例如 `timeline_fetch_failed`）、`3` 认证、`4` daemon `serverId` 身份不符（含时间线回包）、`5` 结构异常、时间线 `agentId` 不符、方向/投影/页长不符或其他查询失败。只读边界：只调用官方 CLI 的 `status --json`、`plugin ls --json` 与观测台桥的 `timeline summary`，不写反馈、不改配置、不读保存态、凭据、日志或完整会话历史；现场查询须按当次授权选择 daemon 和 agent。
 
-## Minis 六角色
+## Minis 三角色
 
-五个专业角色的适用场景统一维护在 `tools/sync-targets.json` 的子代理对象 `description`。Paseo 两个网关的同角色 `notes` 与它逐字一致。Minis 以已登记 `instructions` 的助理 ID 定位，先核实实际描述字段、长度限制及可恢复原值。字段不符或现场另有文案时暂停该项并确认取舍。内置 General 不参与，模型及思考档不随正文或描述同步。
+两个专业角色的适用场景统一维护在 `tools/sync-targets.json` 的子代理对象 `description`。Paseo 两个网关的同角色 `notes` 与它逐字一致。Minis 以已登记 `instructions` 的助理 ID 定位，先核实实际描述字段、长度限制及可恢复原值。字段不符或现场另有文案时暂停该项并确认取舍。内置 General 不参与，模型及思考档不随正文或描述同步。
 
-描述与指令分别验收。例如编码实施另传 `--object subagents/IMPLEMENT.md.description`，投影的 `object` 使用该完整标识，`field` 为同一助理的 `subagents.<ID>.description`，值按 UTF-8 逐字比较，不豁免尾换行。只验指令不能证明描述一致。首次接管没有历史登记值时先单独留存经核实的现场前态，写后按合并提交回读。
+描述与指令分别验收。例如任务执行另传 `--object subagents/IMPLEMENT.md.description`，投影的 `object` 使用该完整标识，`field` 为同一助理的 `subagents.<ID>.description`，值按 UTF-8 逐字比较，不豁免尾换行。只验指令不能证明描述一致。首次接管没有历史登记值时先单独留存经核实的现场前态，写后按合并提交回读。
 
-同一仓库中的 `prompt/DISPATCH.md` 和 `subagents/{IMPLEMENT,DEPLOY,REVIEW,INVESTIGATE,WRITE}.md` 为 Minis 和 Paseo 提供角色正文。Minis 使用以下只读入口取得各角色的名称和原文：
+同一仓库中的 `prompt/DISPATCH.md` 和 `subagents/{IMPLEMENT,REVIEW}.md` 为 Minis 和 Paseo 提供角色正文。Minis 使用以下只读入口取得各角色的名称和原文：
 
 ```sh
 python3 -B tools/link-install.py --render-minis-role-prompts
 ```
 
-1. 暂停新任务和派发。按 `tools/sync-targets.json` 逐项核对 SOUL 生效字段与文件、五个助理的实际 UUID、四字名称与启停状态、模型分组、权限、技能版本及可恢复前态。登记不证明已部署。实际绑定不符、仍依赖退役角色或未能确认时停下核实，不替换 ID、不批量重建助理。
-2. 在 Minis 核实 App 有效字段、长度及尾换行契约。在授权内只更新变化项：五个专业角色的 `body` 各自对应已登记的 `instructions`，`dispatch.body` 对应 `soul.body` 和 SOUL 文件正文，保留现场 frontmatter。技能取同一已合并版本。
-3. 写前用可证前态提交，写后用合并提交，分别用下节验收器的 `--object` 逐项指定上列六个源文件路径和变化技能 ID，配合当次 `--projection` 核对六个生效字段、SOUL 文件和技能。投影留在 Minis。`--six-role-ids` 只支持六项尚未登记到 Minis 时的只读核验，不适用于已有绑定，不得覆盖登记。用新总控会话和原生 `subagent_task` 核对每个专业角色可见、身份与权限、技能加载、任务仅投递一次及实际回包，全部通过再开放。
-4. 失败维持暂停。在授权内只恢复已改对象到已核的完整前态，逐项重验 SOUL、助理配置与启停状态、技能、派发及回包。无法证明角色仍符合现行要求时不恢复派发。启动、等待和回包见 [Minis 运行端适配](skills/luno-platform/references/runtime-minis.md#派发通道)。
+1. 暂停新任务和派发。按 `tools/sync-targets.json` 逐项核对 SOUL 生效字段与文件、两个助理的实际 UUID、四字名称与启停状态、模型分组、权限、技能版本及可恢复前态。登记不证明已部署。实际绑定不符、仍依赖退役角色或未能确认时停下核实，不替换 ID、不批量重建助理。
+2. 在 Minis 核实 App 有效字段、长度及尾换行契约。在授权内只更新变化项：两个专业角色的 `body` 各自对应已登记的 `instructions`，`dispatch.body` 对应 `soul.body` 和 SOUL 文件正文，保留现场 frontmatter。技能取同一已合并版本。
+3. 写前用可证前态提交，写后用合并提交，分别用下节验收器的 `--object` 逐项指定上列三个源文件路径和变化技能 ID，配合当次 `--projection` 核对三个生效字段、SOUL 文件和技能。投影留在 Minis。`--three-role-ids` 只支持三项尚未登记到 Minis 时的只读核验，不适用于已有绑定，不得覆盖登记。用新总控会话和原生 `subagent_task` 核对每个专业角色可见、身份与权限、技能加载、任务仅投递一次及实际回包，全部通过再开放。
+4. 失败维持暂停。在授权内只恢复已改对象到已核的完整前态，逐项重验 SOUL、助理配置与启停状态、技能、派发及回包。无法证明角色仍符合现行要求时不恢复派发。启动、等待和回包见 [Minis 运行端适配](skills/luca-agent/references/runtime-minis.md#派发通道)。
 
-Minis 内置 General 不是受管角色，不能替代专业角色，正文见 [General 提示词](subagents/minis-general-fallback.md)。按本端名册中的 `builtin.general` 核对身份，只对 `subagents.general.instructions` 做源头投影。用下节验收器和对应提交运行 `--object subagents/minis-general-fallback.md --projection <投影文件>`，写前、写后分别回读该字段并比较正文。字段判等不证明六角色派发可用。
+Minis 内置 General 不是受管角色，不能替代专业角色，正文见 [General 提示词](subagents/minis-general-fallback.md)。按本端名册中的 `builtin.general` 核对身份，只对 `subagents.general.instructions` 做源头投影。用下节验收器和对应提交运行 `--object subagents/minis-general-fallback.md --projection <投影文件>`，写前、写后分别回读该字段并比较正文。字段判等不证明三角色派发可用。
 
 ## Minis 本端只读验收
 
@@ -307,13 +307,13 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 本节只用于独立原生 CLI 和历史迁移、回退。Paseo 现行部署按[插件模式](platforms/paseo/README.md#现行部署插件模式)，不要重建 Codex `AGENTS.md`、Claude `CLAUDE.md` 或原生角色注册，不重复登记 MCP。
 
-历史布局用 npm 安装、systemd 托管，活动单元经 Node/mise 启动，Codex 以运行用户身份执行；仓库不提供容器构建。按 `skills/luno-core/references/sync.md`〔分支 sync-host〕和 `skills/luno-platform/references/` 下对应运行端规则操作。`<home>` 是 `--home` 安装根（不等同于运行用户 HOME、Paseo data home 或工作目录），`<checkout>` 是受管检出，`<prefix>` 是隔离安装前缀。版本、用户、目录和前缀按现场核实，不写进仓库。除只读取证外以实际运行用户执行；提权或切换系统单元另核授权。
+历史布局用 npm 安装、systemd 托管，活动单元经 Node/mise 启动，Codex 以运行用户身份执行；仓库不提供容器构建。按 `skills/luca-agent/references/sync.md`〔分支 sync-host〕和 `skills/luca-agent/references/` 下对应运行端规则操作。`<home>` 是 `--home` 安装根（不等同于运行用户 HOME、Paseo data home 或工作目录），`<checkout>` 是受管检出，`<prefix>` 是隔离安装前缀。版本、用户、目录和前缀按现场核实，不写进仓库。除只读取证外以实际运行用户执行；提权或切换系统单元另核授权。
 
 1. **核实实际入口**：只读核对活动 systemd 单元的实际用户、`ExecStart`、环境和工作目录，确认进程实际加载的 `@getpaseo/cli` 与 `@getpaseo/server` 来自同一安装前缀且版本一致，记录可恢复的旧程序入口、配置和登录态位置。不要只凭 `which`、全局 npm 清单或包目录推定实际加载。
 2. **隔离原版实例**：在独立 npm `<prefix>` 安装与目标 daemon 同版本的 `@getpaseo/cli` 和 `@getpaseo/server`，回读两者版本一致，按[隔离与前态](platforms/paseo/README.md#隔离与前态)启动隔离 daemon，不切换 systemd。配置示例曾在 Paseo 0.17.4 核验，目标版本仍须实测。
 3. **受管检出**：以运行用户 `git clone https://github.com/LucaLin233/Agent-Sync.git <checkout>`；之后只快进到已合并的 main（升级失败时的回退见第 10 步），不在其中编辑。
-4. **私人追加提示词来源**：按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 第 2 步准备本机私人输入，缺失则预检失败、零写。选用 daemon 字段时无需该文件，见下文〈Codex 私人追加来源〉；插件模式跳过本步。宿主日志见[宿主端经验日志](skills/luno-platform/references/runtime-host.md#branch-host-memory)。
-5. **安装与核对**（安装器布局）：以运行用户执行 `python3 -B <checkout>/tools/link-install.py --checkout <checkout> --home <home> --ends codex`。现行插件布局跳过本步，不要用它重建 `AGENTS.md` 或原生角色注册。使用 daemon 字段作为私人追加来源时再加 `--codex-global-source paseo-append-system-prompt`。先用默认模式看计划，再加 `--apply` 应用，最后用 `--check` 回读。示例的十二条 Codex Profile 共用配置中的主 Codex 家目录。原有会话和登录态不变。安装器只处理受管入口，遇到占位、非受管软链或 `AGENTS.override.md` 时会停止。中断残留见报告的 `residue`，需核对归属后再处理。
+4. **私人追加提示词来源**：按 [sync-host 私人追加提示词](skills/luca-agent/references/sync.md#branch-sync-host) 及下文〈Codex 私人追加来源〉准备本机私人输入，缺失则预检失败、零写。选用 daemon 字段时无需该文件；插件模式跳过本步。宿主日志见[宿主端经验日志](skills/luca-agent/references/runtime-host.md#branch-host-memory)。
+5. **安装与核对**（安装器布局）：以运行用户执行 `python3 -B <checkout>/tools/link-install.py --checkout <checkout> --home <home> --ends codex`。现行插件布局跳过本步，不要用它重建 `AGENTS.md` 或原生角色注册。使用 daemon 字段作为私人追加来源时再加 `--codex-global-source paseo-append-system-prompt`。先用默认模式看计划，再加 `--apply` 应用，最后用 `--check` 回读。示例的六条 Codex Profile 共用配置中的主 Codex 家目录。原有会话和登录态不变。安装器只处理受管入口，遇到占位、非受管软链或 `AGENTS.override.md` 时会停止。中断残留见报告的 `residue`，需核对归属后再处理。
 6. **登录**：在主 Codex 家目录中配置两个网关。Claude Code 的家目录与鉴权按各 provider 的实际启动参数配置，家目录布局见 [Paseo 官方原版部署](platforms/paseo/README.md#家目录布局)。使用 `env_key` 的上游沿用获准的环境注入，使用登录态时以运行用户执行 `codex login`。
 7. **paseo 配置**：provider、Profile、`daemon.tools`（旧版 daemon 用兼容字段 `daemon.mcp`）和 `daemon.appendSystemPrompt` 的合并与回读步骤只在 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式) 维护，本节不重复；安装器布局同样保留现役 `provider`、模型、模式和 MCP，不整表覆盖。合并后按安装版支持的入口运行 `paseo reload`，Relay 只在需要手机经 Relay 连接时另运行 `paseo daemon pair --relay`。仓库根的 `paseo.json` 提供 worktree 初始化检查，以及 `smoke`、`select` 两个测试脚本。
 8. **隔离实例验收**：安装器布局在隔离实例上确认技能可以列出，并按 [现行部署的现场验收](platforms/paseo/README.md#现行部署插件模式) 核对 Profile、角色声明与运行时入口；此步不动现役 systemd。插件布局的验收同样按该节执行。
@@ -348,9 +348,9 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 ### Codex 私人追加来源与独立 CLI 启动
 
-默认的 `codex-main` 生成 `prompt/DISPATCH.md` 原文、一个 LF 和本机私人输入。只选 Codex 单端时，可显式加 `--codex-global-source paseo-append-system-prompt`：`AGENTS.md` 由受管生成入口渲染，私人追加提示词改由指定 Paseo daemon 的 `daemon.appendSystemPrompt` 提供。该选项只接受 `--ends codex`；默认同时选择 `codex`、`paseo` 时，不接受此私人追加来源选项。私人字段的授权、切换、写后字节回读、实际加载验收、全部接收端覆盖及恢复按 [sync-host](skills/luno-core/references/sync.md#branch-sync-host)；该字段由用户在指定 daemon 维护，不要求从 Minis 同步，也不自动反向同步。安装器只处理受管生成文件，不读写该字段。
+默认的 `codex-main` 生成 `prompt/DISPATCH.md` 原文、一个 LF 和本机私人输入。只选 Codex 单端时，可显式加 `--codex-global-source paseo-append-system-prompt`：`AGENTS.md` 由受管生成入口渲染，私人追加提示词改由指定 Paseo daemon 的 `daemon.appendSystemPrompt` 提供。该选项只接受 `--ends codex`；默认同时选择 `codex`、`paseo` 时，不接受此私人追加来源选项。私人字段的授权、切换、写后字节回读、实际加载验收、全部接收端覆盖及恢复按 [sync-host](skills/luca-agent/references/sync.md#branch-sync-host)；该字段由用户在指定 daemon 维护，不要求从 Minis 同步，也不自动反向同步。安装器只处理受管生成文件，不读写该字段。
 
-外置模式的 `codex-main` 与可选的 `claude-main` 只输出 `prompt/DISPATCH.md` 原始字节，不内嵌私人内容。独立 CLI 不接收 daemon 私人字段。总控职责只适用于已核实的独立主入口，不据此承担 Paseo 的记忆与状态义务。共用实际 `CODEX_HOME` 或 `CLAUDE_CONFIG_DIR` 时分验各自的指令来源、继承与遮蔽。Paseo 只按创建信道识别角色，原生子代理不继承总控身份，单句声明、首条任务或无角色来源均不授予角色。冲突或无法核实时停止依赖步骤。详见 [sync-host](skills/luno-core/references/sync.md#branch-sync-host) 第 3 步。
+外置模式的 `codex-main` 与可选的 `claude-main` 只输出 `prompt/DISPATCH.md` 原始字节，不内嵌私人内容。独立 CLI 不接收 daemon 私人字段。总控职责只适用于已核实的独立主入口，不据此承担 Paseo 的记忆与状态义务。共用实际 `CODEX_HOME` 或 `CLAUDE_CONFIG_DIR` 时分验各自的指令来源、继承与遮蔽。Paseo 只按创建信道识别角色，原生子代理不继承总控身份，单句声明、首条任务或无角色来源均不授予角色。冲突或无法核实时停止依赖步骤。详见 [sync-host 生成与回读](skills/luca-agent/references/sync.md#branch-sync-host)、[启动布局与鉴权](skills/luca-agent/references/runtime-paseo.md#branch-paseo-startup)及 [Codex 原生安装与技能发现](skills/luca-agent/references/runtime-codex.md#branch-codex-install)。
 
 #### 角色入口退役时的升级与回退
 
@@ -362,11 +362,11 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 `--home` 是已存在的受管安装根，不改变进程 HOME。`--ends` 只选择登记端；省略时仍选择 `codex` 和 `paseo` 两端，只处理登记为存在的落点。`paseo` 安装槽不再创建退役角色家目录及其链接，不代替现役 provider 的技能发现。`--codex-home` 仅允许与 `--ends codex` 合用，且须是安装根内的绝对目录：把登记 Codex 的全局入口映射到该目录的 `AGENTS.md`，把技能入口映射到该目录的 `skills/<名称>`；生成物和本机私人输入仍在安装根的 `.luno/` 布局中。重定位不新增同步对象或私有实例登记。
 
-**Claude Code 端（可选）**：`--ends claude --claude-home <CLAUDE_CONFIG_DIR>` 把登记的 Claude Code 入口映射到该配置目录：`CLAUDE.md` 由 renderer `claude-main` 生成（仅总控调度原文），`skills/<技能名>` 软链到受管检出。该端默认不处理；`--ends` 须只含 `claude`，`--claude-home` 须是安装根内的绝对目录且不得落在安装根的 `.luno` 之内，不与 `--codex-home` 或 `--codex-global-source` 合用。登记缺 `claude` 键按缺位处理，不影响其余两端的严格校验。Claude 端的安装布局取值见 `skills/luno-platform/references/runtime-claude.md`〔分支 claude-install〕。
+**Claude Code 端（可选）**：`--ends claude --claude-home <CLAUDE_CONFIG_DIR>` 把登记的 Claude Code 入口映射到该配置目录：`CLAUDE.md` 由 renderer `claude-main` 生成（仅总控调度原文），`skills/<技能名>` 软链到受管检出。该端默认不处理；`--ends` 须只含 `claude`，`--claude-home` 须是安装根内的绝对目录且不得落在安装根的 `.luno` 之内，不与 `--codex-home` 或 `--codex-global-source` 合用。登记缺 `claude` 键按缺位处理，不影响其余两端的严格校验。Claude 端的安装布局取值见 `skills/luca-agent/references/runtime-claude.md`〔分支 claude-install〕。
 
-实际 HOME 下的 `.agents/skills` 不随 CODEX_HOME 改变。此模式明确采用 0.170.0 仍支持、但已弃用的 `$CODEX_HOME/skills` 兼容根，避免改 HOME 或建立根外链接；版本变化必须重核，不承诺未来继续支持。对应官方源码与指令优先级见 `skills/luno-platform/references/runtime-codex.md`。要采用其他根或改 HOME，另定方案，不由安装器自动迁移。
+实际 HOME 下的 `.agents/skills` 不随 CODEX_HOME 改变。此模式明确采用 0.170.0 仍支持、但已弃用的 `$CODEX_HOME/skills` 兼容根，避免改 HOME 或建立根外链接；版本变化必须重核，不承诺未来继续支持。安装根映射、`AGENTS.md` 优先级与技能发现路径见 `skills/luca-agent/references/runtime-codex.md`〔分支 codex-install〕〈原生安装与技能发现〉。要采用其他根或改 HOME，另定方案，不由安装器自动迁移。
 
-先按 `skills/luno-core/references/sync.md`〔分支 sync-host〕准备已授权的本机私人输入，再运行下列命令；路径变量均为本次明确核实的非秘密值，不是自动探测入口：
+先按 `skills/luca-agent/references/sync.md`〔分支 sync-host〕准备已授权的本机私人输入，再运行下列命令；路径变量均为本次明确核实的非秘密值，不是自动探测入口：
 
 ```sh
 python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
@@ -377,11 +377,11 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 本机私人输入更新需重新 apply/check；没有该输入的维护授权或完整前态时停依赖部分。新参数与旧安装器 blob 不同，所以既有宿主端安装跨到此安装器版本时，原有 `--preflight` / `--apply --previous` 会按 `installer_changed` 停止；不绕过该门禁，也不借原生首装迁移既有安装。首装撤回和同布局恢复沿用上节规则，必须保留本次 create 报告；更换安装根或 CODEX_HOME 不是已支持的原位升级。
 
-独立 CLI 的受管派发默认走已核准的 Paseo。只有用户当次明确指定且独立 Codex CLI 已具备经核准的原生角色通道时，才按 [Codex 派发通道](skills/luno-platform/references/runtime-codex.md#派发通道) 核实对应六角色原文、实际角色、模型和权限后使用。安装器不生成或接管原生角色 TOML，不改主配置的注册；不得因角色缺失自动换模型、改权限或使用通用子代理替代。
+独立 CLI 的受管派发默认走已核准的 Paseo。只有用户当次明确指定且独立 Codex CLI 已具备经核准的原生角色通道时，才按 [Codex 派发通道](skills/luca-agent/references/runtime-codex.md#派发通道) 核实对应三角色原文、实际角色、模型和权限后使用。安装器不生成或接管原生角色 TOML，不改主配置的注册；不得因角色缺失自动换模型、改权限或使用通用子代理替代。
 
 ## Paseo 角色 Profile
 
-[CCHP 与 CCH 示例](platforms/paseo/config.example.json)现为两网关十二条 Profile，分别对应总控调度、编码实施、生产运维、独立审查、故障排查和文稿撰写。每条由渲染器生成角色声明、两个 LF 与完整受管原文。部署前按现场目录与[现行部署](platforms/paseo/README.md#现行部署插件模式)核对取值，按[派发通道](skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)核验。
+[CCHP 与 CCH 示例](platforms/paseo/config.example.json)现为两网关六条 Profile，分别对应总控调度、任务执行和独立审查。每条由渲染器生成角色声明、两个 LF 与完整受管原文。部署前按现场目录与[现行部署](platforms/paseo/README.md#现行部署插件模式)核对取值，按[派发通道](skills/luca-agent/references/runtime-paseo.md#branch-paseo-dispatch)核验。
 
 ## Paseo 插件
 
@@ -389,7 +389,7 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 ## 测试与历史
 
-用法、选路及白名单环境见 `tests/run-tests.sh` 头部与实现；准入和成本见 `skills/luno-core/references/test-authoring.md`。结构守卫退出码见 `tools/check-rules.py` 头部；测试将任何非零记为失败，`sync-all.sh` 只阻断 rc=1/3。结构通过不代替行为审查。
+用法、选路及白名单环境见 `tests/run-tests.sh` 头部与实现；准入和成本见 `skills/luca-agent/references/test-authoring.md`。结构守卫退出码见 `tools/check-rules.py` 头部；测试将任何非零记为失败，`sync-all.sh` 只阻断 rc=1/3。结构通过不代替行为审查。
 
 仓库根的 `paseo.json` `select` 以 `git merge-base origin/main HEAD` 为基线，对当前 Git 工作树的 tracked diff（`--no-renames --no-ext-diff --no-textconv -z`）选路，因此未提交的已跟踪修改和已暂存新增也会命中；普通未跟踪文件及仅移动未跟踪文件不进入该 diff，CI 仍按已提交的 B→M 差分选路。
 

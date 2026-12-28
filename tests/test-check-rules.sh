@@ -16,8 +16,8 @@ spec=importlib.util.spec_from_file_location('guard',ROOT/'tools/check-rules.py')
 G=importlib.util.module_from_spec(spec);spec.loader.exec_module(G)
 PASS=FAIL=0
 TMP=Path(tempfile.mkdtemp(prefix='test-check-rules.'))
-ENTRY='skills/luno-core/SKILL.md'
-SYNC='skills/luno-core/references/sync.md'
+ENTRY='skills/luca-core/SKILL.md'
+SYNC='skills/luca-agent/references/sync.md'
 
 def check(label,ok,detail=''):
     global PASS,FAIL
@@ -70,18 +70,18 @@ def scope_files(p):
             if f.is_file() and f.suffix in ('.md','.py','.sh')]
 
 # Fixture contracts: entry must retain actual frontmatter; sync is a resource.
-assert (ROOT/ENTRY).read_text(encoding='utf-8').startswith('---\nname: luno-core\n')
+assert (ROOT/ENTRY).read_text(encoding='utf-8').startswith('---\nname: luca-core\n')
 assert not (ROOT/SYNC).read_text(encoding='utf-8').startswith('---\n')
-assert (ROOT/'skills/luno-authoring/SKILL.md').is_file()
-assert not any(m[2]=='luno-authoring' for m in G.LOAD_RE.finditer((ROOT/SYNC).read_text(encoding='utf-8')))
+assert (ROOT/'skills/luca-work/SKILL.md').is_file()
+assert not any(m[2]=='luca-work' for m in G.LOAD_RE.finditer((ROOT/SYNC).read_text(encoding='utf-8')))
 
 # ── 正控 ──
 case('完整正控',0,'无问题')
 case('frontmatter 内的加载语句不算加载边',0,'无问题',
-     lambda p:edit(p,ENTRY,lambda s:s.replace('name: luno-core','name: luno-core\nmetadata: "必须加载 `luno-example-only`"',1)))
+     lambda p:edit(p,ENTRY,lambda s:s.replace('name: luca-core','name: luca-core\nmetadata: "必须加载 `luca-example-only`"',1)))
 
 # ── 平台词只留在端适配与明确例外（Markdown 含 frontmatter，脚本不在此守卫范围）──
-NEUTRAL='skills/luno-authoring/references/prose.md'
+NEUTRAL='skills/luca-work/references/prose.md'
 line=(ROOT/NEUTRAL).read_text(encoding='utf-8').count('\n')+2
 case('中立正文的平台词报路径和行号',1,'平台词超出适配层：%s:%d: Minis'%(NEUTRAL,line),
      lambda p:append(p,NEUTRAL,'\nMinis\n'))
@@ -92,15 +92,15 @@ WORDS=('Minis','iSH','LobeHub','OnlyBoxes','/var/minis','minis://','subagent_tas
 for word in WORDS:
     g=G.Guard(CASE);g.platform_words(NEUTRAL,'说明\n'+word+'\n')
     check('平台词判据 '+word,g.hard==['平台词超出适配层：%s:2: %s'%(NEUTRAL,word)],str(g.hard))
-ALLOWED=('skills/luno-platform/SKILL.md',
-         'skills/luno-platform/references/runtime-minis.md',
-         'skills/luno-core/references/sync.md',
-         'skills/luno-ops/references/execution-environment.md',
-         'skills/luno-ops/references/cfst.md',
-         'skills/luno-surge/references/command-reference.md',
-         'skills/luno-surge/references/SOURCE.md',
-         'skills/luno-surge/references/official-sources.md')
-for rel in ALLOWED+('prompt/DISPATCH.md','subagents/REVIEW.md','skills/luno-surge/scripts/install.sh'):
+ALLOWED=('skills/luca-agent/SKILL.md',
+         'skills/luca-agent/references/runtime-minis.md',
+         'skills/luca-agent/references/sync.md',
+         'skills/luca-work/references/execution-environment.md',
+         'skills/luca-work/references/cfst.md',
+         'skills/luca-surge/references/command-reference.md',
+         'skills/luca-surge/references/SOURCE.md',
+         'skills/luca-surge/references/official-sources.md')
+for rel in ALLOWED+('prompt/DISPATCH.md','subagents/REVIEW.md','skills/luca-surge/scripts/install.sh'):
     g=G.Guard(CASE);g.platform_words(rel,' '.join(WORDS))
     check('平台词范围例外 '+rel,not g.hard,str(g.hard))
 g=G.Guard(CASE);g.platform_words(NEUTRAL,'OpenMinis MinisTools iSHell LobeHubby OnlyBoxesAPI')
@@ -110,21 +110,21 @@ check('产品名边界不误伤较长英文词',not g.hard,str(g.hard))
 case('资源登记不可用',3,'资源登记不可用',lambda p:(p/'tools/sync-targets.json').write_text('{bad'))
 
 # ── 加载边（正文即真源，不再有独立登记表）──
-LOAD='\n- 写入前条件加载 `luno-authoring`。\n'
+LOAD='\n- 写入前条件加载 `luca-work`。\n'
 case('新增条件加载边直接通过',0,'无问题',lambda p:append(p,SYNC,LOAD))
-case('加载目标缺失',1,'加载目标缺失',lambda p:append(p,SYNC,'\n- 写入前另加载 `luno-absent`。\n'))
+case('加载目标缺失',1,'加载目标缺失',lambda p:append(p,SYNC,'\n- 写入前另加载 `luca-absent`。\n'))
 case('必需加载被降级为条件加载',1,'必需加载降级',
-     lambda p:edit(p,'skills/luno-core/references/execution.md',
-                   lambda s:s.replace('先完整加载 `luno-core`','条件加载 `luno-core`')))
+     lambda p:edit(p,'skills/luca-core/references/execution.md',
+                   lambda s:s.replace('先完整加载 `luca-core`','条件加载 `luca-core`')))
 case('当前端入口的必需加载不能降级',1,'必需加载降级',
-     lambda p:edit(p,ENTRY,lambda s:s.replace('必须完整加载 `luno-platform`',
-                                             '条件加载 `luno-platform`',1)))
+     lambda p:edit(p,ENTRY,lambda s:s.replace('先完整加载 `luca-agent`',
+                                             '条件加载 `luca-agent`',1)))
 case('新角色入口的必需加载不能降级',1,'必需加载降级',
-     lambda p:edit(p,'subagents/REVIEW.md',lambda s:s.replace('先完整加载 `luno-core`',
-                                                             '条件加载 `luno-core`',1)))
+     lambda p:edit(p,'subagents/REVIEW.md',lambda s:s.replace('先完整加载 `luca-core`',
+                                                             '条件加载 `luca-core`',1)))
 case('总控入口的必需加载不能降级',1,'必需加载降级',
-     lambda p:edit(p,'prompt/DISPATCH.md',lambda s:s.replace('先完整加载 `luno-core`',
-                                                            '条件加载 `luno-core`')))
+     lambda p:edit(p,'prompt/DISPATCH.md',lambda s:s.replace('先完整加载 `luca-core`',
+                                                            '条件加载 `luca-core`')))
 def no_loads(p):
     for f in scope_files(p):
         t=f.read_text(encoding='utf-8');u=G.LOAD_RE.sub('加载说明',t)
@@ -132,17 +132,17 @@ def no_loads(p):
 case('加载语句核对为空（同时报必需加载降级）',1,'0 条加载语句被核对',no_loads)
 # 加载触发结构回归：普通问答不单独触发 delegation；仅判断委派或判定任务归属、受派、正式独立判断触发 delegation；
 # 负责人分支只在组织或跟进实际派发时触发，仅判定任务归属不加载负责人分支。
-case('普通问答不单独加载派发规则的触发守卫缺失',1,'必需加载降级',
-     lambda p:edit(p,'skills/luno-core/SKILL.md',
-                   lambda s:s.replace('普通问答不因本条单独加载派发规则。', '', 1)))
-case('需判断是否委派的触发守卫缺失',1,'必需加载降级',
-     lambda p:edit(p,'skills/luno-core/SKILL.md',
-                   lambda s:s.replace('需判断是否委派', '', 1)))
-case('任务归属判断的正向触发守卫缺失',1,'必需加载降级',
-     lambda p:edit(p,'skills/luno-core/SKILL.md',
-                   lambda s:s.replace('或任务归属时，', '，', 1)))
+case('归属不清时也加载派发规则的触发守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/SKILL.md',
+                   lambda s:s.replace('归属不清、派发、受派或正式独立判断前', '', 1)))
+case('派发与受派触发守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/SKILL.md',
+                   lambda s:s.replace('派发、受派或正式独立判断前', '', 1)))
+case('受派分支触发守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/SKILL.md',
+                   lambda s:s.replace('受派方另完整读取', '受派方按需读取', 1)))
 case('仅判定任务归属不加载负责人分支的守卫缺失',1,'必需加载降级',
-     lambda p:edit(p,'skills/luno-core/SKILL.md',
+     lambda p:edit(p,'skills/luca-core/SKILL.md',
                    lambda s:s.replace('，仅判定任务归属不因此加载负责人分支',
                                       '；即使仅判定任务归属也须加载负责人分支', 1)))
 
@@ -151,34 +151,33 @@ for rel,fragment in G.REQUIRED_READS:
     case('运行端必读入口缺失 %s：%s'%(rel.rsplit('/',1)[1],fragment[:24]),1,'必需加载降级',
          lambda p,rel=rel,fragment=fragment:edit(p,rel,lambda s:s.replace(fragment,'',1)))
 case('运行端资源改为可选读取',1,'必需加载降级',
-     lambda p:edit(p,'skills/luno-platform/SKILL.md',
-                   lambda s:s.replace('）读 `references/runtime-host.md`','）可选读 `references/runtime-host.md`',1)
-                             .replace('和 `references/runtime-host.md`','，可选读 `references/runtime-host.md`',1)))
+     lambda p:edit(p,'skills/luca-agent/SKILL.md',
+                   lambda s:s.replace('宿主读 `references/runtime-host.md`','宿主可选读 `references/runtime-host.md`',1)))
 
 # ── 资源边 ──
 case('角色归属下沉后的必需读取不能降级',1,'必需加载降级',
      lambda p:edit(p,ENTRY,lambda s:s.replace('先完整读取 `references/review.md`',
                                              '按需读取 `references/review.md`',1)))
 def new_resource(p,registered):
-    (p/'skills/luno-core/references/new-structural.md').write_text('x\n')
+    (p/'skills/luca-agent/references/new-structural.md').write_text('x\n')
     append(p,SYNC,'\n`references/new-structural.md`\n')
-    if registered:register(p,'luno-core','skills/luno-core/references/new-structural.md')
+    if registered:register(p,'luca-agent','skills/luca-agent/references/new-structural.md')
 case('正文引用的资源未登记',1,'资源未登记',lambda p:new_resource(p,False))
 case('正文引用且登记后通过',0,'无问题',lambda p:new_resource(p,True))
 case('包内新增文件未登记',1,'包内文件未登记',
-     lambda p:(p/'skills/luno-core/references/stray.md').write_text('x\n'))
+     lambda p:(p/'skills/luca-core/references/stray.md').write_text('x\n'))
 case('登记了不存在的包资源',1,'登记的包资源缺失',
-     lambda p:register(p,'luno-core','skills/luno-core/references/ghost.md'))
+     lambda p:register(p,'luca-core','skills/luca-core/references/ghost.md'))
 case('包资源登记不能跨出所属包',1,'包资源不属于本包',
-     lambda p:register(p,'luno-core','tools/sync-targets.json'))
+     lambda p:register(p,'luca-core','tools/sync-targets.json'))
 case('包资源登记形态损坏不能跳过',1,'包资源登记结构',
      lambda p:skill_obj(p,lambda o:o.__setitem__('resources',None)))
 def duplicate_skill_source(p):
     registry(p,lambda d:d['objects'].append(dict(next(o for o in d['objects'] if o['type']=='skill'))))
 case('技能源重复不能静默覆盖',1,'技能源重复',duplicate_skill_source)
 def unregistered_skill(p):
-    target=p/'skills/luno-new';target.mkdir()
-    (target/'SKILL.md').write_text('---\nname: luno-new\n---\n正文\n')
+    target=p/'skills/luca-new';target.mkdir()
+    (target/'SKILL.md').write_text('---\nname: luca-new\n---\n正文\n')
 case('新增技能入口必须登记',1,'技能源未登记',unregistered_skill)
 case('正文引用的资源不存在',1,'资源引用断链',lambda p:append(p,SYNC,'\n`references/absent.md`\n'))
 def no_resources(p):
@@ -188,23 +187,23 @@ def no_resources(p):
 case('资源路径核对为空',3,'0 条资源路径被核对',no_resources)
 case('资源引用逃逸',1,'资源引用逃逸',lambda p:append(p,SYNC,'\n`references/../../outside.md`\n'))
 def symlinked(p):
-    (p/'skills/luno-core/references/linked.md').symlink_to(p/'tools/sync-targets.json')
+    (p/'skills/luca-core/references/linked.md').symlink_to(p/'tools/sync-targets.json')
     append(p,SYNC,'\n`references/linked.md`\n')
 case('资源经 symlink',1,'资源引用逃逸',symlinked)
 
 # Cross-package resources are now part of the same structural contract.
 # These cases stay in the existing gate/full entry: cross edges are used by roles and prompt.
-CROSS='luno-core/references/cross-structural.md'
+CROSS='luca-core/references/cross-structural.md'
 def cross_resource(p,reg=True,source='prompt/DISPATCH.md'):
     (p/('skills/'+CROSS)).write_text('fixture\n',encoding='utf-8')
     append(p,source,'\n先完整加载 `'+CROSS+'`。\n')
-    if reg:register(p,'luno-core','skills/'+CROSS)
+    if reg:register(p,'luca-core','skills/'+CROSS)
 case('跨包资源完整登记且不误判技能加载',0,'无问题',cross_resource)
 case('跨包资源未登记',1,'资源未登记',lambda p:cross_resource(p,False))
 case('跨包资源断链',1,'资源引用断链',
-     lambda p:append(p,'prompt/DISPATCH.md','\n`luno-core/references/no-cross-file.md`\n'))
+     lambda p:append(p,'prompt/DISPATCH.md','\n`luca-core/references/no-cross-file.md`\n'))
 case('跨包资源逃逸',1,'资源引用逃逸',
-     lambda p:append(p,'prompt/DISPATCH.md','\n`luno-core/references/../../outside.md`\n'))
+     lambda p:append(p,'prompt/DISPATCH.md','\n`luca-core/references/../../outside.md`\n'))
 def cross_symlink(p):
     (p/('skills/'+CROSS)).symlink_to(p/'tools/sync-targets.json')
     append(p,'subagents/REVIEW.md','\n`'+CROSS+'`\n')
@@ -214,7 +213,7 @@ case('跨包资源经symlink',1,'资源引用逃逸',cross_symlink)
 case('分支指针指向不存在的分支',1,'分支指针失效',
      lambda p:edit(p,ENTRY,lambda s:s.replace('〔分支 execution〕','〔分支 absent〕',1)))
 case('被指向的分支缺 END 定界',1,'分支指针失效',
-     lambda p:edit(p,'skills/luno-core/references/execution.md',lambda s:s.replace('<!-- END safety -->','',1)))
+     lambda p:edit(p,'skills/luca-core/references/execution.md',lambda s:s.replace('<!-- END safety -->','',1)))
 
 # ── 身份登记 ──
 case('身份登记不可读',3,'身份登记不可用',lambda p:(p/'tools/sync-targets.json').write_text('{bad'))
@@ -247,7 +246,7 @@ case('宿主端未知键',1,'宿主端身份种类冲突',
 case('宿主端路径越界',1,'宿主端身份种类冲突',
      lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['type']=='skill')['ends']['codex'].__setitem__('paths',['~/.codex/skills/wrong'])))
 case('宿主端路径被不同对象占用',1,'宿主端身份多占',
-     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends']['codex'].__setitem__('paths',['~/.agents/skills/luno-core'])))
+     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends']['codex'].__setitem__('paths',['~/.agents/skills/luca-core'])))
 case('paseo 槽 present:true 不接受旧专用落点',1,'宿主端对象不支持',
      lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends'].__setitem__('paseo',{'present':True,'kind':'link','paths':['~/.luno/homes/legacy/AGENTS.md']})))
 def claude_end(fn):
@@ -287,7 +286,7 @@ case('登记多出未知端被拒',1,'身份端结构',unknown_end)
 case('缺位端带额外键被拒',1,'缺位身份冲突',
      lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['id']=='prompt/DISPATCH.md')['ends']['paseo'].__setitem__('id','leftover')))
 case('非技能资源登记非空被拒',1,'资源登记结构',
-     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['type']=='prompt').__setitem__('resources',['skills/luno-core/SKILL.md'])))
+     lambda p:registry(p,lambda d:next(o for o in d['objects'] if o['type']=='prompt').__setitem__('resources',['skills/luca-core/SKILL.md'])))
 def minis_paths(p):
     def fn(d):
         sk=[o for o in d['objects'] if o['type']=='skill']
@@ -305,7 +304,7 @@ case('义务块重复',1,'义务块缺失或重复',lambda p:append(p,OB_SRC,'\n
 case('义务块为空',1,'义务块为空',lambda p:edit(p,OB_SRC,ob_empty))
 
 # 产品入口下沉后，原产品边界仍须逐个负控；从守卫声明现读，不钉正文措辞。
-PRODUCT_PATHS={'skills/luno-platform/SKILL.md', 'skills/luno-platform/references/cchp.md'}
+PRODUCT_PATHS={'skills/luca-agent/SKILL.md', 'skills/luca-agent/references/runtime-minis.md', 'skills/luca-work/references/cchp.md'}
 PRODUCT_OBS=[(src,head) for src,head in G.OBLIGATIONS if src in PRODUCT_PATHS and head!='## 范围']
 assert PRODUCT_OBS, '产品入口义务负控不能空转'
 def drop_product_obs(p):
@@ -315,16 +314,16 @@ case('义务块缺失（产品入口 %d 个义务逐个）'%len(PRODUCT_OBS),1,'
 # ── 自编资源：缺件不再豁免，旧取件登记一律拒绝 ──
 def legacy_fetch(p):
     def mutate(doc):
-        obj=next(o for o in doc['objects'] if o['id']=='luno-surge')
+        obj=next(o for o in doc['objects'] if o['id']=='luca-surge')
         obj['officialPackageResources']={'paths':[]}
     registry(p,mutate)
 case('旧取件登记即使为空也拒绝',1,'官方取件登记已退休',legacy_fetch)
 case('自编插件指南缺失不获豁免',1,'资源引用断链',
-     lambda p:(p/'skills/luno-surge/references/plugin-authoring.md').unlink())
+     lambda p:(p/'skills/luca-surge/references/plugin-authoring.md').unlink())
 # Independent requirement oracle: never derive forbidden fixtures from the guard.
-RETIRED=('skills/luno-surge/references/upstream-SKILL.md',
-         'skills/luno-surge/references/upstream-command-reference.md',
-         'skills/luno-surge/assets/logo.png')
+RETIRED=('skills/luca-surge/references/upstream-SKILL.md',
+         'skills/luca-surge/references/upstream-command-reference.md',
+         'skills/luca-surge/assets/logo.png')
 def inject(p):
     for rel in RETIRED:
         target=p/rel;target.parent.mkdir(parents=True,exist_ok=True)

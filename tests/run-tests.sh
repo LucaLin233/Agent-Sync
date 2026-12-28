@@ -23,7 +23,7 @@
 #   正文契约测试与实现直测 → body
 #   Surge 包内文件、登记或包态测试 → surge 包态
 #   Surge 脚本或脚本测试 → surge 脚本
-#   脱敏实现、读取模板与 luno-ops 入口 → privacy
+#   脱敏实现、读取模板与 luca-work 入口 → privacy
 #   署名机械检查器、其测试与署名规则 → identity
 #   Minis 本端验收工具或工具测试 → minis-verify
 #   目录适配器源码、配置样例、说明或测试 → catalog

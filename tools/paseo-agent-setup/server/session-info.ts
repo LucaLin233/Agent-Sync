@@ -654,7 +654,7 @@ export async function collectSessionInfo(
     sourceForm = "wrapped";
     roleMatch = "mismatch";
     roleMatchSource = "none";
-    promptNote = "已保存的角色声明不在已登记的六角色中。";
+    promptNote = "已保存的角色声明不在已登记的三角色中。";
   } else if (sourceRead.unavailable) {
     promptOk = false;
     promptError = "role_sources_unavailable";

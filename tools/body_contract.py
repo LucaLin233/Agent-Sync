@@ -10,7 +10,7 @@
     同一映射内重复键拒绝，查重在 merge(`<<`) 展开前按原始节点图进行（内联/序列 merge 源与别名同样在范围内）；
     区分缺字段（MISSING）/null（None）/空串。解析失败或根不是映射按 UNSUPPORTED_YAML 拒绝。
 
-依赖 PyYAML（系统包 py3-yaml，与 skills/luno-core/scripts/quick_validate.py 相同）：缺失或损坏即报错退出，
+依赖 PyYAML（系统包 py3-yaml，与 skills/luca-core/scripts/quick_validate.py 相同）：缺失或损坏即报错退出，
 不静默回退到自制解析器；正文提取只做字节切片，不走 YAML。
 """
 try:

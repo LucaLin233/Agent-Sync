@@ -127,7 +127,7 @@ class InstallTest(unittest.TestCase):
         target = self.root / "unmanaged"
         target.write_bytes(b"leave target unchanged")
         (self.home / ".agents/skills").mkdir(parents=True)
-        (self.home / ".agents/skills/luno-core").symlink_to(target)
+        (self.home / ".agents/skills/luca-core").symlink_to(target)
         before = self.snapshot()
         rc, report = self.call("--apply")
         self.assertEqual(rc, 2)
@@ -227,7 +227,7 @@ class InstallTest(unittest.TestCase):
         new_registry = json.loads(registry_file.read_text())
         old_registry = json.loads(registry_file.read_text())
         old_registry["objects"] = [o for o in old_registry["objects"]
-                                   if not (o["type"] == "skill" and o["id"] == "luno-surge")]
+                                   if not (o["type"] == "skill" and o["id"] == "luca-surge")]
         registry_file.write_text(json.dumps(old_registry))
         old = self.commit()
         self.assertEqual(self.call("--apply")[0], 0)
@@ -263,7 +263,7 @@ module.main(sys.argv[2:])
         proc = subprocess.run([sys.executable, "-B", str(script), str(TOOL), "--checkout", str(self.checkout),
                                "--apply", "--previous", old], env=self.env, capture_output=True, timeout=30)
         self.assertEqual(proc.returncode, 99, proc.stderr)
-        self.assertTrue((self.home / ".agents/skills/luno-surge").is_symlink())
+        self.assertTrue((self.home / ".agents/skills/luca-surge").is_symlink())
         artifact = self.home / ".luno/generated/codex/AGENTS.md"
         staging = artifact.with_name(".AGENTS.md.link-install.tmp")
         self.assertNotIn(b"NEW_VERSION", artifact.read_bytes())
@@ -275,7 +275,7 @@ module.main(sys.argv[2:])
         rc, report = self.call("--apply", "--previous", new)
         self.assertEqual((rc, report["status"]), (0, "completed"), report["errors"])
         self.assertFalse((self.home / ".luno/homes").exists())
-        self.assertFalse((self.home / ".agents/skills/luno-surge").is_symlink())
+        self.assertFalse((self.home / ".agents/skills/luca-surge").is_symlink())
         # 归属不可证的暂存残留不清理，只报告：重跑与回退都不删它。
         self.assertIn(str(staging), report["residue"])
         self.assertEqual(staging.read_bytes(), b"INTERRUPTED_PARTIAL_CONTENT")
@@ -318,11 +318,11 @@ module.main(sys.argv[2:])
     def test_duplicate_legacy_skill_is_reported_without_modification(self):
         legacy = self.home / ".codex/skills/managed-copy"
         legacy.mkdir(parents=True)
-        (legacy / "SKILL.md").write_text('---\nname: "luno-core"\ndescription: duplicate\n---\ncopy\n')
+        (legacy / "SKILL.md").write_text('---\nname: "luca-core"\ndescription: duplicate\n---\ncopy\n')
         before = self.snapshot()
         rc, report = self.call("--apply")
         self.assertEqual(rc, 2)
-        self.assertIn({"code": "duplicate_skill_name", "path": str(legacy / "SKILL.md"), "name": "luno-core"}, report["errors"])
+        self.assertIn({"code": "duplicate_skill_name", "path": str(legacy / "SKILL.md"), "name": "luca-core"}, report["errors"])
         self.assertEqual(self.snapshot(), before)
 
     def test_owned_artifact_symlink_is_rejected_and_secret_files_untouched(self):
@@ -467,8 +467,8 @@ module.main(sys.argv[2:])
         registry_file = self.checkout / "tools/sync-targets.json"
         registry = json.loads(registry_file.read_text())
         for obj in registry["objects"]:
-            if obj["id"] == "luno-ops":
-                obj["source"] = "skills/luno-authoring/SKILL.md"
+            if obj["id"] == "subagents/IMPLEMENT.md":
+                obj["source"] = "subagents/REVIEW.md"
         registry_file.write_text(json.dumps(registry))
         new = self.commit()
         self.git("checkout", "-q", old)
@@ -495,7 +495,7 @@ module.main(sys.argv[2:])
         generated = self.home / ".luno/generated/codex/AGENTS.md"
         link_dir = self.home / ".agents/skills"
         old_staging = generated.with_name(".AGENTS.md.link-install.tmp")
-        link_staging = link_dir / ".luno-core.link-install.tmp.0123456789abcdef"
+        link_staging = link_dir / ".luca-core.link-install.tmp.0123456789abcdef"
         old_staging.write_bytes(b"OLD_GENERATED_RESIDUE")
         link_staging.symlink_to(self.home / ".codex/auth.json")
         before = self.snapshot()
@@ -545,7 +545,7 @@ module.main(sys.argv[2:])
         registry_file = self.checkout / "tools/sync-targets.json"
         registry = json.loads(registry_file.read_text())
         for obj in registry["objects"]:
-            if obj["id"] == "luno-core":
+            if obj["id"] == "luca-core":
                 obj["ends"]["codex"] = {"present": False}
         registry_file.write_text(json.dumps(registry))
         target = self.commit()
@@ -673,7 +673,7 @@ module.main(sys.argv[2:])
         good = self.git("rev-parse", "HEAD")
         registry_file = self.checkout / "tools/sync-targets.json"
         registry = json.loads(registry_file.read_text())
-        next(o for o in registry["objects"] if o["id"] == "luno-core")["source"] = "skills/luno-ops/SKILL.md"
+        next(o for o in registry["objects"] if o["id"] == "luca-core")["source"] = "skills/luca-agent/SKILL.md"
         registry_file.write_text(json.dumps(registry))
         bad = self.commit()
         # 预检：错源必须由写前守卫拒绝，不给退役预览，切换前现场零写。
@@ -692,7 +692,7 @@ module.main(sys.argv[2:])
                 self.assertEqual((report["retirements"], self.snapshot()), ([], baseline))
         # 守卫先于读源：源不存在也报错源而不是 profile_source_missing。
         registry = json.loads(registry_file.read_text())
-        next(o for o in registry["objects"] if o["id"] == "luno-core")["source"] = "skills/missing/SKILL.md"
+        next(o for o in registry["objects"] if o["id"] == "luca-core")["source"] = "skills/missing/SKILL.md"
         registry_file.write_text(json.dumps(registry))
         self.git("add", "tools/sync-targets.json")
         self.git("-c", "user.name=test", "-c", "user.email=test@local", "commit", "-qm", "missing source")
@@ -773,7 +773,7 @@ module.main(sys.argv[2:])
 
         def set_codex_end_kind_list(objects):
             objects[0]["ends"]["codex"] = {"present": True, "kind": [],
-                                           "paths": ["~/.agents/skills/luno-core"]}
+                                           "paths": ["~/.agents/skills/luca-core"]}
 
         def top_level_ends_list(objects):
             for obj in objects:
@@ -1080,10 +1080,10 @@ module.main(sys.argv[2:])
         self.git("checkout", "-q", new)
         self.assertEqual(self.call(*self.PASEO_SOURCE, "--check")[0], 0)
 
-    PROFILE_KEYS = ("dispatch", "implement", "deploy", "review", "investigate", "write")
+    PROFILE_KEYS = ("dispatch", "implement", "review")
 
     def expected_dispatch_body(self):
-        """当前六角色入口直接以总控调度未裁边原文作为启动正文。"""
+        """当前三角色入口直接以总控调度未裁边原文作为启动正文。"""
         return (self.checkout / "prompt/DISPATCH.md").read_bytes()
 
     def test_retired_plugin_startup_renderer_is_unavailable(self):
@@ -1095,21 +1095,20 @@ module.main(sys.argv[2:])
         self.assertEqual(proc.stdout, b"")
         self.assertIn(b"unrecognized arguments: --render-paseo-startup-artifact", proc.stderr)
 
-    def test_profile_role_bodies_use_shared_six_role_contract(self):
-        """六角色正文的 Profile / 正式 SDK 原文 / 停止条件契约，且无旧三角色启动痕迹。"""
+    def test_profile_role_bodies_use_shared_three_role_contract(self):
+        """三角色正文的 Profile / 正式 SDK 原文 / 停止条件契约，且无旧六角色启动痕迹。"""
         for role, name, rel in INSTALL.PASEO_ROLE_SPECS:
             with self.subTest(role=role):
                 body = (self.checkout / rel).read_text(encoding="utf-8")
                 self.assertFalse(body.startswith("受管会话角色："))
-                clauses = dict(line.removeprefix("- **").split("**。", 1)
-                               for line in body.splitlines()
-                               if line.startswith(("- **完整 Profile**", "- **正式 SDK 原文**", "- **停止条件**")))
-                self.assertEqual(set(clauses), {"完整 Profile", "正式 SDK 原文", "停止条件"})
-                self.assertRegex(clauses["完整 Profile"], r"四字角色声明.*两个 LF.*完整受管正文.*按注入正文执行")
-                self.assertRegex(clauses["正式 SDK 原文"], r"有效创建来源.*无需 Profile 声明.*全文逐字判等")
-                self.assertRegex(clauses["正式 SDK 原文"], r"任务前.*完整读取并遵循部署.*加载 `luno-core`")
-                self.assertRegex(clauses["停止条件"],
-                                 r"Profile 缺.*声明.*正文、正式 SDK 缺.*原文.*不明.*冲突.*错配.*停止.*只适用一次")
+                self.assertIn("受管会话角色：<四字角色名>。", body)
+                self.assertIn("两个 LF", body)
+                self.assertIn("原样完整受管正文", body)
+                self.assertIn("正式 SDK", body)
+                self.assertIn("逐字匹配", body)
+                self.assertIn("缺失、不明、冲突或错配就停依赖任务", body)
+                self.assertIn("职责只适用一次", body)
+                self.assertIn("先完整加载 `luca-core`", body)
                 self.assertNotIn("你是 LUNO，", body)
                 self.assertNotIn("旧 LUNO", body)
                 self.assertNotIn("LENS/FORGE", body)
@@ -1129,18 +1128,15 @@ module.main(sys.argv[2:])
     def render_values(self, gateways=("cchp", "cch")):
         return INSTALL.profile_prompt_values(self.checkout, list(gateways))
 
-    def test_profile_prompt_values_cover_twelve_ids_with_declaration_and_body(self):
+    def test_profile_prompt_values_cover_six_ids_with_declaration_and_body(self):
         before = self.snapshot()
         rc, values = self.call("--render-paseo-profile-prompts", "cchp", "cch")
         self.assertEqual(rc, 0)
         self.assertEqual(self.snapshot(), before)
         specs = (
             ("dispatch", "总控调度", "prompt/DISPATCH.md"),
-            ("implement", "编码实施", "subagents/IMPLEMENT.md"),
-            ("deploy", "生产运维", "subagents/DEPLOY.md"),
+            ("implement", "任务执行", "subagents/IMPLEMENT.md"),
             ("review", "独立审查", "subagents/REVIEW.md"),
-            ("investigate", "故障排查", "subagents/INVESTIGATE.md"),
-            ("write", "文稿撰写", "subagents/WRITE.md"),
         )
         self.assertEqual(set(values), {f"{gateway}-{key}" for gateway in ("cchp", "cch") for key, _, _ in specs})
         for gateway in ("cchp", "cch"):
@@ -1156,12 +1152,12 @@ module.main(sys.argv[2:])
         rc, paseo = self.call("--render-paseo-profile-prompts", "cch")
         self.assertEqual(rc, 0)
         self.assertEqual(self.snapshot(), before)
-        self.assertEqual(set(minis), {"dispatch", "implement", "deploy", "review", "investigate", "write"})
+        self.assertEqual(set(minis), {"dispatch", "implement", "review"})
         for role, name, source in INSTALL.PASEO_ROLE_SPECS:
             body = (self.checkout / source).read_bytes()
             self.assertEqual(minis[role], {"name": name, "body": body.decode("utf-8")})
             self.assertEqual(paseo[f"cch-{role}"].split("\n\n", 1)[1].encode("utf-8"), body)
-            self.assertIn(b"- **Minis**", body)
+            self.assertIn("Minis".encode("utf-8"), body)
 
     def test_profile_prompt_values_preserve_source_whitespace_and_line_endings(self):
         role = self.checkout / "subagents/REVIEW.md"
@@ -1191,7 +1187,7 @@ module.main(sys.argv[2:])
             self.render_values(("cchp",))
         self.assertEqual(caught.exception.code, "role_startup_anchor")
         # 专业角色正文换错角色锚点：渲染入口按预期角色阻断，不把错配正文交付 Profile。
-        review.write_bytes(original.replace("你是独立审查，".encode("utf-8"), "你是文稿撰写，".encode("utf-8"), 1))
+        review.write_bytes(original.replace("你是独立审查，".encode("utf-8"), "你是任务执行，".encode("utf-8"), 1))
         with self.assertRaises(INSTALL.InstallError) as caught:
             self.render_values(("cchp",))
         self.assertEqual(caught.exception.code, "role_startup_anchor")
@@ -1205,7 +1201,7 @@ module.main(sys.argv[2:])
         dispatch.write_bytes(old)
 
     def test_example_profiles_match_role_bodies_and_descriptions(self):
-        # 两网关十二条 Profile 与渲染输出逐字一致。
+        # 两网关六条 Profile 与渲染输出逐字一致。
         example = json.loads((ROOT / "platforms/paseo/config.example.json").read_text())
         profiles = {p["id"]: p for p in example["daemon"]["agentProfiles"]}
         self.assertEqual(sorted(profiles), sorted(g + "-" + k for g in ("cchp", "cch") for k in self.PROFILE_KEYS))
@@ -1229,7 +1225,7 @@ module.main(sys.argv[2:])
                 self.assertEqual(profiles[gateway + "-" + Path(source).stem.lower()]["notes"],
                                  description)
         display_names = dict(zip(self.PROFILE_KEYS,
-                                 ("总控调度", "编码实施", "生产运维", "独立审查", "故障排查", "文稿撰写"),
+                                 ("总控调度", "任务执行", "独立审查"),
                                  strict=True))
         for gateway in ("cchp", "cch"):
             for key, name in display_names.items():

@@ -412,20 +412,20 @@ class MinisVerify(unittest.TestCase):
                 result = self.run_main(argv + ["--projection", self.write_projection(payload)])
                 self.assertEqual(result[0], expected, result[1])
 
-    def test_six_role_handover_checks_live_field_bindings_without_registry_changes(self):
+    def test_three_role_handover_checks_live_field_bindings_without_registry_changes(self):
         tool = load_tool()
-        repo = os.path.join(self.root, "six-role-repo")
+        repo = os.path.join(self.root, "three-role-repo")
         shutil.copytree(self.fx["repo"], repo)
         registry = os.path.join(repo, "tools/sync-targets.json")
         with open(registry, encoding="utf8") as fh:
             doc = json.load(fh)
-        roles = (tool.SIX_ROLE_SOUL, *tool.SIX_ROLE_ASSISTANTS)
+        roles = (tool.THREE_ROLE_SOUL, *tool.THREE_ROLE_ASSISTANTS)
         for rid in roles:
             doc["objects"].append({"id": rid, "type": "prompt" if rid == roles[0] else "subagent",
                                    "source": rid, "ends": {"minis": {"present": False}}})
             _w(os.path.join(repo, rid), rid + "\n")
         _w(registry, json.dumps(doc))
-        version = _commit(repo, "six role transition")
+        version = _commit(repo, "three role transition")
         _w(self.soul, "---\nname: 测试\n---\n" + roles[0] + "\n")
         ids = {rid: f"00000000-0000-0000-0000-{i:012d}" for i, rid in enumerate(roles[1:])}
         ids_path = os.path.join(self.root, "ids.json")
@@ -440,7 +440,7 @@ class MinisVerify(unittest.TestCase):
         doc = projection("", "", objects=records)
         _w(fields_path, json.dumps(doc))
         argv = ["--repo", repo, "--git-version", version, "--root", self.root,
-                "--six-role-ids", ids_path, "--projection", fields_path]
+                "--three-role-ids", ids_path, "--projection", fields_path]
         self.assertEqual(self.run_main(argv, tool)[0], 0)
         records[1]["value"] = records[2]["value"]
         _w(fields_path, json.dumps(doc))

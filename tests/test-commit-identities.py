@@ -575,13 +575,13 @@ class RulesTest(Base):
                 self.verdict(self.run_rules(rule_text(**kw)), 2, '形态非法')
 
     def test_default_rules_entry_positive_and_negative(self):
-        # 默认入口按仓库根定位 skills/luno-core/references/review.md；缺文件失败，补齐规则后通过。
+        # 默认入口按仓库根定位 skills/luca-core/references/review.md；缺文件失败，补齐规则后通过。
         base, head = self.repo.line()
         proc = call_tool(['--base', base, '--head', head], self.repo.dir)
         self.verdict(proc, 2, '规则文件不可读')
-        target = self.repo.dir / 'skills/luno-core/references/review.md'
+        target = self.repo.dir / 'skills/luca-core/references/review.md'
         target.parent.mkdir(parents=True)
-        target.write_bytes((ROOT / 'skills/luno-core/references/review.md').read_bytes())
+        target.write_bytes((ROOT / 'skills/luca-core/references/review.md').read_bytes())
         proc = self.repo.run(base, head, rules=False, process=True)
         self.verdict(proc, 0, '通过')
         _base, bad = self.repo.line(author=OTHER)
