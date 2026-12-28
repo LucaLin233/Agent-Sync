@@ -1261,6 +1261,9 @@ function SessionInfoView({
   // 同时不读取内容实测宽度，避免改变 padding 反向触发 onLayout 循环。内部网格、字号仍按实际内容宽度 effectiveWidth 自适应。
   const padding = compact ? 12 : 16;
   const showHeader = compact || onClose !== undefined;
+  // 紧凑底部弹层由宿主显示胶囊标题「当前会话信息」，正文不再重复；
+  // 桌面 anchored popover 没有宿主标题，原生独立面板也不走此分支。
+  const showTitle = !(compact && onClose !== undefined);
 
   let body: ReactNode;
   if (error) {
@@ -1338,11 +1341,20 @@ function SessionInfoView({
         {showHeader ? (
           <View
             testID="session-header"
-            style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 40, minWidth: 0 }}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: showTitle ? "space-between" : "flex-end",
+              gap: 12,
+              minHeight: showTitle ? 40 : undefined,
+              minWidth: 0,
+            }}
           >
-            <Text style={{ color: palette.ink, fontSize: sizes.title, fontWeight: "600", flexShrink: 1, minWidth: 0 }}>
-              当前会话信息
-            </Text>
+            {showTitle ? (
+              <Text style={{ color: palette.ink, fontSize: sizes.title, fontWeight: "600", flexShrink: 1, minWidth: 0 }}>
+                当前会话信息
+              </Text>
+            ) : null}
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 0 }}>
               <RefreshButton loading={loading} onPress={() => void load()} palette={palette} sizes={sizes} />
               {onClose ? (

@@ -900,7 +900,7 @@ function WorkspaceMetrics({ workspaceId, host, layout, theme, sheet = false }: W
   const content = (
     <>
       <PanelHeader
-        title="工作区用量"
+        title={sheet ? undefined : "工作区用量"}
         entry={workspaceTitle ? workspaceTitle + " · 当前工作区" : "当前工作区"}
         colors={colors}
         compact={compact}
