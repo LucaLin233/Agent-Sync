@@ -312,7 +312,7 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 1. **核实实际入口**：只读核对活动 systemd 单元的实际用户、`ExecStart`、环境和工作目录，确认进程实际加载的 `@getpaseo/cli` 与 `@getpaseo/server` 来自同一安装前缀且版本一致，记录可恢复的旧程序入口、配置和登录态位置。不要只凭 `which`、全局 npm 清单或包目录推定实际加载。
 2. **隔离原版实例**：在独立 npm `<prefix>` 安装与目标 daemon 同版本的 `@getpaseo/cli` 和 `@getpaseo/server`，回读两者版本一致，按[隔离与前态](platforms/paseo/README.md#隔离与前态)启动隔离 daemon，不切换 systemd。配置示例曾在 Paseo 0.17.4 核验，目标版本仍须实测。
 3. **受管检出**：以运行用户 `git clone https://github.com/LucaLin233/Agent-Sync.git <checkout>`；之后只快进到已合并的 main（升级失败时的回退见第 10 步），不在其中编辑。
-4. **私人追加提示词来源**：按 [sync-host](skills/luca-agent/references/sync.md#branch-sync-host) 第 2 步准备本机私人输入，缺失则预检失败、零写。选用 daemon 字段时无需该文件，见下文〈Codex 私人追加来源〉；插件模式跳过本步。宿主日志见[宿主端经验日志](skills/luca-agent/references/runtime-host.md#branch-host-memory)。
+4. **私人追加提示词来源**：按 [sync-host 私人追加提示词](skills/luca-agent/references/sync.md#branch-sync-host) 及下文〈Codex 私人追加来源〉准备本机私人输入，缺失则预检失败、零写。选用 daemon 字段时无需该文件；插件模式跳过本步。宿主日志见[宿主端经验日志](skills/luca-agent/references/runtime-host.md#branch-host-memory)。
 5. **安装与核对**（安装器布局）：以运行用户执行 `python3 -B <checkout>/tools/link-install.py --checkout <checkout> --home <home> --ends codex`。现行插件布局跳过本步，不要用它重建 `AGENTS.md` 或原生角色注册。使用 daemon 字段作为私人追加来源时再加 `--codex-global-source paseo-append-system-prompt`。先用默认模式看计划，再加 `--apply` 应用，最后用 `--check` 回读。示例的六条 Codex Profile 共用配置中的主 Codex 家目录。原有会话和登录态不变。安装器只处理受管入口，遇到占位、非受管软链或 `AGENTS.override.md` 时会停止。中断残留见报告的 `residue`，需核对归属后再处理。
 6. **登录**：在主 Codex 家目录中配置两个网关。Claude Code 的家目录与鉴权按各 provider 的实际启动参数配置，家目录布局见 [Paseo 官方原版部署](platforms/paseo/README.md#家目录布局)。使用 `env_key` 的上游沿用获准的环境注入，使用登录态时以运行用户执行 `codex login`。
 7. **paseo 配置**：provider、Profile、`daemon.tools`（旧版 daemon 用兼容字段 `daemon.mcp`）和 `daemon.appendSystemPrompt` 的合并与回读步骤只在 [现行部署（插件模式）](platforms/paseo/README.md#现行部署插件模式) 维护，本节不重复；安装器布局同样保留现役 `provider`、模型、模式和 MCP，不整表覆盖。合并后按安装版支持的入口运行 `paseo reload`，Relay 只在需要手机经 Relay 连接时另运行 `paseo daemon pair --relay`。仓库根的 `paseo.json` 提供 worktree 初始化检查，以及 `smoke`、`select` 两个测试脚本。
@@ -350,7 +350,7 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 默认的 `codex-main` 生成 `prompt/DISPATCH.md` 原文、一个 LF 和本机私人输入。只选 Codex 单端时，可显式加 `--codex-global-source paseo-append-system-prompt`：`AGENTS.md` 由受管生成入口渲染，私人追加提示词改由指定 Paseo daemon 的 `daemon.appendSystemPrompt` 提供。该选项只接受 `--ends codex`；默认同时选择 `codex`、`paseo` 时，不接受此私人追加来源选项。私人字段的授权、切换、写后字节回读、实际加载验收、全部接收端覆盖及恢复按 [sync-host](skills/luca-agent/references/sync.md#branch-sync-host)；该字段由用户在指定 daemon 维护，不要求从 Minis 同步，也不自动反向同步。安装器只处理受管生成文件，不读写该字段。
 
-外置模式的 `codex-main` 与可选的 `claude-main` 只输出 `prompt/DISPATCH.md` 原始字节，不内嵌私人内容。独立 CLI 不接收 daemon 私人字段。总控职责只适用于已核实的独立主入口，不据此承担 Paseo 的记忆与状态义务。共用实际 `CODEX_HOME` 或 `CLAUDE_CONFIG_DIR` 时分验各自的指令来源、继承与遮蔽。Paseo 只按创建信道识别角色，原生子代理不继承总控身份，单句声明、首条任务或无角色来源均不授予角色。冲突或无法核实时停止依赖步骤。详见 [sync-host](skills/luca-agent/references/sync.md#branch-sync-host) 第 3 步。
+外置模式的 `codex-main` 与可选的 `claude-main` 只输出 `prompt/DISPATCH.md` 原始字节，不内嵌私人内容。独立 CLI 不接收 daemon 私人字段。总控职责只适用于已核实的独立主入口，不据此承担 Paseo 的记忆与状态义务。共用实际 `CODEX_HOME` 或 `CLAUDE_CONFIG_DIR` 时分验各自的指令来源、继承与遮蔽。Paseo 只按创建信道识别角色，原生子代理不继承总控身份，单句声明、首条任务或无角色来源均不授予角色。冲突或无法核实时停止依赖步骤。详见 [sync-host 生成与回读](skills/luca-agent/references/sync.md#branch-sync-host)、[启动布局与鉴权](skills/luca-agent/references/runtime-paseo.md#branch-paseo-startup)及 [Codex 原生安装与技能发现](skills/luca-agent/references/runtime-codex.md#branch-codex-install)。
 
 #### 角色入口退役时的升级与回退
 
@@ -364,7 +364,7 @@ rc0只表示所选范围、所给可信投影及本次可验证文件视图下�
 
 **Claude Code 端（可选）**：`--ends claude --claude-home <CLAUDE_CONFIG_DIR>` 把登记的 Claude Code 入口映射到该配置目录：`CLAUDE.md` 由 renderer `claude-main` 生成（仅总控调度原文），`skills/<技能名>` 软链到受管检出。该端默认不处理；`--ends` 须只含 `claude`，`--claude-home` 须是安装根内的绝对目录且不得落在安装根的 `.luno` 之内，不与 `--codex-home` 或 `--codex-global-source` 合用。登记缺 `claude` 键按缺位处理，不影响其余两端的严格校验。Claude 端的安装布局取值见 `skills/luca-agent/references/runtime-claude.md`〔分支 claude-install〕。
 
-实际 HOME 下的 `.agents/skills` 不随 CODEX_HOME 改变。此模式明确采用 0.170.0 仍支持、但已弃用的 `$CODEX_HOME/skills` 兼容根，避免改 HOME 或建立根外链接；版本变化必须重核，不承诺未来继续支持。对应官方源码与指令优先级见 `skills/luca-agent/references/runtime-codex.md`。要采用其他根或改 HOME，另定方案，不由安装器自动迁移。
+实际 HOME 下的 `.agents/skills` 不随 CODEX_HOME 改变。此模式明确采用 0.170.0 仍支持、但已弃用的 `$CODEX_HOME/skills` 兼容根，避免改 HOME 或建立根外链接；版本变化必须重核，不承诺未来继续支持。安装根映射、`AGENTS.md` 优先级与技能发现路径见 `skills/luca-agent/references/runtime-codex.md`〔分支 codex-install〕〈原生安装与技能发现〉。要采用其他根或改 HOME，另定方案，不由安装器自动迁移。
 
 先按 `skills/luca-agent/references/sync.md`〔分支 sync-host〕准备已授权的本机私人输入，再运行下列命令；路径变量均为本次明确核实的非秘密值，不是自动探测入口：
 

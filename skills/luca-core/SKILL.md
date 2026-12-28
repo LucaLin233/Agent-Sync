@@ -29,8 +29,8 @@ description: 专业任务和操作的授权、安全、执行与恢复。按动�
 
 ## 路由
 
-- 运行端、平台管理、画板、CCHP、记忆，以及规则、技能、提示词或角色的编写、审查、同步与发布，先完整加载 `luca-agent`。仅适用端的总控主会话遇纠正、故障或可复用发现时评估经验，显式记忆请求照办，读写另核本端权限。
-- 编码、写作、翻译、i18n、WordPress、Linux、Shell、网络、运维、部署、执行环境、GitHub 和 CI，先完整加载 `luca-work`。仅借 Shell 作固定只读查询不触发 Shell 专题。Surge 任务先完整加载 `luca-surge`，涉及脚本或运维合读 `luca-work`。
+- 运行端、平台管理、画板、记忆，以及规则、技能、提示词或角色的编写、审查、同步与发布，先完整加载 `luca-agent`。仅适用端的总控主会话遇纠正、故障或可复用发现时评估经验，显式记忆请求照办，读写另核本端权限。
+- 编码、写作、翻译、i18n、WordPress、Linux、Shell、网络、运维、部署、执行环境、GitHub、CI 和 CCHP，先完整加载 `luca-work`。仅借 Shell 作固定只读查询不触发 Shell 专题。批量替换、跨机、共享或同步路径的覆盖与删除先完整加载 `luca-work`，按 `luca-work/references/service-runtime.md`〔分支 remote-files-backup〕核挂载、同步方向、删除传播和恢复。Surge 任务先完整加载 `luca-surge`，涉及脚本或运维合读 `luca-work`。
 - 检索前或外部事实缺证影响结论时，完整读 `references/retrieval.md`。禁网或原文不可得时，标明待验证项，继续有据部分。
 
 来源与许可见各资源及仓库 skills-sources.md。MIT 与 Apache-2.0 全文随包分发。

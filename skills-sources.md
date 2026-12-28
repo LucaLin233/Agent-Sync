@@ -63,11 +63,11 @@
 
 **S1–S5** → `references/retrieval.md`：核查日 2026-11-01，当日固定原文与 LICENSE 公开可取；基线见首次公开快照，旧私有 `LucaLin233/Agent@ff4ce212…` 仅作溯源。编号和仓库名不是调用契约，历史验证不证明当前 MCP 可用或行为一致。末改日期由固定提交的逐路径 commits API 取 committer 日期，非目录、HEAD 或 release 日期。
 
-- **S1** `exa-labs/agent-skills@aa6d5e6f7315b215c20bf15930367d61f86cc268`，`skills/build-with-exa/references/search.md`（末次提交 2026-10-02T02:21:12Z），原文 sha256 `150606d9b144863ea8b780fa06bc0f491a29b783f5869451901af50e4f553a7a`。采用字段层级、无内容时的默认、内容模式以及缓存和历史条件；没有搬参数大表、全产品路由、固定条数和强制用户批准过滤。
-- **S2** 同一仓库与提交，`skills/build-with-exa/references/contents.md`（末次提交 2026-10-14T07:37:13Z），原文 sha256 `08bfdf43c5a2b3652223985aa4738a36714336fac633374aa950c5daa64db5f4`。采用顶层提取与新鲜度、只选一种模式、逐 URL 的 statuses；没有搬 SDK 和重复的默认模式。S1 与 S2 两份参考的默认模式互相冲突，改为按事实所需选择，不强定默认。
-- **S3** `keenableai/keenable-hermes-plugin@99ddccbd5ba37f3dc3f7b8c8bf24bed01ddf5ac7`，`skills/keenable-search/SKILL.md`（末次提交 2026-10-25T06:38:10Z），原文 sha256 `8dd37283380f7335d03017385f5d8eb9aa43be06c580d32e02f5681b8cb4c363`。采用只在需要精确引文或存在冲突时深读、prompt 定向、时间语义、401 与 429 分流；没有搬匿名降级、摘要足够即定论、固定数量、客户端传输和参数表。
-- **S4** 同一仓库与提交，`skills/keenable-research/SKILL.md`（末次提交 2026-10-25T06:38:10Z），原文 sha256 `3169a23e86ed0c167814dff0b8f850a092e5dde9eb7af7bf93dea5ec6d5dbc9e`。采用已答、冲突、未答三种状态，只补缺口，边际收益低时停止，限流时不循环；没有搬固定 3–6 题、只跟进一次、固定轮数或并发要求。
-- **S5** `exa-labs/exa-mcp-server@55cc85c7305117aea538ea0b9dc7d19523be0c6a`，`skills/search/SKILL.md`（末次提交 2026-04-22T04:27:41Z），原文 sha256 `0aacd119c70b57144e7358c5829061a0d25a734ea29afb668392861250c9e42f`。采用其 Gotchas 中「相似候选不等于满足条件或已经验证」；没有搬厂商独占与禁止换源、强制子代理和模型、以 numResults 冒充审过的来源数。
+- **S1** `exa-labs/agent-skills@aa6d5e6f7315b215c20bf15930367d61f86cc268`，`skills/build-with-exa/references/search.md`（末次提交 2026-10-02T02:21:12Z），原文 sha256 `150606d9b144863ea8b780fa06bc0f491a29b783f5869451901af50e4f553a7a`。历史取材为字段层级、无内容时的默认、内容模式以及缓存和历史条件；精简后现役保留按缺口检索、按工具定义选用入口及逐 URL 核原文，未搬参数大表、全产品路由、固定条数和强制用户批准过滤。原取材细节可退役，仍作来源溯源。
+- **S2** 同一仓库与提交，`skills/build-with-exa/references/contents.md`（末次提交 2026-10-14T07:37:13Z），原文 sha256 `08bfdf43c5a2b3652223985aa4738a36714336fac633374aa950c5daa64db5f4`。历史取材为顶层提取与新鲜度、只选一种模式、逐 URL 的 statuses；精简后现役改为按原文与来源逐项核对，未搬 SDK 和重复的默认模式。原 S1 与 S2 默认模式冲突，现按事实所需选择，不强定默认。
+- **S3** `keenableai/keenable-hermes-plugin@99ddccbd5ba37f3dc3f7b8c8bf24bed01ddf5ac7`，`skills/keenable-search/SKILL.md`（末次提交 2026-10-25T06:38:10Z），原文 sha256 `8dd37283380f7335d03017385f5d8eb9aa43be06c580d32e02f5681b8cb4c363`。现役保留检索入口选择、定向检索、原文与日期核对及 401/429 处置等通用方法；原精确引文深读、prompt 定向等细腻分为历史取材。没有搬匿名降级、摘要足够即定论、固定数量、客户端传输和参数表。
+- **S4** 同一仓库与提交，`skills/keenable-research/SKILL.md`（末次提交 2026-10-25T06:38:10Z），原文 sha256 `3169a23e86ed0c167814dff0b8f850a092e5dde9eb7af7bf93dea5ec6d5dbc9e`。历史取材为已答、冲突、未答三种状态与只补缺口；精简后现役以“关键冲突交叉核实、证据充分或无法推进就停”表达，不再逐项列出三种状态与限流循环。未搬固定 3–6 题、只跟进一次、固定轮数或并发要求。
+- **S5** `exa-labs/exa-mcp-server@55cc85c7305117aea538ea0b9dc7d19523be0c6a`，`skills/search/SKILL.md`（末次提交 2026-04-22T04:27:41Z），原文 sha256 `0aacd119c70b57144e7358c5829061a0d25a734ea29afb668392861250c9e42f`。历史取材为其 Gotchas 的“候选不等于验证”；精简后现役保留逐 URL 核目标、版本、正文和日期及关键冲突交叉核实，未见“候选不等于验证”原句，标为历史取材、待核或可退役。没有搬厂商独占与禁止换源、强制子代理和模型、以 numResults 冒充审过的来源数。
 
 S1–S5 的许可都是 MIT，版权行分别为：S1 与 S2 `Copyright (c) 2026 Exa Labs, Inc.`，S5 `Copyright (c) 2025 Exa Labs`，S3 与 S4 `Copyright (c) 2026 Keenable`。这些版权行连同 OpenMinis、Matt Pocock 和 Jesse Vincent 的共六条不同版权行，合并在 `skills/luca-core/LICENSE.mit-sources.txt` 里随包分发，不能只留来源链接；旧 retrieval 附件哈希 `4053fcd4931d9730ca91f63deabb58e69c8c7a2aee6b058cfc2d32371712ce01` 只作历史取证。
 
@@ -83,7 +83,7 @@ S1–S5 的许可都是 MIT，版权行分别为：S1 与 S2 `Copyright (c) 2026
 
 ### 审查取材
 
-**anthropics/knowledge-work-plugins@`d3ee81913e5e179273313345847a2a4f42449bd2`**（2026-09-11）：`engineering/skills/code-review/SKILL.md` → `skills/luca-core/references/code-review.md`。精选改写了上游的四维清单和输出要素；架构维、依赖纪律、结构整改和诚实与分歧是自撰或扩写的；GitHub 长版没有整体采用。2026-11-12 起通用检查面改为指向 Google 代码审查指南，四维清单正文只剩〈代码双轴与 CI〉中“安全、性能、正确性和可维护性的覆盖仍要做”一句。许可 Apache-2.0，原字节现统一随包为 `skills/luca-core/LICENSE.apache-2.0.txt`（11607 B，sha256 `a6946284993aeec75c7d75906064b66210c46051e562077efb30eb6dcfe72e26`）。2026-11-18（UTC+8）匿名读取该固定提交根 LICENSE，与原 `LICENSE.code-review.txt` 逐字节相等：前11358 B 是既有 Apache 全文，后249 B 附文也来自上游；附文含义未作法律判断，完整保留，不视为本地污染删除。其余 Apache 来源共用前11358 B 条款；合并不改变取材、修改声明或分发边界。
+**anthropics/knowledge-work-plugins@`d3ee81913e5e179273313345847a2a4f42449bd2`**（2026-09-11）：`engineering/skills/code-review/SKILL.md` → `skills/luca-core/references/code-review.md`（历史来源）。历史精选改写了上游的四维清单和输出要素；架构维、依赖纪律、结构整改和诚实与分歧是自撰或扩写的；GitHub 长版没有整体采用。现役精简后已删 Google 代码审查指南引用和四维清单，改为〈代码双轴与 CI〉的双轴核验与〈本机判据〉的测试、异常与回退、结构依赖和分歧判据；该历史取材细节可退役，仅保留来源与许可。许可 Apache-2.0，原字节现统一随包为 `skills/luca-core/LICENSE.apache-2.0.txt`（11607 B，sha256 `a6946284993aeec75c7d75906064b66210c46051e562077efb30eb6dcfe72e26`）。2026-11-18（UTC+8）匿名读取该固定提交根 LICENSE，与原 `LICENSE.code-review.txt` 逐字节相等：前11358 B 是既有 Apache 全文，后249 B 附文也来自上游；附文含义未作法律判断，完整保留，不视为本地污染删除。其余 Apache 来源共用前11358 B 条款；合并不改变取材、修改声明或分发边界。
 
 - 2026-10-16 许可补证：从旧私有 `LucaLin233/Agent` 的 `ee75bb6` 取回原 `code-review` 市场发布物，1302 B，sha256 `3612de8f2c897f98ad20a46f5e0c9f8c6f160873b1e7f44def0bb2ff96ee3451`。实际吸收的四维清单原文 649 B，sha256 `adac810be9904bfb1e479b5bfc547b475ce4f6abab0e7ab3a3952090182bd6b5`，与[固定上游提交的同一段](https://github.com/anthropics/knowledge-work-plugins/blob/d3ee81913e5e179273313345847a2a4f42449bd2/engineering/skills/code-review/SKILL.md)逐字节相等。该提交的[完整 LICENSE](https://github.com/anthropics/knowledge-work-plugins/blob/d3ee81913e5e179273313345847a2a4f42449bd2/LICENSE) 为 Apache-2.0；目标提交根目录的 NOTICE 实读为 404。
 - 这次补证只覆盖当前采用片段的可追溯许可；原市场整包的许可仍未决，不声称已核。
@@ -92,18 +92,18 @@ S1–S5 的许可都是 MIT，版权行分别为：S1 与 S2 `Copyright (c) 2026
 
 **mattpocock/skills（2026-10 固定提交，见〈共用上游〉）**：
 
-- `skills/productivity/grilling/SKILL.md` → `skills/luca-core/references/review.md`〔分支 review〕〈输出〉：只吸收提问按依赖分层。
-- `skills/engineering/tdd/SKILL.md` → `skills/luca-core/references/code-review.md`〈本机判据〉“测试”项：只吸收期望值须有独立来源的判据。
+- `skills/productivity/grilling/SKILL.md` → `skills/luca-core/references/review.md`〔分支 review〕〈输出〉：原取材为提问按依赖分层；现役〈输出〉已精简为发现分级、最小改法与复审要求，未见对应“按依赖分层”表述，标记为历史取材、待核或可退役。
+- `skills/engineering/tdd/SKILL.md` → `skills/luca-core/references/code-review.md`〈本机判据〉：只吸收期望值须有独立来源的判据；精简后现役以“从需求、独立样例或参考实现得出预期，按被测算法自证视为缺口”保留。
 - 未采纳 design tree 全量穷举、自动派子代理和强制 TDD。
 
 **mattpocock/skills（2026-11 固定提交，见〈共用上游〉）**（均进 `skills/luca-core/references/code-review.md`）：
 
-- `skills/engineering/code-review/SKILL.md`：用于现役〈代码双轴与 CI〉的比照；通用检查面以现役文件为准，历史取材记录不充当现行规范。
+- `skills/engineering/code-review/SKILL.md`：历史用于〈代码双轴与 CI〉的比照；现役通用检查面以当前文件为准，历史取材记录不充当现行规范。
 - `skills/engineering/codebase-design/{SKILL.md,DEEPENING.md,DESIGN-IT-TWICE.md}`：只吸收删除抽象后核对复杂度去向和调用方负担的判据。
-- `skills/engineering/improve-codebase-architecture/{SKILL.md,HTML-REPORT.md}`：只吸收架构健康评估先按用户痛点和近期高频变更圈定热点的判据。
-- `skills/engineering/domain-modeling/{SKILL.md,DOMAIN-MODELING-FORMAT.md,DOMAIN-MODELING-FORMAT-EXAMPLES.md}`：历史登记的取材路径；与现役文本的对应关系待验证，补齐前不得据此声称已核清取材边界或删除相关来源通知。
+- `skills/engineering/improve-codebase-architecture/{SKILL.md,HTML-REPORT.md}`：历史取材为架构健康评估先按用户痛点和近期高频变更圈定热点；精简后现役〈本机判据〉已无热点评估表述，标为历史取材、待核或可退役。
+- `skills/engineering/domain-modeling/{SKILL.md,DOMAIN-MODELING-FORMAT.md,DOMAIN-MODELING-FORMAT-EXAMPLES.md}`：历史登记的取材路径，现役文本已精简为〈本机判据〉的结构与依赖判据；对应关系待进一步核清，补齐前不得据此声称已核清取材边界或删除相关来源通知。
 
-**obra/superpowers（共用固定提交，见〈共用上游〉）**：`skills/requesting-code-review/SKILL.md`、`skills/receiving-code-review/SKILL.md`、`skills/verification-before-completion/SKILL.md` → `skills/luca-core/references/code-review.md`。只吸收采纳反馈前先核对当前调用方、平台和既有设计理由，以及没有消费者就不扩项的判据。
+**obra/superpowers（共用固定提交，见〈共用上游〉）**：`skills/requesting-code-review/SKILL.md`、`skills/receiving-code-review/SKILL.md`、`skills/verification-before-completion/SKILL.md` → `skills/luca-core/references/code-review.md`。历史取材为采纳反馈前核对调用方、平台和既设计理由及无消费者不扩项；精简后现役保留〈本机判据〉的按事实处理分歧与核对作者验证范围，未见原精确表述，标记为历史取材、待核或可退役。
 
 ## luca-agent
 
@@ -111,19 +111,19 @@ S1–S5 的许可都是 MIT，版权行分别为：S1 与 S2 `Copyright (c) 2026
 
 **openai/skills@`49f948faa9258a0c61caceaf225e179651397431`**（提交时间 2026-06-24T02:36:12Z；2026-11-05 经公开 API 确认可取）：取自 `skills/.system/skill-creator/`，许可 Apache-2.0，许可原字节随包为 `skills/luca-core/LICENSE.apache-2.0.txt`（校验器仍随 luca-core）。
 
-- 2026-11-12 起，`skills/luca-agent/references/agent-document-writing.md`〔分支 skill-authoring〕 的通用自由度、资源分工、目录结构和评测方法改为指向 Anthropic 技能编写最佳实践、Agent Skills 规范和 anthropics/skills 的 skill-creator；分支保留本端受管范围、校验器边界，以及按实际行为影响做最小对照、优先旧版基线和遵守同步分级的约定，不整段吸收上游评测流程。
+- `skills/luca-agent/references/agent-document-writing.md`〔分支 skill-authoring〕 现役内容为：目录与 name 一致、description 触发与排除、入口按动作加载、包内相对路径与跨包入口、核引用与登记许可、quick_validate 静态校验及行为对照。原通用自由度、资源分工与评测方法的细分表述已删减，标为历史取材；分支仍保留本端受管范围、校验器边界和最小对照约定，不整段吸收上游评测流程。
 - 校验器 `skills/luca-core/scripts/quick_validate.py` 源自上游的 `quick_validate.py`，已在本地修改。
 - 校验器保留 Apache-2.0 修改声明。已去掉 Codex 专用件，初始化器已退役。
 - 已知缺口：历史上端侧退役的未闭合记录没有补证，不能视为已完成。
 
 **mattpocock/skills（writing-for-agents 固定提交，见〈共用上游〉）**（直接取自上游 GitHub，不经市场）：`skills/productivity/writing-for-agents/SKILL.md`（该文件 sha256 `551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a`）→ `skills/luca-agent/references/agent-document-writing.md`〔分支 agent-document-writing〕，是中文适配改写，没有作为独立技能入库。上游事实取自 2026-10-07 的核对记录，补登记时没有重新取上游。
 
-- 未移植 `SKILL-MECHANICS.md` 的宿主专属调用机制（如 `disable-model-invocation`），不默认采用按调用拆分或 router skill 改造；不据此排除本端已有的真实分支最小路由。环境缓存保留查询代价高的受控例外；no-op 判据不采用单次无差异即删除，必要安全边界仍保留。
+- 未移植 `SKILL-MECHANICS.md` 的宿主专属调用机制（如 `disable-model-invocation`），不默认采用按调用拆分或 router skill 改造；不据此排除本端已有的真实分支最小路由。历史环境缓存与 no-op 删减判据在现役书写分支已无对应表述，标为历史取材、可退役；必要安全边界仍保留。
 - 未采纳 leading words：中文锚词没有本端证据，不推广「一词代替多句」。
 - 未把 negation 当作普遍定律，不据此改写现行的禁令式表述。
 - 「按序列拆分」只作启发式，不授予派发权限，派发仍按各入口和子代理的规则。
 
-**OpenMinis/MinisSkills（共用固定提交，见〈共用上游〉）**：`evidence-chain-builder/SKILL.md` → `skills/luca-core/references/review.md`〔分支 review〕〈审查〉中事实核证按命题逐项进行的一段；不采用其打分脚本和二分标签门禁。许可依据根 `LICENSE`（MIT），现随包通知合并为 `LICENSE.mit-sources.txt`。
+**OpenMinis/MinisSkills（共用固定提交，见〈共用上游〉）**：`evidence-chain-builder/SKILL.md` → `skills/luca-core/references/review.md`〔分支 review〕〈审查〉。历史取材为事实核证按命题逐项进行；现役已概括为“逐项对照需求、规范、原文或差分”，对应关系待核或可退役；不采用其打分脚本和二分标签门禁。许可依据根 `LICENSE`（MIT），现随包通知合并为 `LICENSE.mit-sources.txt`。
 
 ### 运行端适配
 
@@ -143,7 +143,7 @@ S1–S5 的许可都是 MIT，版权行分别为：S1 与 S2 `Copyright (c) 2026
 
 ### 记忆资源（原 luno-memory，#43 并入）
 
-**mattpocock/skills（2026-10 固定提交，见〈共用上游〉）**：`skills/engineering/retro/SKILL.md` → `skills/luca-agent/references/memory-common.md`〔分支 correction〕 的固化落点条款，即机械可判定的编码规范违规，先核对既有检查是否实际接通。不采用「没有护栏即缺陷」，也不无条件新建检查器或门禁。
+**mattpocock/skills（2026-10 固定提交，见〈共用上游〉）**：`skills/engineering/retro/SKILL.md` → `skills/luca-agent/references/memory-common.md`〔分支 correction〕。历史取材为机械可判定的编码规范违规先核既有检查是否接通；精简后现役概括为“事故核因果及现有入口是否执行，再决定是否提出修订”。不采用“没有护栏即缺陷”，也不无条件新建检查器或门禁。
 
 memory-common.md 承接跨端共同义务；minis-memory.md 承接 Minis 文件入口、容量/注入与下次写入复核。共同义务未移入 Minis 专属分支。原 luno-memory 的 Matt Pocock MIT 全文移到平台根并继续随包分发。受管技能部署与回读按 `skills/luca-agent/references/sync.md`〔分支 sync-workflow〕执行。
 
@@ -169,11 +169,11 @@ memory-common.md 承接跨端共同义务；minis-memory.md 承接 Minis 文件�
 
 ### 代码实施（原 luno-authoring 的 coding 分支）
 
-**mattpocock/skills（2026-11 固定提交，见〈共用上游〉）**（2026-11-06 核对）：`skills/engineering/tdd/SKILL.md`、`skills/engineering/implement/SKILL.md`。只吸收〈动手前〉的「沿用领域词表与 ADR 的词汇」「按纵切片而非横向分层推进」，〈改动〉的「不为未出现的用法做投机扩展」，以及 implement 的「收尾时再跑一次完整检查」。
+**mattpocock/skills（2026-11 固定提交，见〈共用上游〉）**（2026-11-06 核对）：`skills/engineering/tdd/SKILL.md`、`skills/engineering/implement/SKILL.md` → `references/coding.md`。历史取材含术语与 ADR、按纵切片推进、不为未出现用法做投机扩展和收尾完整检查；精简后现役保留于〈代码改动〉的沿领域词表、按行为贯通各层、抽象须有依据、最后跑完检查及提交前核差分。原小节名已并入〈代码改动〉。
 
-**mattpocock/skills（2026-10 固定提交，见〈共用上游〉）**：`skills/engineering/diagnosing-bugs/SKILL.md`、`skills/engineering/to-tickets/SKILL.md`。改写进〈修正与重构〉（复现入口必须对应同一症状、实跑记录、随机故障的命中率、正确的接缝）和〈动手前〉（按行为切片，机械性宽重构的 expand–contract 例外）。
+**mattpocock/skills（2026-10 固定提交，见〈共用上游〉）**：`skills/engineering/diagnosing-bugs/SKILL.md`、`skills/engineering/to-tickets/SKILL.md`。历史改写进复现、诊断与切片条款；精简后现役保留于 `references/coding.md`〈代码改动〉（先复现同一症状、实跑记录、随机故障命中率、行为贯通与分批迁移）；原〔修正与重构〕〔动手前〕小节名及 expand–contract 表述已删减，标为历史或可退役。
 
-**自有部分**：〈动手前〉的可判定验收及「定位约定 → 定验收 → 行为切片」自定；2026-11-06 重写时的最小改动、沿用风格、孤儿清理、不可能情形须证据、宽重构例外均非上述两上游。上游为英文，按句自查未发现同形句，不作更强断言。
+**自有部分**：现役〈代码改动〉的可判定验收与先查约定、沿用风格、清本次引入的孤儿、只凭证据排除不可达状态均非上述两上游；历史〔动手前〕小节名与宽重构例外在精简中已删减或合并，标为历史。上游为英文，按句自查未发现同形句，不作更强断言。
 
 原吸收来源已移除，见〈已移除与退役的来源〉。
 
