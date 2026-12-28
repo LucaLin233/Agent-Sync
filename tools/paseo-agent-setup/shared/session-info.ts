@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { defineRpc } from "@getpaseo/plugin";
 
-export const promptMatch = z.enum(["exact", "trimmed", "older", "mismatch", "missing", "unverified"]);
+export const promptMatch = z.enum(["exact", "trimmed", "older", "mismatch", "pending", "missing", "unverified"]);
 export type PromptMatch = z.infer<typeof promptMatch>;
 
 /** Profile 只与当前部署声明包装比较；历史仅用于持久化会话，旧 Profile 仍按 mismatch。 */
@@ -99,7 +99,7 @@ export const sessionInfoSchema = z.object({
     error: z.string().nullable(),
     appendSystemPrompt: promptSummary,
     mcp: z.object({
-      /** 旧 mcp.enabled 仅兼容配置；0.22.4 当前 provider 是否加载 MCP 不由此证明。 */
+      /** 旧 mcp.enabled 仅兼容配置；当前公共 API 不证明当前 provider 是否加载 MCP。 */
       enabled: z.boolean().nullable(),
       injectIntoAgents: z.boolean().nullable(),
       note: z.string(),

@@ -197,7 +197,7 @@ function sampleInfo(overrides = {}) {
     daemon: {
       ok: true, error: null,
       appendSystemPrompt: { present: true, length: 12, sha256: "def" },
-      mcp: { enabled: true, injectIntoAgents: true, note: "旧 mcp.enabled 仅作兼容配置；不据此证明第三方 MCP 已加载。" },
+      mcp: { enabled: true, injectIntoAgents: true, note: "旧 mcp.enabled 仅作兼容配置；当前公共 API 不据此证明第三方 MCP 已加载。" },
       tools: { enabled: true, groups: { orchestration: true, browser: true } },
       providerToolPolicy: { provider: "codex-cchp", declared: true, enabled: true, disabledTools: ["shell"], note: "来自 provider 配置的 paseoTools 策略。" },
       openingCapabilities: { status: "captured", capturedAt: "2026-12-27T11:59:00.000Z", provider: "codex-cchp", workspaceId: "wks_1",
@@ -2080,5 +2080,49 @@ test("会话信息区分未捕获和持久化不匹配", async (t) => {
     async () => sampleInfo({ roleCheck: { source: "new-workspace", creation: "matched", persisted: "mismatch" } }));
   const text = textOf(renderer.root);
   assert.match(text, /新工作区.*工作区提交未捕获.*会话创建匹配.*持久化不一致/);
+  await act(async () => renderer.unmount());
+});
+
+test("切换后首条消息前显示待核验而非缺失，真实缺失仍提示未识别", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const props = {
+    ...DEFAULT_PROPS, params: { agentId: "agent_1" }, revision: 1,
+    tab: { id: "tab_1", state: undefined, setState() {}, setModified() {}, setTitle() {} },
+  };
+  const base = sampleInfo();
+  const pendingInfo = {
+    ...base,
+    agent: { ...base.agent, persistedSystemPrompt: { present: false, length: 0, sha256: null, roleName: null } },
+    prompt: {
+      ...base.prompt, declaredRole: null, roleKey: null, roleName: null,
+      roleMatch: "pending", sourceForm: "unknown", roleMatchSource: "none",
+      profile: null, note: "当前会话尚未写入持久化记录，待首条消息后核验角色提示词。",
+    },
+    roleCheck: { source: "switch", creation: "matched", persisted: "pending" },
+  };
+  let { renderer, act } = await mountPanel(module.SessionInfoNativePanel, props, async () => pendingInfo);
+  let text = textOf(renderer.root);
+  assert.ok(text.includes("待首条消息验证"), "正文不误报未识别到受管角色\n" + text);
+  assert.ok(text.includes("待核验"), "概览徽标显示待核验");
+  assert.match(text, /跨网关切换 · 切换前匹配 · 持久化待核验/);
+  assert.equal(text.includes("未识别到受管角色"), false);
+  assert.equal(text.includes("缺少正文"), false);
+  await act(async () => renderer.unmount());
+
+  const missingInfo = {
+    ...base,
+    agent: { ...base.agent, persistedSystemPrompt: { present: false, length: 0, sha256: null, roleName: null } },
+    prompt: {
+      ...base.prompt, declaredRole: null, roleKey: null, roleName: null,
+      roleMatch: "missing", sourceForm: "unknown", roleMatchSource: "none",
+      profile: null, note: "当前会话未保存角色提示词。",
+    },
+    roleCheck: { source: "switch", creation: "matched", persisted: "missing" },
+  };
+  ({ renderer, act } = await mountPanel(module.SessionInfoNativePanel, props, async () => missingInfo));
+  text = textOf(renderer.root);
+  assert.ok(text.includes("未识别到受管角色"));
+  assert.ok(text.includes("未找到") || text.includes("缺少正文"));
+  assert.match(text, /持久化缺少正文/);
   await act(async () => renderer.unmount());
 });

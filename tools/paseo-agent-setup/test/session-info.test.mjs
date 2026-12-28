@@ -207,6 +207,17 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   assert.equal(info.prompt.roleMatch, "missing");
   assert.equal(info.prompt.note, "当前会话未保存角色提示词。");
 
+  // 尚无 persistence（如无项目 Codex 切换后、首条消息前）：待验证而非缺失。
+  const savedPersistence = originalAgent.persistence;
+  originalAgent.persistence = null;
+  info = await collectSessionInfo(base, "agent_1", context(root));
+  assert.equal(info.prompt.ok, true);
+  assert.equal(info.prompt.roleMatch, "pending");
+  assert.equal(info.prompt.note, "当前会话尚未写入持久化记录，待首条消息后核验角色提示词。");
+  assert.equal(info.agent.persistedSystemPrompt.present, false);
+  assert.equal(sessionInfoSchema.safeParse(info).success, true);
+  originalAgent.persistence = savedPersistence;
+
   // 声明检测副本先去前导空白；全文仍保持原内容，仅判为 trimmed。
   originalAgent.persistence.metadata.systemPrompt = `\n  \n受管会话角色：编码实施。\n\n${bodies.implement}`;
   info = await collectSessionInfo(base, "agent_1", context(root));
@@ -513,8 +524,14 @@ test("SI-05 工具策略与打开能力：paseoTools、五个能力字段与旧 
   assert.equal(info.daemon.openingCapabilities.workspaceId, "wks_1");
   assert.ok(info.daemon.openingCapabilities.capturedAt);
   assert.match(info.daemon.mcp.note, /旧 mcp.enabled 仅作兼容配置/);
+  assert.match(info.daemon.mcp.note, /当前公共 API/);
+  assert.doesNotMatch(info.daemon.mcp.note, /0\.22\.4/);
   assert.equal(info.daemon.tools.groups.browser, true, "browserTools 兼容映射为配置声明");
   assert.match(info.mcp.declared.note, /不证明.*加载/);
+  assert.match(info.mcp.declared.note, /当前公共 API/);
+  assert.doesNotMatch(info.mcp.declared.note, /0\.22\.4/);
+  assert.match(info.daemon.note, /当前公共 API 不证明已进入当前会话/);
+  assert.doesNotMatch(info.daemon.note, /0\.22\.4/);
   assert.equal(sessionInfoSchema.safeParse(info).success, true);
 
   // Opening capabilities are not fabricated when there is no capture.

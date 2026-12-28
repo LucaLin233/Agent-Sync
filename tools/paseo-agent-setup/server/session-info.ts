@@ -5,7 +5,7 @@
  *   配置声明：daemon config、受信 agent-setup 与本插件设置（可选技能目录声明只说明来源）；
  *   本插件贡献：agent.open.before 每次打开时实际追加的 appendSystemPrompt / MCP / tools 摘要；
  *   最终可核对结果：官方 SDK 快照（persisted systemPrompt、commands、provider catalog、capabilities）。
- * 0.22.4 公共 API 无法证明最终合成 prompt、daemon 私人追加实际注入、MCP 被 provider 加载、
+ * 当前公共 API 无法证明最终合成 prompt、daemon 私人追加实际注入、MCP 被 provider 加载、
  * 以及其它插件工具，因此这些项在输出与界面中明确标为配置声明或未验证。
  */
 import { createHash } from "node:crypto";
@@ -362,7 +362,7 @@ export function verifyWorkspaceProfile({ status }: ReturnType<typeof inspectWork
   throw new Error("角色正文与当前版本不一致，请核对受管 Profile 后重试（workspace_profile_mismatch）");
 }
 
-function comparePrompt(actual: string | null | undefined, expected: string): PromptMatch {
+function comparePrompt(actual: string | null | undefined, expected: string): "exact" | "trimmed" | "mismatch" | "missing" {
   if (!actual) return "missing";
   if (actual === expected) return "exact";
   if (actual.trim() === expected.trim()) return "trimmed";
@@ -429,7 +429,7 @@ function projectUrl(raw: string | null): SessionInfo["mcp"]["declared"]["servers
 }
 
 function emptyMcpConfigNote(): string {
-  return "旧 mcp.enabled 仅作兼容配置；0.22.4 公共 API 不据此证明第三方 MCP 已加载。";
+  return "旧 mcp.enabled 仅作兼容配置；当前公共 API 不据此证明第三方 MCP 已加载。";
 }
 
 // 0.22.4 插件连接未声明 projectless_workspaces，普通查询会对无项目会话返回 null。
@@ -569,7 +569,7 @@ export async function collectSessionInfo(
       model: profile.model,
       modeId: profile.modeId,
       // Profile 始终只与当前部署 wrapper 比较；历史证据只影响持久化会话。
-      match: profileResult === "older" ? "mismatch" : profileResult,
+      match: profileResult,
       systemPromptLength,
     };
   };
@@ -607,11 +607,14 @@ export async function collectSessionInfo(
     }
     promptNote = "未配置受管检出，无法确认角色提示词是否与当前部署一致。";
   } else if (persistedPrompt === null || persistedPrompt.length === 0) {
+    // 无项目 Codex 等提供方在切换后可能尚未写入 persistence；
+    // 与“已写入持久化但缺少角色提示词”的真实缺失分开，后续刷新按当前快照重新核验。
+    const hasPersistence = agentSnapshot?.persistence !== null && agentSnapshot?.persistence !== undefined;
     promptOk = true;
-    roleMatch = "missing";
+    roleMatch = hasPersistence ? "missing" : "pending";
     sourceForm = "unknown";
     roleMatchSource = "none";
-    promptNote = "当前会话未保存角色提示词。";
+    promptNote = hasPersistence ? "当前会话未保存角色提示词。" : "当前会话尚未写入持久化记录，待首条消息后核验角色提示词。";
   } else if (wrapper?.kind === "known") {
     roleKey = wrapper.roleKey;
     roleName = wrapper.roleName;
@@ -950,7 +953,7 @@ export async function collectSessionInfo(
       id: p.id, name: p.name, provider: p.provider, model: p.model, modeId: p.modeId,
       systemPromptLength: p.prompt === null ? null : p.prompt.length,
     })),
-    note: "来自 paseo.config.get() 的配置投影；只列声明与长度，不含 env 值。0.22.4 公共 API 不证明已进入当前会话。",
+    note: "来自 paseo.config.get() 的配置投影；只列声明与长度，不含 env 值。当前公共 API 不证明已进入当前会话。",
   };
 
   // 技能声明（复用导入边界）与实时命令/技能
@@ -1067,8 +1070,8 @@ export async function collectSessionInfo(
             url: projectUrl(server.url),
           })),
           note: settingsState.error
-            ? "来自受信 agent-setup.json 与上一有效已保存设置（最近一次读取或更新未生效，沿用上一有效快照）；只表示本插件声明，0.22.4 公共 API 不证明提供方已接受并加载。"
-            : "来自受信 agent-setup.json 与已保存设置；只表示本插件声明，0.22.4 公共 API 不证明提供方已接受并加载。",
+            ? "来自受信 agent-setup.json 与上一有效已保存设置（最近一次读取或更新未生效，沿用上一有效快照）；只表示本插件声明，当前公共 API 不证明提供方已接受并加载。"
+            : "来自受信 agent-setup.json 与已保存设置；只表示本插件声明，当前公共 API 不证明提供方已接受并加载。",
         };
   const mcp = {
     declared,

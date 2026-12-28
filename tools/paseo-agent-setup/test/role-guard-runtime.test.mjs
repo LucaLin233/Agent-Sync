@@ -11,7 +11,7 @@ const { wrapperPrompt } = await import("../server/roles.ts");
 const { sessionInfoSchema } = await import("../shared/session-info.ts");
 const store = resolveSettingsStore();
 
-test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
+test("0.23.0 Hook 校验、设置热更新和并发首会话持久化核对", {
   skip: !store && "缺少本地 Paseo 运行时",
 }, async (t) => {
   const { PluginHookHandlers } = await import(join(store, "../../lifecycle/index.js"));
@@ -98,7 +98,7 @@ test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
   for (const id of ["agent-one", "agent-two"]) {
     const metadata = { paseoAgentSetupDraft: "new-workspace:" + id };
     await submit({ config: { ...config, systemPrompt: prompt }, metadata, clientMessageId: id + ":initial-message" });
-    // 0.22.4 启动首个会话时沿用原 agent 请求，不能依赖工作区 hook 的返回值。
+    // 0.23.0 启动首个会话时沿用原 agent 请求，不能依赖工作区 hook 的返回值。
     const accepted = await create(metadata, prompt);
     await open(id, accepted.metadata);
     agents.push({ id, provider, cwd: dir, workspaceId: "wks_test", parentAgentId: null,
@@ -125,13 +125,53 @@ test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
       persisted: mismatch ? "mismatch" : "matched",
     });
   }
+  // 普通创建后有限回读结束时仍无 persistence 时保持待核验；首条消息落盘后刷新应重算为匹配，
+  // 且不能丢失创建阶段的 source/workspace/creation 证据，也不能一直卡在 pending。
+  const delayedId = "agent-delayed";
+  const delayedMetadata = { paseoAgentSetupDraft: "new-workspace:delayed-msg" };
+  await submit({ config: { ...config, systemPrompt: prompt }, metadata: delayedMetadata,
+    clientMessageId: delayedId + ":initial-message" });
+  const delayedAccepted = await create(delayedMetadata, prompt);
+  await open(delayedId, delayedAccepted.metadata);
+  const delayed = { id: delayedId, provider, cwd: dir, workspaceId: "wks_test", parentAgentId: null,
+    background: false, metadata: delayedAccepted.metadata, status: "idle", capabilities: {},
+    persistence: null };
+  const delayedPaseo = {
+    agents: { ref: (id) => {
+      assert.equal(id, delayedId);
+      return { refresh: async () => ({ agent: delayed }), commands: async () => ({ commands: [] }) };
+    } },
+    config: { get: async () => ({ config: {} }) },
+    providers: { snapshot: async () => ({ entries: [] }) },
+  };
+  await invoke("agent.create.after", { agent: delayed }, delayedPaseo);
+  const delayedPending = await handlers.get("session-info")({ agentId: delayedId }, { paseo: delayedPaseo });
+  assert.deepEqual(sessionInfoSchema.parse(delayedPending).roleCheck, {
+    source: "new-workspace", workspace: "matched", creation: "matched", persisted: "pending",
+  });
+  assert.equal(delayedPending.prompt.roleMatch, "pending");
+  delayed.persistence = { metadata: { systemPrompt: prompt } };
+  const delayedMatched = await handlers.get("session-info")({ agentId: delayedId }, { paseo: delayedPaseo });
+  assert.deepEqual(sessionInfoSchema.parse(delayedMatched).roleCheck, {
+    source: "new-workspace", workspace: "matched", creation: "matched", persisted: "matched",
+  });
+  assert.equal(delayedMatched.prompt.roleMatch, "exact");
+  delayed.persistence = { metadata: { systemPrompt: "" } };
+  const delayedMissing = await handlers.get("session-info")({ agentId: delayedId }, { paseo: delayedPaseo });
+  assert.deepEqual(sessionInfoSchema.parse(delayedMissing).roleCheck, {
+    source: "new-workspace", workspace: "matched", creation: "matched", persisted: "missing",
+  });
+  assert.equal(delayedMissing.prompt.roleMatch, "missing");
+
   const { AgentManager } = await import(join(store, "../../../agent/agent-manager.js"));
   for (const target of providers.slice(2)) {
     const id = "switch-" + target;
     const metadata = (await create(marked, prompt)).metadata;
     const snapshot = { id, provider, metadata, workspaceId: "wks_test", status: "idle",
-      capabilities: {}, persistence: { metadata: { systemPrompt: prompt } } };
-    // 0.22.4 插件连接看不到无项目会话的普通快照。只让第二组通过备用接口取得快照。
+      capabilities: {}, persistence: { metadata: { systemPrompt: prompt } },
+      config: { provider, cwd: dir, systemPrompt: prompt }, labels: {}, background: false,
+      pendingPermissions: new Set() };
+    // 0.23.0 现场对无项目会话的普通查询仍可能返回空；保留走时间线附带快照的回归分支。
     const projectless = target === "claude-cch";
     let pages = 0;
     const paseo = {
@@ -158,15 +198,20 @@ test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
       /workspace_profile_expired/);
     await assert.rejects(open("other", metadata, { provider: target }, paseo), /workspace_profile_expired/);
     // 执行宿主的实际切换函数，隔离历史、网络和模型调用。目标配置由宿主生成。
+    let persistedOnLaunch = false;
     const manager = Object.assign(Object.create(AgentManager.prototype), {
       paseoToolPolicies: new Map(),
+      providerSwitchReservations: new Set(),
+      runs: { hasRun: () => false },
+      agents: new Map([[id, snapshot]]),
       assertAcceptingAgentRegistrations() {}, reconcilePendingProviderSwitchUnlocked() {},
-      ensureSourceAgentReadyForSwitch: () => ({ ...snapshot, labels: {}, background: false, cwd: dir, config: { systemPrompt: prompt } }),
+      ensureSourceAgentReadyForSwitch: () => ({ ...snapshot, labels: {}, background: false, cwd: dir,
+        config: { provider: snapshot.provider, cwd: dir, systemPrompt: prompt } }),
       resolveInitialPersistedTitle: () => null, requireEnabledProvider() {},
       requireAvailableClient: () => ({ createSession: async (config) => ({
         getRuntimeInfo: async () => ({}),
-        describePersistence: () => ({ provider: config.provider, sessionId: id,
-          metadata: { systemPrompt: config.systemPrompt } }),
+        describePersistence: () => persistedOnLaunch ? ({ provider: config.provider, sessionId: id,
+          metadata: { systemPrompt: config.systemPrompt } }) : null,
       }) }),
       prepareSessionConfig: (config) => ({ storedConfig: config, launchConfig: config }),
       buildLaunchContext: async (agentId, client, config, policy, env, opening) => {
@@ -187,10 +232,19 @@ test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
       },
     });
     const change = (toProvider) => manager.switchAgentProviderUnlocked(id, { toProvider, prompt: "test" }, () => {});
+    // 切换后未发首条消息时无 persistence：待首条消息验证，不能误报缺失。
     await change(target);
     assert.equal(snapshot.provider, target);
     assert.equal((await info()).roleCheck?.source, "switch");
+    assert.equal((await info()).roleCheck?.persisted, "pending");
+    const pending = await info();
+    assert.equal(pending.prompt.roleMatch, "pending");
+    assert.match(pending.prompt.note, /尚未写入持久化记录/);
+    // 首条消息落盘后刷新恢复匹配。
+    persistedOnLaunch = true;
+    snapshot.persistence = { provider: target, sessionId: id, metadata: { systemPrompt: prompt } };
     assert.equal((await info()).roleCheck?.persisted, "matched");
+    assert.equal((await info()).prompt.roleMatch, "exact");
     snapshot.persistence.metadata.systemPrompt = await readFile(join(checkout, "prompt/DISPATCH.md"), "utf8");
     assert.equal((await info()).roleCheck?.persisted, "mismatch", "不能将丢失角色声明的正文当作完整 Profile");
     const original = manager.requireAvailableClient;
@@ -204,8 +258,11 @@ test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
     snapshot.persistence.metadata.systemPrompt = "";
     assert.equal((await info()).roleCheck?.persisted, "missing");
     snapshot.persistence.metadata.systemPrompt = prompt;
+    persistedOnLaunch = false;
     await change(provider);
     assert.equal(snapshot.provider, provider);
+    assert.equal((await info()).roleCheck?.persisted, "pending", "反向切换首条消息前同样待核验");
+    snapshot.persistence = { provider, sessionId: id, metadata: { systemPrompt: prompt } };
     assert.equal((await info()).roleCheck?.persisted, "matched");
     for (const systemPrompt of [undefined, "custom", prompt]) {
       const config2 = { ...config, provider: target, systemPrompt };

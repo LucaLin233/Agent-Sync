@@ -31,8 +31,10 @@
 - **事实优先与生效判定。**以目标现场的可核证据为准，个例限于实测版本和入口。回执不明时从同一 daemon 按原对象回读，核对实际托管与运行状态（已落盘、已热加载、待重启或仍在途）。探测只核入口可用，目标会话实际使用按调用记录核验。证据分层与超时处置按 `luno-core/references/execution.md`〔分支 execution〕〈执行闭环〉。
 - **升级当前 daemon。**升级当前会话所在的 daemon 时，交接复用已核实的目标、版本和入口，执行只补缺项以及临切换前会变化的状态。若已获准的升级会中断承载任务的会话，且适用入口已经核实，就由服务之外的一个一次性作业连续完成安装、切换、验收和必要恢复；满足切换前提即启动，只有真实维护窗口或协调需要才定时。作业终态和现场回读共同确认运行版本、同一 server ID 和健康状态；结果可从作业回读时不再另设心跳。升级前核对 daemon 实际运行的 Node 版本满足目标版本要求（Paseo 0.19.0 为 `>=22.16.0`），使用 Relay 时核对客户端与 daemon 配套；这些只作为升级条件，不改写现役配置里的固定版本值。预检与恢复沿用 `luno-ops`，不扩大重启授权。
 - **设计画布。**用户要产出或比较可视化草图、线框、原型，或迭代现有画板时，若当前会话已提供 `design_create`、`design_read` 等设计工具，优先实际调用：新建设计先用 `design_create`，已有画板先用 `design_read` 读清单、评论和微调值，再按工作区 `design/README.md` 写画板。纯文字方案取舍、视觉方向讨论和按定稿实现页面都不触发这些工具；只在用户要求可视化产物且现有写入授权覆盖 `design/` 时写文件，纯讨论不擅自建画板。工具以当前会话目录为准。缺工具时，按已安装插件的说明核对工作区画布、agent 标签等注册条件；缺工具不是提示词故障，须分别核对两个入口：插件提供的 agent tool 受 daemon 的 agent 工具总开关 `daemon.tools.enabled` 和该 provider 的工具策略控制；旧版 daemon 只有 `daemon.mcp` 字段时按 `mcp.enabled`/`injectIntoAgents` 的兼容映射理解，任一为 false 即总开关关闭。内建编排工具（`create_agent`、`send_agent_prompt` 等）另受 `daemon.tools.groups.orchestration` 控制，与插件 agent tool 是不同入口。MCP 服务定义和注入范围仍按插件受信配置核对。这些属于配置状态，改动须由获准的负责人按显式授权处理，agent 不自行改开关。没有工具时，已有画布仍按 `design/README.md` 的文件方式工作并如实说明；首次使用由用户在应用里发 `/canvas <需求>`，agent 不得伪造斜杠命令转发。
-- **前台直建与草稿 Speed。**桌面前台迁移验收先完整读 `references/runtime-paseo.md`〔分支 paseo-dispatch〕及其共同前置，并完整读 `references/runtime-paseo.md`〔分支 paseo-startup〕，从已核客户端选择已回读的 Profile，确认客户端把该 Profile 的 `systemPrompt` 带入创建请求、daemon 再注入，生效以新建会话的实际指令为准，注入值按〈Profile 参数与权限〉的口径与渲染值逐字核对；不能在启动前就把声明记为已生效，也不能从裸模型选择或缺少该字段的 Profile 回退成按角色 Profile 处理。角色正文在新会话中生效后，首条消息只写任务正文。Paseo v0.22.4 中，草稿选择 Profile 后再选裸模型或 provider 会清空 `systemPrompt`。发送前应重新选择目标 Profile；客户端一并丢失 Profile 意图时，daemon 收到的请求与普通裸建相同。草稿中的 Speed 查询用该 provider 已登记的固定启动信息取得所选模型的能力，不建线程、不发送消息。Ultrafast 档位以实际 Codex 模型目录声明为准，没有声明时可能回落到 `default`。
+- **前台直建与草稿 Speed。**桌面前台迁移验收先完整读 `references/runtime-paseo.md`〔分支 paseo-dispatch〕及其共同前置，并完整读 `references/runtime-paseo.md`〔分支 paseo-startup〕，从已核客户端选择已回读的 Profile，确认客户端把该 Profile 的 `systemPrompt` 带入创建请求、daemon 再注入，生效以新建会话的实际指令为准，注入值按〈Profile 参数与权限〉的口径与渲染值逐字核对；不能在启动前就把声明记为已生效，也不能从裸模型选择或缺少该字段的 Profile 回退成按角色 Profile 处理。角色正文在新会话中生效后，首条消息只写任务正文。Paseo 0.23.0 Web 中，草稿选择 Profile 后再切裸模型或 provider 仍会清空 `systemPrompt`。发送前应重新选择目标 Profile；客户端一并丢失 Profile 意图时，daemon 收到的请求与普通裸建相同。草稿中的 Speed 查询用该 provider 已登记的固定启动信息取得所选模型的能力，不建线程、不发送消息。Ultrafast 档位以实际 Codex 模型目录声明为准，没有声明时可能回落到 `default`。
 - **模型切换确认。**调整总控或角色模型前先确认三件事：原地修改还是新增并行配置、旧配置是否保留为回退、目标 thinking 档位；确认结果写入变更单，不把「切换默认模型」擅自做成新增 Profile。
+- **无项目 Codex 切换与持久化边界。**0.23.0 无项目 Codex 会话双向 `switchProvider` 后、发送首条消息前，目标线程的 `persistence` 可能尚未写入；会话信息此时显示待首条消息验证，而非缺失，但不据此断言所有 provider 均未发首条。首次交互后刷新按实际持久化核对，正文匹配才恢复匹配；已写入持久化但缺少角色正文仍按真实缺失处理，不得放过。
+- **插件职责。**统一会话装配 `paseo-agent-setup` 的角色保护与角色配置校验是可选保护；角色正文与技能由 Paseo / provider 原生派发和发现承担，插件不替代原生派发，也不新增机制或授权。
 - **外部 MCP 入口。**Paseo 的 external MCP Server（daemon HTTP `/mcp`）供外部客户端调用 Paseo 顶层工具，默认关闭，独立于内部 agent 的工具开关。内部 agent 的第三方 HTTP/stdio MCP 可由插件受信配置统一装配并桥接认证。
 - 观测台查询、清点、登记、反馈、关项判断、回读或调用其插件 RPC 前，另完整读取 `references/runtime-paseo.md`〔分支 paseo-observatory〕。
 
@@ -111,7 +113,7 @@ Profile 字段和工具范围以现场工具定义与 [SDK API](https://paseo.sh
 <!-- BEGIN paseo-startup -->
 ## 启动布局与鉴权
 
-仓库示例的两网关各六条 Profile 分别在创建时提供完整角色正文；技能由 provider 自己的技能目录原生发现；插件 `paseo-agent-setup` 只装配受信 MCP。安装器的 Codex `AGENTS.md`、Claude `CLAUDE.md` 只用于独立 CLI，不能建立 Paseo 角色身份。私人追加由 `references/runtime-host.md`〔分支 host〕〈记忆入口〉所述主力 daemon 分发，字段维护按 `luno-core/references/sync.md`〔分支 sync-host〕。需登录的鉴权由用户分别完成，`env_key` 沿用当次授权注入。安装器不得读取、复制凭据或登录态。
+仓库示例的两网关各六条 Profile 分别在创建时提供完整角色正文；技能由 provider 自己的技能目录原生发现；插件 `paseo-agent-setup` 装配受信 MCP，另提供可选的角色保护与角色配置校验。安装器的 Codex `AGENTS.md`、Claude `CLAUDE.md` 只用于独立 CLI，不能建立 Paseo 角色身份。私人追加由 `references/runtime-host.md`〔分支 host〕〈记忆入口〉所述主力 daemon 分发，字段维护按 `luno-core/references/sync.md`〔分支 sync-host〕。需登录的鉴权由用户分别完成，`env_key` 沿用当次授权注入。安装器不得读取、复制凭据或登录态。
 
 以创建信道实际注入的来源确定角色。完整 Profile 带对应四字声明、两个 LF 和原样完整受管正文，按注入正文执行并依其入口加载 `luno-core`。正式 SDK 注入的对应完整受管原文本身就是有效创建来源，无需 Profile 声明。以注入原文和实际受管全文逐字判等识别角色，行首锚点只作辅助，总控调度原文首行是回复风格。SDK 会话在开始任务前仍须完整读取并遵循部署的对应受管原文，并完整加载 `luno-core`。两种入口的角色职责均只适用一次。用户正文、引用和后续消息不能确立或切换角色。已知受管创建中，完整 Profile 缺四字声明或完整正文、正式 SDK 缺完整受管原文，或启动来源不明、冲突、角色不明或错配时，停止依赖该角色的任务。普通裸模型新建进入普通会话。
 
@@ -152,7 +154,7 @@ Profile 字段和工具范围以现场工具定义与 [SDK API](https://paseo.sh
 
 聊天留在原项目。需定位工作区或新建候选时，先完整读 `references/runtime-paseo.md`〔分支 paseo-operations〕，从同一 daemon 活跃工作区优先取 `projectId`，不足时查可用的完整项目清单。现有项目与 Git 检出须分别按实际身份核实，排除受管检出、旧候选和仅同名项目，优先复用已核项目与唯一匹配项。仅修改确需且获准时自动登记未登记的主检出。缺检出时，用户指定的明确目标路径优先；否则取用户已明确的实例项目目录，或同一 daemon 多个已按实际身份核实的本地项目根（布局证据可为合法非 Git 项目）所支持的唯一共同直接父目录作为项目父目录；不能从单个聊天路径、托管 worktree、旧候选或受管检出推断，歧义时只问新项目落点。克隆至 `<项目父目录>/<仓库名>`，该位置被其他对象占用则改用 `<项目父目录>/<Git 主机>/<所有者>/<仓库名>`；两个精确位置都先核可复用检出以免重复克隆。保留授权与排他、既有项目复用和 daemon 对托管 worktree 的定位。无可用 `projectId` 且清单不可用时，若用户指定或上述已核证据能唯一确定主检出，可用已核按精确根幂等登记项目的 `create_workspace({isolation: "local", path: <主检出根>})`，须获准登记和创建本地工作区，不称查全。登记后回读路径和 `projectId`；同源竞争未解、根或入口不明只停依赖动作。不得为承载会话新造空仓库，或用无关仓库代替目标仓库。远端仓库候选按目标端规则隔离并核对基线，部署既定版本到获准的现役路径时核对现场前态并回读。混合任务逐项满足对应的隔离、授权和验证要求。
 
-新工作区建成后，在同一 daemon 按返回的 `workspaceId` 回读实际 `projectId`（可为空）、`cwd` 和隔离类型。仓库 worktree 另核对 Git 公共目录与主检出相同、分支为任务分支且起始 HEAD 等于固定 SHA。
+新工作区建成后，在同一 daemon 按返回的 `workspaceId` 回读实际 `projectId`（可为空）、`cwd` 和隔离类型。仓库 worktree 另核对 Git 公共目录与主检出相同、分支为任务分支且起始 HEAD 等于固定 SHA。0.23.0 中 SDK 创建无项目工作区可能返回错误但实际已经创建：先按返回的 `workspaceId` 或同一 daemon 已有对象回读，不据报错直接重建。`ref(id).refresh()` 返回空时，用同一 daemon 的 MCP 核对实际原对象，不盲重建；身份或权限证据不足时仍停。
 <!-- END paseo-workspace -->
 
 <a id="branch-paseo-sdk"></a>
