@@ -817,6 +817,10 @@ export async function collectSessionInfo(
     : captured.contextMatches ? "captured" : "stale_context";
 
   // 配置声明（白名单投影）
+  const defaultSystemPromptRaw = pickConfig(config, "defaultSystemPrompt");
+  const defaultSystemPrompt = configRes.ok && typeof defaultSystemPromptRaw === "boolean"
+    ? defaultSystemPromptRaw
+    : configRes.ok ? false : null;
   const appendRaw = pickConfig(config, "appendSystemPrompt");
   const daemonAppend = typeof appendRaw === "string" ? appendRaw : "";
   const mcpRaw = pickConfig(config, "mcp");
@@ -928,6 +932,7 @@ export async function collectSessionInfo(
   const daemon: SessionInfo["daemon"] = {
     ok: configRes.ok,
     error: configRes.ok ? null : "config_read_failed",
+    defaultSystemPrompt,
     appendSystemPrompt: summarizePrompt(daemonAppend),
     mcp: {
       enabled: mcpRaw && typeof mcpRaw === "object" && typeof (mcpRaw as Record<string, unknown>).enabled === "boolean"
@@ -953,7 +958,7 @@ export async function collectSessionInfo(
       id: p.id, name: p.name, provider: p.provider, model: p.model, modeId: p.modeId,
       systemPromptLength: p.prompt === null ? null : p.prompt.length,
     })),
-    note: "来自 paseo.config.get() 的配置投影；只列声明与长度，不含 env 值。当前公共 API 不证明已进入当前会话。",
+    note: "来自 paseo.config.get() 的配置投影；只列声明与长度，不含 env 值。官方默认提示词与私人追加独立，均只适用于该 daemon 的非内部交互式会话；当前公共 API 不证明已进入当前会话。",
   };
 
   // 技能声明（复用导入边界）与实时命令/技能

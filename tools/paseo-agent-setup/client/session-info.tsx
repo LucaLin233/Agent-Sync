@@ -678,7 +678,7 @@ function OverviewCard({
   onRefresh: () => void;
   showRefresh: boolean;
 }) {
-  const { agent, prompt } = info;
+  const { agent, prompt, daemon } = info;
   const roleValue = prompt.roleName
     ? prompt.roleName
     : prompt.ok && prompt.roleMatch === "pending"
@@ -741,6 +741,20 @@ function OverviewCard({
       value: (
         <Text style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "500", flexShrink: 1, minWidth: 0 }}>
           {createdValue}
+        </Text>
+      ),
+    },
+    {
+      key: "defaultPrompt",
+      label: "默认提示词",
+      icon: "Sparkles",
+      weight: 0.9,
+      value: (
+        <Text
+          testID="daemon-default-system-prompt"
+          style={{ color: palette.ink, fontSize: sizes.body, fontWeight: "500", flexShrink: 1, minWidth: 0 }}
+        >
+          {daemon.ok ? (daemon.defaultSystemPrompt ? "已开启" : "已关闭") : "暂未验证"}
         </Text>
       ),
     },

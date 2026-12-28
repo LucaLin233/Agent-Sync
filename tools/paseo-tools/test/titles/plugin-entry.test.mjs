@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { createHash } from "node:crypto";
@@ -378,6 +378,71 @@ test("the provider catalog RPC answers while enabled even before the engine star
       assert.equal(state.providerSnapshots, 1);
     } finally {
       cleanup();
+    }
+  });
+});
+
+test("the background reconcile timer uses the plugin's long-lived server.paseo, not a disposed caller scope", async () => {
+  await withSandbox(async (root) => {
+    const state = initialState();
+    state.persist = {
+      status: "done", at: "2026-11-24T00:00:00.000Z", title: "排查 Codex 长连接原因",
+      attempts: 1, lastTurnId: "t1", workspaceId: "w1",
+    };
+    await seedState(root, state.persist);
+    const { createChineseTitles } = await import("../../server/titles/plugin.ts");
+    const settings = {
+      read: async () => ({ status: "ready", revision: "1", values: settingsSchema.parse({ enabled: true, autoNameSessions: true }) }),
+      subscribe: () => () => undefined,
+    };
+    const rpcs = [];
+    const longPaseo = makePaseo(state);
+    let longListCalls = 0;
+    const longList = longPaseo.workspaces.list;
+    longPaseo.workspaces.list = async () => { longListCalls += 1; return longList(); };
+    const scopedPaseo = makePaseo(state);
+    let scopedClosed = false;
+    const scopedList = scopedPaseo.workspaces.list;
+    scopedPaseo.workspaces.list = async () => {
+      if (scopedClosed) throw new Error("Caller-scoped context.paseo cannot be used after its handler returned");
+      return scopedList();
+    };
+    const server = {
+      paseo: longPaseo,
+      registerSettings: () => settings,
+      addHook: () => () => undefined,
+      handle: (contract, handler) => { rpcs.push({ name: contract.name, handler }); },
+      registerProvider: () => undefined,
+      registerUsageSource: () => undefined,
+      registerWorktreeManager: () => () => undefined,
+    };
+    const titleModule = createChineseTitles(server);
+    const warnings = [];
+    const originalWarn = console.warn;
+    console.warn = (...args) => { warnings.push(args.join(" ")); };
+    mock.timers.enable({ apis: ["setInterval"] });
+    try {
+      titleModule.start();
+      const reconcile = rpcs.find((entry) => entry.name === "chinese-titles.reconcile");
+      assert.ok(reconcile, "reconcile RPC is registered");
+      const result = await reconcile.handler({}, { paseo: scopedPaseo });
+      assert.equal(result.ok, true);
+      // Paseo 0.23.0 disposes the caller-scoped client as soon as the RPC
+      // handler returns; the 20 s timer must not reuse it.
+      scopedClosed = true;
+      const before = longListCalls;
+      mock.timers.tick(20_000);
+      for (let attempt = 0; attempt < 200 && longListCalls === before; attempt += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.ok(longListCalls > before, "the timer reconciled through long-lived server.paseo");
+      // Let the triggered reconcile finish reading and saving before asserting.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.deepEqual(warnings.filter((line) => line.includes("reconcile failed")), []);
+    } finally {
+      mock.timers.reset();
+      console.warn = originalWarn;
+      titleModule.stop();
     }
   });
 });

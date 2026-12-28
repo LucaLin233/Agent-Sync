@@ -10,6 +10,8 @@ import { registerRoleGuard } from "./server/role-guard";
 import { collectSessionInfo, createContributionTracker, snapshotRequestForCapture, snapshotResultForCapture } from "./server/session-info";
 import { emptyMetadata, setupMetadataRpc } from "./shared/metadata";
 import { sessionInfoRpc } from "./shared/session-info";
+import { dispatchShortcutRpc } from "./shared/dispatch-shortcut";
+import { collectDispatchShortcut } from "./server/dispatch-shortcut";
 import { agentSetupSettings, type AgentSetupSettings } from "./shared/settings";
 
 export default function contribute(server: PluginServerContext) {
@@ -27,6 +29,8 @@ export default function contribute(server: PluginServerContext) {
       checkout: "", deployedRoleHistory: {}, skills: null, mcpServers: [], tracker,
       settings: { configured: false, available: false, error: null },
     }));
+    server.handle(dispatchShortcutRpc, ({ workspaceId }, { paseo }) =>
+      collectDispatchShortcut(paseo, workspaceId, ""));
     const removeHook = server.addHook("agent.open.before", async ({ request }) => {
       const before = snapshotRequestForCapture(request);
       tracker.capture(request, before, before, false);
@@ -120,6 +124,8 @@ export default function contribute(server: PluginServerContext) {
     const roleCheck = guard?.read(agentId, info);
     return roleCheck ? { ...info, roleCheck } : info;
   });
+  server.handle(dispatchShortcutRpc, ({ workspaceId }, { paseo }) =>
+    collectDispatchShortcut(paseo, workspaceId, checkout));
   // 首次读取或手动重载期间，迟到的读回不能覆盖较新的订阅。
   let updates = 0;
   const unsubscribe = settings.subscribe((state) => {

@@ -92,6 +92,7 @@ function fakePaseo(overrides = {}, id = "agent_1") {
   };
   const config = {
     daemon: {
+      defaultSystemPrompt: true,
       appendSystemPrompt: "私人追加正文 LINE-ONLY\n第二行",
       agentProfiles: [
         { id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "deepseek-flash", modeId: "full-access", systemPrompt: `受管会话角色：编码实施。\n\n${BODY}` },
@@ -511,6 +512,7 @@ test("SI-05 工具策略与打开能力：paseoTools、五个能力字段与旧 
   });
   tracker.capture(request, before, after, true);
   const info = await collectSessionInfo(fakePaseo(), "agent_1", context("", { tracker }));
+  assert.equal(info.daemon.defaultSystemPrompt, true, "官方默认提示词开关按配置声明投影");
   assert.equal(info.daemon.providerToolPolicy.provider, "codex-cchp");
   assert.equal(info.daemon.providerToolPolicy.declared, true);
   assert.equal(info.daemon.providerToolPolicy.enabled, true);
@@ -531,7 +533,10 @@ test("SI-05 工具策略与打开能力：paseoTools、五个能力字段与旧 
   assert.match(info.mcp.declared.note, /当前公共 API/);
   assert.doesNotMatch(info.mcp.declared.note, /0\.22\.4/);
   assert.match(info.daemon.note, /当前公共 API 不证明已进入当前会话/);
+  assert.match(info.daemon.note, /官方默认提示词与私人追加独立/);
+  assert.match(info.daemon.note, /非内部交互式会话/);
   assert.doesNotMatch(info.daemon.note, /0\.22\.4/);
+  assert.equal(JSON.stringify(info).includes("TOP-LEVEL-PRIVATE"), false);
   assert.equal(sessionInfoSchema.safeParse(info).success, true);
 
   // Opening capabilities are not fabricated when there is no capture.

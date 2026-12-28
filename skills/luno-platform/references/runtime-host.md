@@ -42,7 +42,7 @@
 
 ## 记忆入口
 
-- 私人追加提示词由用户在指定的主力 Paseo daemon 的 `daemon.appendSystemPrompt` 维护，这是唯一真源，只向该 daemon 启动的全部 agent 分发。AI 不自行改写或跨端同步；仅当次授权覆盖确切字段才可写。保存原字节与加载时 `trim()` 后的正文分验。历史安装器的本机私人输入独立于该字段；显式选用字段时不另设宿主副本，独立原生 CLI 不经 daemon 接收。维护、切换、回读、验收和恢复按 `luno-core/references/sync.md`〔分支 sync-host〕。
+- 私人追加提示词由用户在指定的主力 Paseo daemon 的 `daemon.appendSystemPrompt` 维护，这是唯一真源，只向该 daemon 的非内部交互式会话分发；官方默认提示词 `daemon.defaultSystemPrompt` 缺省关闭、与私人追加独立。AI 不自行改写或跨端同步；仅当次授权覆盖确切字段才可写。保存原字节与加载时 `trim()` 后的正文分验。历史安装器的本机私人输入独立于该字段；显式选用字段时不另设宿主副本，独立原生 CLI 不经 daemon 接收。维护、切换、回读、验收和恢复按 `luno-core/references/sync.md`〔分支 sync-host〕。
 - 宿主端经验日志的检索、写入、启用开关、共用与异常恢复，以及对它们的规划或审查，另完整读取 `references/runtime-host.md`〔分支 host-memory〕。
 - Codex 的 memories 与 Claude Code 的自动记忆都不作为 LUNO 记忆：不往里写，也不据此采用经验。
 
