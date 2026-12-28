@@ -167,6 +167,10 @@ python3 -B tools/paseo-query.py \
 
 ## Minis 六角色
 
+五个专业角色的适用场景统一维护在 `tools/sync-targets.json` 的子代理对象 `description`。Paseo 两个网关的同角色 `notes` 与它逐字一致。Minis 以已登记 `instructions` 的助理 ID 定位，先核实实际描述字段、长度限制及可恢复原值。字段不符或现场另有文案时暂停该项并确认取舍。内置 General 不参与，模型及思考档不随正文或描述同步。
+
+描述与指令分别验收。例如编码实施另传 `--object subagents/IMPLEMENT.md.description`，投影的 `object` 使用该完整标识，`field` 为同一助理的 `subagents.<ID>.description`，值按 UTF-8 逐字比较，不豁免尾换行。只验指令不能证明描述一致。首次接管没有历史登记值时先单独留存经核实的现场前态，写后按合并提交回读。
+
 同一仓库中的 `prompt/DISPATCH.md` 和 `subagents/{IMPLEMENT,DEPLOY,REVIEW,INVESTIGATE,WRITE}.md` 为 Minis 和 Paseo 提供角色正文。Minis 使用以下只读入口取得各角色的名称和原文：
 
 ```sh

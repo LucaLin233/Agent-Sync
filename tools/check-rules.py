@@ -365,12 +365,19 @@ class Guard:
         seen=set(); owners={}; sources=set()
         for o in objects:
             if not isinstance(o,dict): self.problem('身份登记结构');continue
-            if set(o)-{'id','type','source','resources','ends','note'}:
+            if set(o)-{'id','type','source','resources','ends','note','description'}:
                 self.problem('身份登记结构');continue
             name=o.get('id');src=o.get('source');kind=o.get('type');ends=o.get('ends')
             if not isinstance(name,str) or not name or name in seen:
                 self.problem('身份重复或缺失');continue
             seen.add(name)
+            if name in {f'subagents/{role}.md' for role in
+                        ('IMPLEMENT','DEPLOY','REVIEW','INVESTIGATE','WRITE')}:
+                desc=o.get('description')
+                if kind!='subagent' or not isinstance(desc,str) or not desc or desc!=desc.strip():
+                    self.problem('专业角色描述缺失或格式错误')
+            elif 'description' in o:
+                self.problem('非专业角色不得登记描述')
             if kind not in ('skill','prompt','subagent') or not isinstance(ends,dict):
                 self.problem('身份登记结构');continue
             text=self.read(src)

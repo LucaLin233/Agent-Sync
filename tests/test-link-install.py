@@ -952,15 +952,12 @@ module.main(sys.argv[2:])
             gateway, key = entry["id"].split("-", 1)
             self.assertIn(entry["provider"], enabled)
             self.assertEqual(entry["provider"], "codex-" + gateway)
-            expected_model = "gpt-6.3-astra" if key == "review" else (
-                "deepseek-flash" if key in ("deploy", "investigate") else "gpt-6.2-sol")
-            self.assertEqual(entry["model"], expected_model)
             self.assertEqual(entry["modeId"], "full-access")
-            if key == "review":
-                self.assertNotIn("thinkingOptionId", entry)
-            else:
-                self.assertEqual(entry["thinkingOptionId"], "high")
-            self.assertEqual(entry["options"], {"service_tier": "default"})
+            self.assertTrue(entry["model"].strip())
+            if "thinkingOptionId" in entry:
+                self.assertTrue(entry["thinkingOptionId"].strip())
+            if "options" in entry:
+                self.assertIsInstance(entry["options"], dict)
 
         # 角色启动段改由受管生成入口渲染：示例不再承载私人或其他正文，也不留占位路径。
         self.assertNotIn("appendSystemPrompt", config["daemon"])
@@ -1208,7 +1205,7 @@ module.main(sys.argv[2:])
         self.assertEqual(caught.exception.code, "profile_source_missing")
         dispatch.write_bytes(old)
 
-    def test_example_profiles_carry_rendered_declarations_and_model_matrix(self):
+    def test_example_profiles_match_role_bodies_and_descriptions(self):
         # 两网关十二条 Profile 与渲染输出逐字一致。
         example = json.loads((ROOT / "platforms/paseo/config.example.json").read_text())
         profiles = {p["id"]: p for p in example["daemon"]["agentProfiles"]}
@@ -1222,18 +1219,16 @@ module.main(sys.argv[2:])
             gateway = p["id"].split("-", 1)[0]
             self.assertEqual(p["provider"], "codex-" + gateway)
             self.assertEqual(p["modeId"], "full-access")
-            self.assertEqual(p["options"], {"service_tier": "default"})
-        for key in ("dispatch", "implement", "write"):
+        registry = json.loads((ROOT / "tools/sync-targets.json").read_text())
+        descriptions = {obj["id"]: obj["description"] for obj in registry["objects"]
+                        if "description" in obj}
+        self.assertEqual(set(descriptions), {f"subagents/{k.upper()}.md"
+                                            for k in self.PROFILE_KEYS if k != "dispatch"})
+        for source, description in descriptions.items():
+            self.assertTrue(description.strip())
             for gateway in ("cchp", "cch"):
-                self.assertEqual(profiles[gateway + "-" + key]["model"], "gpt-6.2-sol")
-                self.assertEqual(profiles[gateway + "-" + key]["thinkingOptionId"], "high")
-        for key in ("deploy", "investigate"):
-            for gateway in ("cchp", "cch"):
-                self.assertEqual(profiles[gateway + "-" + key]["model"], "deepseek-flash")
-                self.assertEqual(profiles[gateway + "-" + key]["thinkingOptionId"], "high")
-        for gateway in ("cchp", "cch"):
-            self.assertEqual(profiles[gateway + "-review"]["model"], "gpt-6.3-astra")
-            self.assertNotIn("thinkingOptionId", profiles[gateway + "-review"])
+                self.assertEqual(profiles[gateway + "-" + Path(source).stem.lower()]["notes"],
+                                 description)
         display_names = dict(zip(self.PROFILE_KEYS,
                                  ("总控调度", "编码实施", "生产运维", "独立审查", "故障排查", "文稿撰写"),
                                  strict=True))
