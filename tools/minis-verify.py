@@ -435,6 +435,21 @@ def _load_registry(raw):
                 raise Reject("expected_contract_error")
             entry["minis"] = mini
         entries[rid] = entry
+        if "description" not in item:
+            continue
+        value = item["description"]
+        field = (entry["minis"] or {}).get("field")
+        desc_id = rid + ".description"
+        if (rid not in SIX_ROLE_ASSISTANTS or typ != "subagent" or src != rid
+                or not isinstance(value, str) or not value or value != value.strip()
+                or not isinstance(field, str) or desc_id in entries):
+            raise Reject("expected_contract_error")
+        parts = field.split(".")
+        if (len(parts) != 3 or parts[0] != "subagents" or parts[2] != "instructions"
+                or not APP_ID_RE.fullmatch(parts[1])):
+            raise Reject("field_binding")
+        entries[desc_id] = {**entry, "id": desc_id, "description": value,
+                            "minis": {"kind": "field", "field": f"subagents.{parts[1]}.description"}}
     return entries
 
 
@@ -866,6 +881,8 @@ def _projection_values(rep, raw, rid_field):
 def _allowed(entry, ctx):
     """字段期望字节：SOUL 用 Git 正文；子代理用全文并只允许去掉恰好一个尾 LF。"""
     rid = entry["id"]
+    if "description" in entry:
+        return {entry["description"].encode("utf-8")}
     if rid in ctx["git_body"]:
         return {ctx["git_body"][rid]}
     expect = ctx["blobs"].get(entry["source"])

@@ -354,7 +354,7 @@ def expected_host_paths(end, obj):
     return None
 
 
-ALLOWED_OBJECT_KEYS = {"id", "type", "source", "resources", "ends", "note"}
+ALLOWED_OBJECT_KEYS = {"id", "type", "source", "resources", "ends", "note", "description"}
 END_ORDER = ("repo", "minis", "codex", "paseo", "claude")
 ALLOWED_ENDS = set(END_ORDER)
 MINIS_END_KEYS = {

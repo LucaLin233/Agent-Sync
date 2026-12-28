@@ -31,7 +31,7 @@
 
 - 常驻提示词：Minis 文件和 `soul.body`、宿主端安装器生成的常驻文件、仓库 `prompt/`。
 - 技能：Minis 文件；宿主端软链；仓库 `skills/`。
-- 子代理：仓库 `subagents/`、Minis 的助理配置，以及 Paseo 实际 Profile 与创建注入。
+- 子代理：仓库 `subagents/`、Minis 的助理指令和五个专业角色的描述，以及 Paseo 实际 Profile 与创建注入。专业角色描述取同一提交 `tools/sync-targets.json` 对应对象的 `description`，核对同一助理的描述及两网关 `notes`。首次接管先核现场字段、原值和恢复来源，有未入库差异先交用户裁定。模型、思考档和服务档由现场管理，正文与描述同步不得覆盖这些设置。
 
 宿主端按〔分支 sync-host〕回读。私人追加字段与历史安装器的本机私人输入都不是仓库发布对象，不与 main 判等。
 

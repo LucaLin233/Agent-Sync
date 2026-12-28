@@ -386,6 +386,32 @@ class MinisVerify(unittest.TestCase):
 
     # 7 固定失败与聚合
     # 2b 登记取自指定提交，不取工作树
+    def test_description_is_separate_exact_and_bound_to_assistant(self):
+        repo = os.path.join(self.root, "desc-repo")
+        shutil.copytree(self.fx["repo"], repo)
+        registry = os.path.join(repo, "tools/sync-targets.json")
+        with open(registry, encoding="utf8") as fh:
+            doc = json.load(fh)
+        rid = "subagents/IMPLEMENT.md"
+        field = "subagents.00000000-0000-0000-0000-000000000001."
+        doc["objects"].append({"id": rid, "type": "subagent", "source": rid,
+                               "description": "编码", "ends": {"minis": {
+                                   "kind": "field", "present": True, "field": field + "instructions"}}})
+        _w(os.path.join(repo, rid), "正文\n")
+        _w(registry, json.dumps(doc))
+        version = _commit(repo, "description")
+        desc = rid + ".description"
+        argv = ["--repo", repo, "--git-version", version, "--root", self.root,
+                "--object", desc, "--object", rid]
+        self.assertNotEqual(self.run_main(argv)[0], 0)
+        for suffix, value, expected in (("description", "编码", 0), ("description", "编码\n", 1),
+                                        ("description", "正文", 1), ("instructions", "编码", 2)):
+            with self.subTest(suffix=suffix, value=value):
+                payload = self.one(desc, field + suffix, value)
+                payload["objects"] += self.one(rid, field + "instructions", "正文")["objects"]
+                result = self.run_main(argv + ["--projection", self.write_projection(payload)])
+                self.assertEqual(result[0], expected, result[1])
+
     def test_six_role_handover_checks_live_field_bindings_without_registry_changes(self):
         tool = load_tool()
         repo = os.path.join(self.root, "six-role-repo")

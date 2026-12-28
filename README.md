@@ -167,6 +167,10 @@ python3 -B tools/paseo-query.py \
 
 ## Minis 六角色
 
+五个专业角色的适用场景统一维护在 `tools/sync-targets.json` 的子代理对象 `description`。Paseo 两个网关的同角色 `notes` 与它逐字一致。Minis 以已登记 `instructions` 的助理 ID 定位，先核实实际描述字段、长度限制及可恢复原值。字段不符或现场另有文案时暂停该项并确认取舍。内置 General 不参与，模型及思考档不随正文或描述同步。
+
+描述与指令分别验收。例如编码实施另传 `--object subagents/IMPLEMENT.md.description`，投影的 `object` 使用该完整标识，`field` 为同一助理的 `subagents.<ID>.description`，值按 UTF-8 逐字比较，不豁免尾换行。只验指令不能证明描述一致。首次接管没有历史登记值时先单独留存经核实的现场前态，写后按合并提交回读。
+
 同一仓库中的 `prompt/DISPATCH.md` 和 `subagents/{IMPLEMENT,DEPLOY,REVIEW,INVESTIGATE,WRITE}.md` 为 Minis 和 Paseo 提供角色正文。Minis 使用以下只读入口取得各角色的名称和原文：
 
 ```sh
@@ -200,7 +204,7 @@ python3 -I -B tools/minis-verify.py --repo REPO \
 | --- | --- | --- |
 | 技能，`minis.kind=file` | `minis.path`全文及登记资源原字节；枚举该技能包集合 | 不检查 App登记元数据、启用或加载 |
 | SOUL，`minis.kind=field`且有 `alsoFile` | `alsoFile` 经 `body_bytes` 提取的正文；不比较其 App frontmatter | 登记指定字段与 Git源文件正文严格比较 |
-| 子代理，`minis.kind=field` | 无登记文件则不另找文件 | 只比较登记指定 instructions字段 |
+| 子代理，`minis.kind=field` | 无登记文件则不另找文件 | 按所选对象分别核对 `instructions` 和专业角色的 `description`，后者严格比较，不忽略尾换行 |
 
 技能资源从登记 `source` 所在仓库目录转为包内相对路径；不得逃出该目录、重复或指向别的对象。技能主文件亦计入包集合。二进制、空文件、CRLF及末尾换行保持，不将资源套入 UTF-8正文契约。
 

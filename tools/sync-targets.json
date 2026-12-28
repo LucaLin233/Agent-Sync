@@ -300,6 +300,7 @@
     },
     {
       "id": "subagents/IMPLEMENT.md",
+      "description": "改代码、文件或配置，查明并修复应用问题，完成自验及已授权的既定常规发布。",
       "type": "subagent",
       "source": "subagents/IMPLEMENT.md",
       "resources": [],
@@ -325,6 +326,7 @@
     },
     {
       "id": "subagents/DEPLOY.md",
+      "description": "处理独立生产发布、基础设施变更、权限调整和现场恢复。以运维为主的查修直接交此角色。",
       "type": "subagent",
       "source": "subagents/DEPLOY.md",
       "resources": [],
@@ -350,6 +352,7 @@
     },
     {
       "id": "subagents/REVIEW.md",
+      "description": "独立核查确定版本的差分、复现、回归和验收结果，不审自己参与制作的版本。",
       "type": "subagent",
       "source": "subagents/REVIEW.md",
       "resources": [],
@@ -375,6 +378,7 @@
     },
     {
       "id": "subagents/INVESTIGATE.md",
+      "description": "只查状态、内容或原因，整理日志并交付证据。生产只读，要求查并修时直接交编码实施或生产运维。",
       "type": "subagent",
       "source": "subagents/INVESTIGATE.md",
       "resources": [],
@@ -400,6 +404,7 @@
     },
     {
       "id": "subagents/WRITE.md",
+      "description": "撰写或修订方案、设计、规则、提示词、文章和译稿，交付确定稿。落稿不含实施或发布。",
       "type": "subagent",
       "source": "subagents/WRITE.md",
       "resources": [],
