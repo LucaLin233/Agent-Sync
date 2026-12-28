@@ -22,7 +22,7 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.sha || github.event.after }}
           fetch-depth: 0
           persist-credentials: false
-      # PyYAML 是 tools/body_contract.py 与 skills/luno-core/scripts/quick_validate.py 的硬依赖
+      # PyYAML 是 tools/body_contract.py 与 skills/luca-core/scripts/quick_validate.py 的硬依赖
       # （缺依赖即报错退出，不回退）；用发行版包 python3-yaml，锁定 apt 的 /usr/lib/python3/dist-packages。
       - name: python-deps
         run: |

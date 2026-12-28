@@ -292,7 +292,7 @@ test("可启用的已登记禁用项也计入受信服务范围重叠", () => {
 test("旧技能与共享设置被兼容读取并忽略，不影响 MCP 装配", () => {
   const base = parseConfig({ ...CONFIG, shared: { enabled: true, checkout: "/managed", skillsRoot: "/managed/skills" }, mcp: { enabled: false } });
   const resolved = resolveSettings(base, {
-    skillsEnabled: true, sharedEnabled: true, includeSkillIndex: true, disabledSkills: ["luno-ops"],
+    skillsEnabled: true, sharedEnabled: true, includeSkillIndex: true, disabledSkills: ["luca-work"],
   });
   assert.equal(resolved.config.mcp.enabled, false);
   assert.equal(resolved.effective.mcpEnabled, false);

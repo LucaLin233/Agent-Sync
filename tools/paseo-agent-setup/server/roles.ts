@@ -1,11 +1,8 @@
-/** 六角色来源与 provider 网关解析：当前会话信息比对共用同一口径。 */
+/** 三角色来源与 provider 网关解析：当前会话信息比对共用同一口径。 */
 export const roleSources = {
   dispatch: ["总控调度", "prompt/DISPATCH.md"],
-  implement: ["编码实施", "subagents/IMPLEMENT.md"],
-  deploy: ["生产运维", "subagents/DEPLOY.md"],
+  implement: ["任务执行", "subagents/IMPLEMENT.md"],
   review: ["独立审查", "subagents/REVIEW.md"],
-  investigate: ["故障排查", "subagents/INVESTIGATE.md"],
-  write: ["文稿撰写", "subagents/WRITE.md"],
 } as const;
 
 export type RoleKey = keyof typeof roleSources;

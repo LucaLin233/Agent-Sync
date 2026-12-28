@@ -345,7 +345,7 @@ test("保存回读期间 MCP 开关都禁用，结束后恢复", async () => {
     assert.equal(find("onlyboxes").props.disabled, true, "回读未完成时 MCP 开关禁用");
     assert.equal(find("keenable").props.disabled, true);
     assert.equal(renderer.root.findAll((node) => node.type === "SettingsSwitch"
-      && ["技能索引", "luno-ops"].includes(node.props.label)).length, 0, "页面不再有技能开关");
+      && ["技能索引", "luca-work"].includes(node.props.label)).length, 0, "页面不再有技能开关");
     await act(async () => {
       releaseMeta();
       await pending;

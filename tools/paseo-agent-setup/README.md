@@ -2,7 +2,7 @@
 
 本插件提供第三方 MCP 装配、会话信息和可选的新工作区角色校验。受信配置决定可接收装配的 provider、认证目标、变量名、命令与桥接脚本；设置页可启停已登记服务及管理无认证 HTTPS 服务，不能改变认证目的地或命令。角色派发与技能由 Paseo 与各 provider 的原生能力承担，本插件不再提供角色派发工具、技能索引、技能导入或停用管理。
 
-角色派发按 [Paseo 派发通道](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)：总控从 `list_profiles` 选择目标角色 Profile，手工映射到 `create_agent` 的 `provider` 与 `settings`（`systemPrompt`、`modeId`、`thinkingOptionId`、`options` 对应 `features`）。技能通过 provider 原生技能目录发现（例如 Codex `$CODEX_HOME/skills` 或用户技能根、Claude `$CLAUDE_CONFIG_DIR/skills`）。[角色 Profile](../../platforms/paseo/README.md#现行部署插件模式)在创建时提供完整角色正文；私人追加仍在 `daemon.appendSystemPrompt`。
+角色派发按 [Paseo 派发通道](../../skills/luca-agent/references/runtime-paseo.md#branch-paseo-dispatch)：总控从 `list_profiles` 选择目标角色 Profile，手工映射到 `create_agent` 的 `provider` 与 `settings`（`systemPrompt`、`modeId`、`thinkingOptionId`、`options` 对应 `features`）。技能通过 provider 原生技能目录发现（例如 Codex `$CODEX_HOME/skills` 或用户技能根、Claude `$CLAUDE_CONFIG_DIR/skills`）。[角色 Profile](../../platforms/paseo/README.md#现行部署插件模式)在创建时提供完整角色正文；私人追加仍在 `daemon.appendSystemPrompt`。
 
 ## 受管角色保护
 
@@ -18,7 +18,7 @@
 }
 ```
 
-- **创建保护**要求受管声明和全文与当前六角色之一匹配，仅忽略首尾空白。缺失时重新选择 Profile 再发送。正文不一致时核对部署版本。Codex 会拦截旧正文、自定义提示词和未选角色。Claude 只在正文带受管声明或工作区阶段已确认受管意图时校验，普通聊天仍可创建。若最初就缺少整个声明和正文，无法区分普通 Claude 会话。插件不会按模型猜测或替换角色，不能判断另一份有效正文是否符合用户原意。
+- **创建保护**要求受管声明和全文与当前三角色之一匹配，仅忽略首尾空白。缺失时重新选择 Profile 再发送。正文不一致时核对部署版本。Codex 会拦截旧正文、自定义提示词和未选角色。Claude 只在正文带受管声明或工作区阶段已确认受管意图时校验，普通聊天仍可创建。若最初就缺少整个声明和正文，无法区分普通 Claude 会话。插件不会按模型猜测或替换角色，不能判断另一份有效正文是否符合用户原意。
 - **阶段核对**使用原生聊天草稿的 `agent.metadata.paseoAgentSetupDraft` 关联工作区提交、会话创建和创建后回读。已有工作区只核对后两阶段。每次创建分配独立标记，在打开前排除后台和带父会话标签的请求，再对前台聊天执行校验。并发复用标记时，无法区分的工作区阶段显示未验证。标记仅用于关联，不含正文或授权信息。0.22.4 新工作区即使没有标记，仍按 `clientMessageId` 的 `:initial-message` 后缀检查非后台、无调用方的首条聊天请求。该格式不是身份凭据。已有工作区若插件组件未挂载、标记写入失败或发送早于写入，无法保证拦截。无标记的程序派发不按手动草稿处理。
 - **跨网关切换**沿用原生会话。已消费的创建标记必须与原会话快照的会话、工作区、标记一致，且目标提供方不同。无法确认的过期标记仍会被拒绝。切换时记录来源角色，打开或刷新「会话信息」时按当前快照比对目标端持久化正文。无项目 Codex 双向切换后、首条消息发送前目标线程可能尚未写入 persistence，此时显示「待核验」并提示待首条消息后验证，不等同于真实缺失；首次交互后刷新按实际持久化核对，恢复匹配仍需实际正文一致。已写入持久化但正文为空或缺失仍标真实缺失；切换后的持久化不匹配只作告警提示，不拦截打开，创建时的角色拦截按上述创建保护。异常只提示，不改写或回滚会话。无创建标记的会话只能核对当前正文。
 - **无项目工作区**在 0.22.4 的插件连接中，普通会话查询可能返回空，0.23.0 现场对无项目会话的普通查询仍可能返回空。仅在返回空时，插件通过官方时间线接口请求末尾一条记录附带的会话快照，用于创建后回读、切换前核对和面板刷新。该请求可能触发宿主加载历史。插件只取快照，不读取、记录或转发时间线消息。返回错误、会话 ID 不一致或缺少证据时，不能据此确认角色或放行过期标记。

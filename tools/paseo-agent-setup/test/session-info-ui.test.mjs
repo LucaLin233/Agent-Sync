@@ -183,14 +183,14 @@ function sampleInfo(overrides = {}) {
       workspaceId: "wks_1", background: false,
       parentAgentId: "parent_1", archived: false,
       capabilities: { supportsMcpServers: true, supportsStreaming: true },
-      persistedSystemPrompt: { present: true, length: 50, sha256: "abc", roleName: "编码实施" },
+      persistedSystemPrompt: { present: true, length: 50, sha256: "abc", roleName: "任务执行" },
       runtimeInfo: { model: "deepseek-flash", modeId: "full-access", thinkingOptionId: "high" },
     },
     prompt: {
-      ok: true, error: null, declaredRole: "编码实施", roleKey: "implement", roleName: "编码实施",
+      ok: true, error: null, declaredRole: "任务执行", roleKey: "implement", roleName: "任务执行",
       roleMatch: "exact", sourceForm: "wrapped", roleMatchSource: "wrapped",
       sourceFile: "/managed/subagents/IMPLEMENT.md", sourceLength: 30,
-      profile: { id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "deepseek-flash",
+      profile: { id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "deepseek-flash",
         modeId: "full-access", match: "exact", systemPromptLength: 50 },
       profilesError: null, note: "保存的角色提示词与当前部署逐字节一致。",
     },
@@ -205,9 +205,9 @@ function sampleInfo(overrides = {}) {
         tools: true, disabledTools: ["tool_x"], appendSystemPrompt: true, mcpServers: true, note: "打开时能力说明。" },
       pluginsEnabled: true,
       plugins: [{ id: "paseo-agent-setup", enabled: true, required: false, source: "directory", path: "/x" }],
-      skillsSelection: { mode: "custom", skills: ["luno-core"] },
+      skillsSelection: { mode: "custom", skills: ["luca-core"] },
       envOverrideKeys: ["SECRET_TOKEN"],
-      agentProfiles: [{ id: "cchp-implement", name: "编码实施", provider: "codex-cchp",
+      agentProfiles: [{ id: "cchp-implement", name: "任务执行", provider: "codex-cchp",
         model: "deepseek-flash", modeId: "full-access", systemPromptLength: 50 }],
       note: "配置声明说明",
     },
@@ -220,8 +220,8 @@ function sampleInfo(overrides = {}) {
       },
       live: {
         ok: true, error: null, total: 1,
-        skills: [{ name: "luno-core", description: "核心" }],
-        commands: [{ name: "luno-core", description: "核心", kind: "skill" }],
+        skills: [{ name: "luca-core", description: "核心" }],
+        commands: [{ name: "luca-core", description: "核心", kind: "skill" }],
         note: "来自当前会话提供方返回的 skill 类命令；不证明技能正文已加载，也不推断来自插件索引。",
       },
     },
@@ -460,7 +460,7 @@ test("紧凑 Modal：宿主标题与刷新、关闭单行，正文去重、刷�
   const bodyScroll = modal.findAll((node) => node.type === "ScrollView");
   assert.equal(bodyScroll.length, 1, "正文保留唯一滚动容器");
   assert.equal(bodyScroll[0].props.contentContainerStyle.padding, 12, "紧凑正文内边距保持 12");
-  assert.ok(textOf(modalBody).includes("编码实施"), "正文内容已加载");
+  assert.ok(textOf(modalBody).includes("任务执行"), "正文内容已加载");
 
   await act(async () => { await headerRefresh[0].props.onPress(); });
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
@@ -837,10 +837,10 @@ test("Prism 首屏：横向概览、蓝青上下文条、双列技能、双配�
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   const text = textOf(renderer.root);
   for (const expected of [
-    "编码实施", "运行中", "/tmp/work",
+    "任务执行", "运行中", "/tmp/work",
     localStamp("2026-12-27T10:30:00.000Z"), "上下文", "12,000 / 128,000 Token", "9%",
     "默认提示词", "已关闭",
-    "技能", "luno-core", "MCP", "1/2 已启用", "OnlyBoxes", "已启用", "Exa", "已停用",
+    "技能", "luca-core", "MCP", "1/2 已启用", "OnlyBoxes", "已启用", "Exa", "已停用",
     "原生工具", "2/3 已启用", "会话派发", "定时任务与心跳", "浏览器",
   ]) {
     assert.ok(text.includes(expected), "缺少：" + expected + "\n" + text);
@@ -872,7 +872,7 @@ test("Prism 首屏：横向概览、蓝青上下文条、双列技能、双配�
   const cardTitle = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "技能")[0];
   assert.equal(cardTitle.props.style.fontSize, 18, "卡片标题 18");
   assert.equal(textOf(byTestID(renderer.root, "card-skills-count")), "1", "技能数量徽标展示真实数量");
-  const bodyValue = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "编码实施")[0];
+  const bodyValue = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "任务执行")[0];
   assert.equal(bodyValue.props.style.fontSize, 16, "正文 16");
   const contextTokens = byTestID(renderer.root, "context-tokens");
   assert.equal(contextTokens.props.style.fontSize, 14, "辅助标签 14");
@@ -935,8 +935,8 @@ test("390 宽单列：概览纵向、技能单列、配置卡纵向、手机字�
       live: {
         ...sampleInfo().skills.live,
         total: 4,
-        skills: [{ name: "luno-core", description: "" }, { name: "paseo-plugin", description: "" },
-          { name: "paseo-help", description: "" }, { name: "luno-ops", description: "" }],
+        skills: [{ name: "luca-core", description: "" }, { name: "paseo-plugin", description: "" },
+          { name: "paseo-help", description: "" }, { name: "luca-work", description: "" }],
       },
     },
   };
@@ -966,7 +966,7 @@ test("390 宽单列：概览纵向、技能单列、配置卡纵向、手机字�
   const bodyText = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "运行中")[0];
   assert.equal(bodyText.props.style.fontSize, 16, "概览状态值随正文 16");
   assert.equal(renderer.root.findAll((node) => node.props.testID === "role-match").length, 0);
-  const skillName = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "luno-core")[0];
+  const skillName = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "luca-core")[0];
   assert.equal(skillName.props.style.fontSize, 16, "移动技能名称 16");
   const scroll = renderer.root.findAll((node) => node.type === "ScrollView")[0];
   assert.equal(scroll.props.contentContainerStyle.padding, 16, "手机常规内边距 16");
@@ -1404,14 +1404,14 @@ test("技能标题带数量、只列实时技能；双列方底序号与 390 单
       live: {
         ...base.skills.live,
         total: 3,
-        skills: [{ name: "luno-core", description: "" }, { name: "paseo-plugin", description: "" }, { name: "very-long-skill-name-for-wrap-check", description: "" }],
+        skills: [{ name: "luca-core", description: "" }, { name: "paseo-plugin", description: "" }, { name: "very-long-skill-name-for-wrap-check", description: "" }],
       },
     },
   };
   const { renderer, act } = await mountPanel(module.SessionInfoPanel, DEFAULT_PROPS, async () => many, 960);
   await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
   const text = textOf(renderer.root);
-  for (const name of ["luno-core", "paseo-plugin", "very-long-skill-name-for-wrap-check"]) {
+  for (const name of ["luca-core", "paseo-plugin", "very-long-skill-name-for-wrap-check"]) {
     assert.ok(text.includes(name), "默认应展示技能名：" + name);
   }
   const skillsCard = cardOf(renderer.root, "card-skills");
@@ -1422,7 +1422,7 @@ test("技能标题带数量、只列实时技能；双列方底序号与 390 单
   const columns = skillsCard.findAll((node) => node.type === "View" && node.props.testID?.startsWith("skills-column-"));
   assert.equal(columns.length, 2, "宽屏双列");
   const firstRow = rowOf(skillsCard, "skill-row-", 1);
-  assert.deepEqual(rowTexts(firstRow), ["01", "luno-core"], "方底序号 01 与技能名");
+  assert.deepEqual(rowTexts(firstRow), ["01", "luca-core"], "方底序号 01 与技能名");
   const numberBox = firstRow.findAll((node) => node.type === "View" && node.props.style?.width === 26)[0];
   assert.ok(numberBox, "方底序号框");
   assert.equal(numberBox.props.style.width, 26);
@@ -1534,7 +1534,7 @@ test("并发刷新旧 RPC 晚到不得覆盖新结果或错误；RPC 失败短�
   assert.equal(calls, 2);
   errText = textOf(retryMount.renderer.root);
   assert.equal(errText.includes("概览"), false, "错误恢复后也不新增概览标题行");
-  assert.ok(errText.includes("编码实施"));
+  assert.ok(errText.includes("任务执行"));
 });
 
 test("加载态与桌面错误态可操作：刷新/重试可见，不新增概览标题行", async (t) => {
@@ -1550,7 +1550,7 @@ test("加载态与桌面错误态可操作：刷新/重试可见，不新增概�
     && node.props.accessibilityLabel === "刷新会话信息").length, 1, "加载态仍可找到刷新按钮");
   await loadingMount.act(async () => { resolveFirst(sampleInfo()); });
   await loadingMount.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
-  assert.ok(textOf(loadingMount.renderer.root).includes("编码实施"));
+  assert.ok(textOf(loadingMount.renderer.root).includes("任务执行"));
 
   const errorMount = await mountPanel(module.SessionInfoNativePanel, {
     ...DEFAULT_PROPS, params: { agentId: "agent_1" },
@@ -1592,9 +1592,9 @@ test("真实链路：官方快照 → 采集器 → schema → 四区 UI；切�
   const checkout = await mkdtemp(join(tmpdir(), "paseo-ui-checkout-"));
   t.after(() => rm(checkout, { recursive: true, force: true }));
   await mkdir(join(checkout, "subagents"), { recursive: true });
-  const promptBody = "你是编码实施，负责代码。\n正文\n";
+  const promptBody = "你是任务执行，负责代码。\n正文\n";
   await writeFile(join(checkout, "subagents", "IMPLEMENT.md"), promptBody);
-  const wrapped = `受管会话角色：编码实施。\n\n${promptBody}`;
+  const wrapped = `受管会话角色：任务执行。\n\n${promptBody}`;
   const specs = [
     { id: "foo-bar", enabled: true, providers: ["codex-cchp"], transport: "http", args: [],
       tokenHeader: "Authorization", tokenPrefix: "", url: "https://example.invalid/codex" },
@@ -1624,14 +1624,14 @@ test("真实链路：官方快照 → 采集器 → schema → 四区 UI；切�
       commands: async () => ({
         agentId: "agent_1", error: null,
         commands: [
-          { name: "luno-core", description: "核心", argumentHint: "", kind: "skill" },
+          { name: "luca-core", description: "核心", argumentHint: "", kind: "skill" },
           { name: "paseo-plugin", description: "插件", argumentHint: "", kind: "skill" },
         ],
       }),
     }) },
     config: { get: async () => ({ requestId: "r", config: { daemon: {
       appendSystemPrompt: "私人追加正文 NOT-IN-UI",
-      agentProfiles: [{ id: "cchp-implement", name: "编码实施", provider,
+      agentProfiles: [{ id: "cchp-implement", name: "任务执行", provider,
         model: "deepseek-flash", modeId: "full-access", systemPrompt: wrapped }],
       tools: { enabled: true, groups: { orchestration: true, schedules: false } },
       providers: {},
@@ -1676,7 +1676,7 @@ test("真实链路：官方快照 → 采集器 → schema → 四区 UI；切�
   assert.ok(text.includes(localStamp("2026-12-27T10:30:00.000Z")));
   assert.ok(text.includes("6,400 / 128,000 Token"));
   assert.ok(text.includes("5%"));
-  assert.ok(text.includes("luno-core"));
+  assert.ok(text.includes("luca-core"));
   assert.ok(text.includes("paseo-plugin"));
   const codexMcp = cardOf(mounted.renderer.root, "card-mcp");
   assert.equal(rowStatus(rowOf(codexMcp, "mcp-row-", 0)), "已启用", "codex 首屏显示 foo-bar");

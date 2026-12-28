@@ -176,7 +176,7 @@ test("旧设置通过 JSON 存储边界，技能与退役正文被忽略且不�
   process.env.PASEO_HOME = home;
   const legacy = {
     providers: ["codex-cchp"], sharedEnabled: true, includeSkillIndex: true,
-    skillsEnabled: true, disabledSkills: ["luno-ops"],
+    skillsEnabled: true, disabledSkills: ["luca-work"],
     sharedPrompt: "retired custom content",
   };
   const { server, hooks, handlers } = fakeServer(legacy);
@@ -388,7 +388,7 @@ test("合法 PASEO_AGENT_SETUP_CONFIG 替代路径的 shared.checkout 传入会�
   t.after(() => rm(root, { recursive: true, force: true }));
   const checkout = join(root, "checkout");
   await mkdir(join(checkout, "subagents"), { recursive: true });
-  const body = "你是编码实施，负责角色。\n正文\n";
+  const body = "你是任务执行，负责角色。\n正文\n";
   await writeFile(join(checkout, "subagents", "IMPLEMENT.md"), body);
   const configPath = join(root, "alt-agent-setup.json");
   await writeFile(configPath, JSON.stringify({
@@ -411,7 +411,7 @@ test("合法 PASEO_AGENT_SETUP_CONFIG 替代路径的 shared.checkout 传入会�
   const { server, handlers } = fakeServer();
   const cleanup = contribute(server);
   t.after(cleanup);
-  const persisted = `受管会话角色：编码实施。\n\n${body}`;
+  const persisted = `受管会话角色：任务执行。\n\n${body}`;
   const paseo = {
     agents: { ref: () => ({
       refresh: async () => ({ agent: {
@@ -426,7 +426,7 @@ test("合法 PASEO_AGENT_SETUP_CONFIG 替代路径的 shared.checkout 传入会�
   };
   const info = await handlers.get("session-info")({ agentId: "agent_1" }, { paseo });
   assert.equal(info.prompt.roleMatch, "exact");
-  assert.equal(info.prompt.declaredRole, "编码实施");
+  assert.equal(info.prompt.declaredRole, "任务执行");
   assert.equal(info.prompt.sourceForm, "wrapped");
   assert.equal(info.prompt.error, null);
 });

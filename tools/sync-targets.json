@@ -42,24 +42,21 @@
           "present": false
         }
       },
-      "note": "Minis 内置 General，不是六角色派发目标；名字与描述固定、不可删；按类型批量覆盖时须排除。"
+      "note": "Minis 内置 General，不是三角色派发目标；名字与描述固定、不可删；按类型批量覆盖时须排除。"
     },
     {
-      "id": "luno-core",
+      "id": "luca-core",
       "type": "skill",
-      "source": "skills/luno-core/SKILL.md",
+      "source": "skills/luca-core/SKILL.md",
       "resources": [
-        "skills/luno-core/LICENSE.apache-2.0.txt",
-        "skills/luno-core/LICENSE.mit-sources.txt",
-        "skills/luno-core/references/agent-document-writing.md",
-        "skills/luno-core/references/code-review.md",
-        "skills/luno-core/references/review.md",
-        "skills/luno-core/references/execution.md",
-        "skills/luno-core/references/handoff.md",
-        "skills/luno-core/references/retrieval.md",
-        "skills/luno-core/references/sync.md",
-        "skills/luno-core/references/test-authoring.md",
-        "skills/luno-core/scripts/quick_validate.py"
+        "skills/luca-core/LICENSE.apache-2.0.txt",
+        "skills/luca-core/LICENSE.mit-sources.txt",
+        "skills/luca-core/references/code-review.md",
+        "skills/luca-core/references/execution.md",
+        "skills/luca-core/references/handoff.md",
+        "skills/luca-core/references/retrieval.md",
+        "skills/luca-core/references/review.md",
+        "skills/luca-core/scripts/quick_validate.py"
       ],
       "ends": {
         "repo": {
@@ -68,13 +65,13 @@
         "minis": {
           "present": true,
           "kind": "file",
-          "path": "/var/minis/skills/luno-core/SKILL.md"
+          "path": "/var/minis/skills/luca-core/SKILL.md"
         },
         "codex": {
           "present": true,
           "kind": "link",
           "paths": [
-            "~/.agents/skills/luno-core"
+            "~/.agents/skills/luca-core"
           ]
         },
         "paseo": {
@@ -84,21 +81,29 @@
           "present": true,
           "kind": "link",
           "paths": [
-            "~/.claude/skills/luno-core"
+            "~/.claude/skills/luca-core"
           ]
         }
       }
     },
     {
-      "id": "luno-ops",
+      "id": "luca-agent",
       "type": "skill",
-      "source": "skills/luno-ops/SKILL.md",
+      "source": "skills/luca-agent/SKILL.md",
       "resources": [
-        "skills/luno-ops/LICENSE.openclaw.txt",
-        "skills/luno-ops/references/cfst.md",
-        "skills/luno-ops/references/execution-environment.md",
-        "skills/luno-ops/references/github.md",
-        "skills/luno-ops/references/service-runtime.md"
+        "skills/luca-agent/LICENSE.matt-pocock.txt",
+        "skills/luca-agent/LICENSE.openminis.txt",
+        "skills/luca-agent/references/agent-document-writing.md",
+        "skills/luca-agent/references/memory-common.md",
+        "skills/luca-agent/references/minis-memory.md",
+        "skills/luca-agent/references/minis.md",
+        "skills/luca-agent/references/runtime-claude.md",
+        "skills/luca-agent/references/runtime-codex.md",
+        "skills/luca-agent/references/runtime-host.md",
+        "skills/luca-agent/references/runtime-minis.md",
+        "skills/luca-agent/references/runtime-paseo.md",
+        "skills/luca-agent/references/sync.md",
+        "skills/luca-agent/references/test-authoring.md"
       ],
       "ends": {
         "repo": {
@@ -107,13 +112,13 @@
         "minis": {
           "present": true,
           "kind": "file",
-          "path": "/var/minis/skills/luno-ops/SKILL.md"
+          "path": "/var/minis/skills/luca-agent/SKILL.md"
         },
         "codex": {
           "present": true,
           "kind": "link",
           "paths": [
-            "~/.agents/skills/luno-ops"
+            "~/.agents/skills/luca-agent"
           ]
         },
         "paseo": {
@@ -123,20 +128,27 @@
           "present": true,
           "kind": "link",
           "paths": [
-            "~/.claude/skills/luno-ops"
+            "~/.claude/skills/luca-agent"
           ]
         }
       }
     },
     {
-      "id": "luno-authoring",
+      "id": "luca-work",
       "type": "skill",
-      "source": "skills/luno-authoring/SKILL.md",
+      "source": "skills/luca-work/SKILL.md",
       "resources": [
-        "skills/luno-authoring/LICENSE.davila7.txt",
-        "skills/luno-authoring/LICENSE.matt-pocock.txt",
-        "skills/luno-authoring/references/coding.md",
-        "skills/luno-authoring/references/prose.md"
+        "skills/luca-work/LICENSE.davila7.txt",
+        "skills/luca-work/LICENSE.matt-pocock.txt",
+        "skills/luca-work/LICENSE.openclaw.txt",
+        "skills/luca-work/LICENSE.upstream.txt",
+        "skills/luca-work/references/cchp.md",
+        "skills/luca-work/references/cfst.md",
+        "skills/luca-work/references/coding.md",
+        "skills/luca-work/references/execution-environment.md",
+        "skills/luca-work/references/github.md",
+        "skills/luca-work/references/prose.md",
+        "skills/luca-work/references/service-runtime.md"
       ],
       "ends": {
         "repo": {
@@ -145,13 +157,13 @@
         "minis": {
           "present": true,
           "kind": "file",
-          "path": "/var/minis/skills/luno-authoring/SKILL.md"
+          "path": "/var/minis/skills/luca-work/SKILL.md"
         },
         "codex": {
           "present": true,
           "kind": "link",
           "paths": [
-            "~/.agents/skills/luno-authoring"
+            "~/.agents/skills/luca-work"
           ]
         },
         "paseo": {
@@ -161,28 +173,31 @@
           "present": true,
           "kind": "link",
           "paths": [
-            "~/.claude/skills/luno-authoring"
+            "~/.claude/skills/luca-work"
           ]
         }
       }
     },
     {
-      "id": "luno-platform",
+      "id": "luca-surge",
       "type": "skill",
-      "source": "skills/luno-platform/SKILL.md",
+      "source": "skills/luca-surge/SKILL.md",
       "resources": [
-        "skills/luno-platform/LICENSE.matt-pocock.txt",
-        "skills/luno-platform/LICENSE.openminis.txt",
-        "skills/luno-platform/LICENSE.upstream.txt",
-        "skills/luno-platform/references/cchp.md",
-        "skills/luno-platform/references/memory-common.md",
-        "skills/luno-platform/references/minis-memory.md",
-        "skills/luno-platform/references/minis.md",
-        "skills/luno-platform/references/runtime-minis.md",
-        "skills/luno-platform/references/runtime-host.md",
-        "skills/luno-platform/references/runtime-claude.md",
-        "skills/luno-platform/references/runtime-codex.md",
-        "skills/luno-platform/references/runtime-paseo.md"
+        "skills/luca-surge/agents/openai.yaml",
+        "skills/luca-surge/references/command-reference.md",
+        "skills/luca-surge/references/official-sources.md",
+        "skills/luca-surge/references/SOURCE.md",
+        "skills/luca-surge/references/http-api.md",
+        "skills/luca-surge/references/upstream-manifest.json",
+        "skills/luca-surge/scripts/_privacy.py",
+        "skills/luca-surge/scripts/surge_cli.py",
+        "skills/luca-surge/scripts/install.sh",
+        "skills/luca-surge/scripts/surge_ios.py",
+        "skills/luca-surge/scripts/test_policy_descriptor.py",
+        "skills/luca-surge/scripts/acceptance.sh",
+        "skills/luca-surge/LICENSE.openminis.txt",
+        "skills/luca-surge/LICENSE.openminis-ios-dev.txt",
+        "skills/luca-surge/references/plugin-authoring.md"
       ],
       "ends": {
         "repo": {
@@ -191,13 +206,13 @@
         "minis": {
           "present": true,
           "kind": "file",
-          "path": "/var/minis/skills/luno-platform/SKILL.md"
+          "path": "/var/minis/skills/luca-surge/SKILL.md"
         },
         "codex": {
           "present": true,
           "kind": "link",
           "paths": [
-            "~/.agents/skills/luno-platform"
+            "~/.agents/skills/luca-surge"
           ]
         },
         "paseo": {
@@ -207,57 +222,7 @@
           "present": true,
           "kind": "link",
           "paths": [
-            "~/.claude/skills/luno-platform"
-          ]
-        }
-      },
-      "note": "包内受管资源以 `resources` 为准，各端实际部署及旧独立对象的退役状态以现场回读为准。"
-    },
-    {
-      "id": "luno-surge",
-      "type": "skill",
-      "source": "skills/luno-surge/SKILL.md",
-      "resources": [
-        "skills/luno-surge/agents/openai.yaml",
-        "skills/luno-surge/references/command-reference.md",
-        "skills/luno-surge/references/official-sources.md",
-        "skills/luno-surge/references/SOURCE.md",
-        "skills/luno-surge/references/http-api.md",
-        "skills/luno-surge/references/upstream-manifest.json",
-        "skills/luno-surge/scripts/_privacy.py",
-        "skills/luno-surge/scripts/surge_cli.py",
-        "skills/luno-surge/scripts/install.sh",
-        "skills/luno-surge/scripts/surge_ios.py",
-        "skills/luno-surge/scripts/test_policy_descriptor.py",
-        "skills/luno-surge/scripts/acceptance.sh",
-        "skills/luno-surge/LICENSE.openminis.txt",
-        "skills/luno-surge/LICENSE.openminis-ios-dev.txt",
-        "skills/luno-surge/references/plugin-authoring.md"
-      ],
-      "ends": {
-        "repo": {
-          "present": true
-        },
-        "minis": {
-          "present": true,
-          "kind": "file",
-          "path": "/var/minis/skills/luno-surge/SKILL.md"
-        },
-        "codex": {
-          "present": true,
-          "kind": "link",
-          "paths": [
-            "~/.agents/skills/luno-surge"
-          ]
-        },
-        "paseo": {
-          "present": false
-        },
-        "claude": {
-          "present": true,
-          "kind": "link",
-          "paths": [
-            "~/.claude/skills/luno-surge"
+            "~/.claude/skills/luca-surge"
           ]
         }
       }
@@ -300,7 +265,7 @@
     },
     {
       "id": "subagents/IMPLEMENT.md",
-      "description": "改代码、文件或配置，查明并修复应用问题，完成自验及已授权的既定常规发布。",
+      "description": "负责复杂查改、编码、运维排查、撰写及自验；只查不修，定稿不含应用。",
       "type": "subagent",
       "source": "subagents/IMPLEMENT.md",
       "resources": [],
@@ -325,34 +290,8 @@
       }
     },
     {
-      "id": "subagents/DEPLOY.md",
-      "description": "处理独立生产发布、基础设施变更、权限调整和现场恢复。以运维为主的查修直接交此角色。",
-      "type": "subagent",
-      "source": "subagents/DEPLOY.md",
-      "resources": [],
-      "ends": {
-        "repo": {
-          "present": true
-        },
-        "minis": {
-          "present": true,
-          "kind": "field",
-          "field": "subagents.8C20D3FE-5304-48E7-9B98-7092D1C3B6DD.instructions"
-        },
-        "codex": {
-          "present": false
-        },
-        "paseo": {
-          "present": false
-        },
-        "claude": {
-          "present": false
-        }
-      }
-    },
-    {
       "id": "subagents/REVIEW.md",
-      "description": "独立核查确定版本的差分、复现、回归和验收结果，不审自己参与制作的版本。",
+      "description": "独立核查确定版本的差分、复现、回归和验收，不审自己参与制作的版本。",
       "type": "subagent",
       "source": "subagents/REVIEW.md",
       "resources": [],
@@ -364,58 +303,6 @@
           "present": true,
           "kind": "field",
           "field": "subagents.0DF471D7-15B8-42F6-BA30-84CB4852F33D.instructions"
-        },
-        "codex": {
-          "present": false
-        },
-        "paseo": {
-          "present": false
-        },
-        "claude": {
-          "present": false
-        }
-      }
-    },
-    {
-      "id": "subagents/INVESTIGATE.md",
-      "description": "只查状态、内容或原因，整理日志并交付证据。生产只读，要求查并修时直接交编码实施或生产运维。",
-      "type": "subagent",
-      "source": "subagents/INVESTIGATE.md",
-      "resources": [],
-      "ends": {
-        "repo": {
-          "present": true
-        },
-        "minis": {
-          "present": true,
-          "kind": "field",
-          "field": "subagents.AF5F964F-4008-493C-B969-53EB0A6E434D.instructions"
-        },
-        "codex": {
-          "present": false
-        },
-        "paseo": {
-          "present": false
-        },
-        "claude": {
-          "present": false
-        }
-      }
-    },
-    {
-      "id": "subagents/WRITE.md",
-      "description": "撰写或修订方案、设计、规则、提示词、文章和译稿，交付确定稿。落稿不含实施或发布。",
-      "type": "subagent",
-      "source": "subagents/WRITE.md",
-      "resources": [],
-      "ends": {
-        "repo": {
-          "present": true
-        },
-        "minis": {
-          "present": true,
-          "kind": "field",
-          "field": "subagents.F8EA38DA-5007-455A-B90D-4274532A6DE0.instructions"
         },
         "codex": {
           "present": false

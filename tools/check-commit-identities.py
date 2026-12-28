@@ -29,7 +29,7 @@ import tempfile
 from pathlib import Path
 
 # 身份规则单真源；〈Git 提交署名〉段迁到别的文件时改这一行（并同步 tests/test_paths.py 的 identity 选路）。
-DEFAULT_RULES = 'skills/luno-core/references/review.md'
+DEFAULT_RULES = 'skills/luca-core/references/review.md'
 SECTION_TITLE = 'Git 提交署名'
 # 必需精确项（人工/角色及保留的旧身份）；AI 型号只走规则里的受限名称族，不在此硬编码。
 EXACT_NAMES = (b'LUNO', b'FORGE', b'LENS', b'LucaLin', b'LIN student')

@@ -26,18 +26,12 @@ const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 const ROLE_FILES = {
   dispatch: "prompt/DISPATCH.md",
   implement: "subagents/IMPLEMENT.md",
-  deploy: "subagents/DEPLOY.md",
   review: "subagents/REVIEW.md",
-  investigate: "subagents/INVESTIGATE.md",
-  write: "subagents/WRITE.md",
 };
 const ROLE_NAMES = {
   dispatch: "总控调度",
-  implement: "编码实施",
-  deploy: "生产运维",
+  implement: "任务执行",
   review: "独立审查",
-  investigate: "故障排查",
-  write: "文稿撰写",
 };
 
 function tempDir(t, prefix) {
@@ -58,7 +52,7 @@ async function writeRoleSources(root, bodies) {
   for (const [key, body] of Object.entries(bodies)) await writeRoleSource(root, key, body);
 }
 
-const BODY = `你是编码实施，负责代码。\n正文末尾\n`;
+const BODY = `你是任务执行，负责代码。\n正文末尾\n`;
 
 function requestFor(overrides = {}) {
   return {
@@ -87,7 +81,7 @@ function fakePaseo(overrides = {}, id = "agent_1") {
     labels: { "paseo.parent-agent-id": "parent_1" },
     archivedAt: null,
     capabilities: { supportsMcpServers: true, supportsStreaming: true, supportsToolInvocations: false },
-    persistence: { provider: "codex-cchp", sessionId: "s1", metadata: { systemPrompt: `受管会话角色：编码实施。\n\n${BODY}` } },
+    persistence: { provider: "codex-cchp", sessionId: "s1", metadata: { systemPrompt: `受管会话角色：任务执行。\n\n${BODY}` } },
     runtimeInfo: { model: "deepseek-flash", modeId: "full-access", thinkingOptionId: "high" },
   };
   const config = {
@@ -95,7 +89,7 @@ function fakePaseo(overrides = {}, id = "agent_1") {
       defaultSystemPrompt: true,
       appendSystemPrompt: "私人追加正文 LINE-ONLY\n第二行",
       agentProfiles: [
-        { id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "deepseek-flash", modeId: "full-access", systemPrompt: `受管会话角色：编码实施。\n\n${BODY}` },
+        { id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "deepseek-flash", modeId: "full-access", systemPrompt: `受管会话角色：任务执行。\n\n${BODY}` },
       ],
       mcp: { enabled: true, injectIntoAgents: true },
       tools: { enabled: true, groups: { orchestration: true } },
@@ -108,7 +102,7 @@ function fakePaseo(overrides = {}, id = "agent_1") {
       providers: {
         "codex-cchp": { paseoTools: { enabled: false, disabledTools: ["from_agents"] } },
       },
-      skills: { selection: { mode: "custom", skills: ["luno-core"] } },
+      skills: { selection: { mode: "custom", skills: ["luca-core"] } },
     },
     pluginsEnabled: true,
     plugins: { "paseo-agent-setup": { source: "directory", path: "/x", enabled: true }, "a-paseo-tools": { source: "directory", path: "/y" } },
@@ -156,19 +150,19 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   await writeRoleSources(root, bodies);
   const base = fakePaseo();
   const originalAgent = (await base.agents.ref().refresh()).agent;
-  originalAgent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${bodies.implement}`;
+  originalAgent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${bodies.implement}`;
 
   // wrapped exact / trimmed / mismatch
   let info = await collectSessionInfo(base, "agent_1", context(root));
   assert.equal(info.prompt.roleMatch, "exact");
   assert.equal(info.prompt.sourceForm, "wrapped");
   assert.equal(info.prompt.roleMatchSource, "wrapped");
-  assert.equal(info.prompt.declaredRole, "编码实施");
+  assert.equal(info.prompt.declaredRole, "任务执行");
   assert.equal(info.prompt.profile?.match, "exact");
   assert.equal(info.prompt.note, "保存的角色提示词与当前部署逐字节一致。");
   assert.equal(sessionInfoSchema.safeParse(info).success, true);
 
-  originalAgent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${bodies.implement}\n`;
+  originalAgent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${bodies.implement}\n`;
   info = await collectSessionInfo(base, "agent_1", context(root));
   assert.equal(info.prompt.roleMatch, "trimmed");
   assert.equal(info.prompt.roleMatchSource, "wrapped");
@@ -177,7 +171,7 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   assert.match(info.prompt.note, /匹配（仅首尾空白不同，内部字节未改变）/);
   assert.equal(info.prompt.note.includes("基本"), false);
 
-  originalAgent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${bodies.implement.replace("正文", "被改过")}`;
+  originalAgent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${bodies.implement.replace("正文", "被改过")}`;
   info = await collectSessionInfo(base, "agent_1", context(root));
   assert.equal(info.prompt.roleMatch, "mismatch");
   assert.equal(info.prompt.roleMatchSource, "none");
@@ -189,12 +183,12 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   assert.equal(info.prompt.roleMatch, "mismatch");
   assert.equal(info.prompt.roleName, null);
   assert.equal(info.prompt.declaredRole, null);
-  assert.equal(info.prompt.note, "已保存的角色声明不在已登记的六角色中。");
+  assert.equal(info.prompt.note, "已保存的角色声明不在已登记的三角色中。");
 
-  originalAgent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${bodies.implement.slice(0, 8)}`;
+  originalAgent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${bodies.implement.slice(0, 8)}`;
   info = await collectSessionInfo(base, "agent_1", context(root));
   assert.equal(info.prompt.roleMatch, "mismatch");
-  assert.equal(info.prompt.roleName, "编码实施");
+  assert.equal(info.prompt.roleName, "任务执行");
 
   originalAgent.persistence.metadata.systemPrompt = "";
   info = await collectSessionInfo(base, "agent_1", context(root));
@@ -220,10 +214,10 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   originalAgent.persistence = savedPersistence;
 
   // 声明检测副本先去前导空白；全文仍保持原内容，仅判为 trimmed。
-  originalAgent.persistence.metadata.systemPrompt = `\n  \n受管会话角色：编码实施。\n\n${bodies.implement}`;
+  originalAgent.persistence.metadata.systemPrompt = `\n  \n受管会话角色：任务执行。\n\n${bodies.implement}`;
   info = await collectSessionInfo(base, "agent_1", context(root));
-  assert.equal(info.prompt.roleName, "编码实施");
-  assert.equal(info.prompt.declaredRole, "编码实施");
+  assert.equal(info.prompt.roleName, "任务执行");
+  assert.equal(info.prompt.declaredRole, "任务执行");
   assert.equal(info.prompt.roleMatch, "trimmed");
   assert.equal(info.prompt.sourceForm, "wrapped");
   assert.equal(info.prompt.roleMatchSource, "wrapped");
@@ -232,7 +226,7 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   // bare exact / trimmed（纯角色正文，无声明；不依赖 SDK 来源，declaredRole 必须为空）
   originalAgent.persistence.metadata.systemPrompt = bodies.implement;
   info = await collectSessionInfo(base, "agent_1", context(root));
-  assert.equal(info.prompt.roleName, "编码实施");
+  assert.equal(info.prompt.roleName, "任务执行");
   assert.equal(info.prompt.declaredRole, null);
   assert.equal(info.prompt.roleMatch, "exact");
   assert.equal(info.prompt.sourceForm, "bare");
@@ -256,7 +250,7 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   // 纯正文带前导空白：仍按纯正文匹配，不产生声明角色。
   originalAgent.persistence.metadata.systemPrompt = "\n  " + bodies.implement;
   info = await collectSessionInfo(base, "agent_1", context(root));
-  assert.equal(info.prompt.roleName, "编码实施");
+  assert.equal(info.prompt.roleName, "任务执行");
   assert.equal(info.prompt.declaredRole, null);
   assert.equal(info.prompt.sourceForm, "bare");
   assert.equal(info.prompt.roleMatch, "trimmed");
@@ -272,7 +266,7 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   const dupRoot = await tempDir(t, "session-info-ambiguous-");
   const dupBodies = Object.fromEntries(Object.keys(ROLE_FILES).map((key) => [key, `你是${ROLE_NAMES[key]}，同样正文。\n`]));
   dupBodies.implement = "完全相同的纯正文";
-  dupBodies.write = "完全相同的纯正文";
+  dupBodies.review = "完全相同的纯正文";
   await writeRoleSources(dupRoot, dupBodies);
   originalAgent.persistence.metadata.systemPrompt = "完全相同的纯正文";
   info = await collectSessionInfo(base, "agent_1", context(dupRoot));
@@ -282,7 +276,7 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
 
   // one role missing on disk + bare prompt: cannot prove it's not the missing role.
   const partialRoot = await tempDir(t, "session-info-partial-");
-  await writeRoleSources(partialRoot, { dispatch: bodies.dispatch, deploy: bodies.deploy, review: bodies.review, investigate: bodies.investigate, write: bodies.write });
+  await writeRoleSources(partialRoot, { dispatch: bodies.dispatch, review: bodies.review });
   originalAgent.persistence.metadata.systemPrompt = bodies.dispatch;
   info = await collectSessionInfo(base, "agent_1", context(partialRoot));
   assert.equal(info.prompt.roleMatch, "unverified");
@@ -343,37 +337,37 @@ test("SI-04 Profile 只按实际 provider 网关与精确 Profile ID 匹配；�
   }, "agent_1", context(root));
 
   // Profile matches wrapped prompt and exact gateway-specific id.
-  let info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: `受管会话角色：编码实施。\n\n${BODY}` }]);
+  let info = await make([{ id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: `受管会话角色：任务执行。\n\n${BODY}` }]);
   assert.equal(agent.provider, "codex-cchp");
   assert.equal(info.prompt.profile?.id, "cchp-implement");
   assert.equal(info.prompt.profile?.match, "exact");
 
   // Saved managed Profile is always compared with the wrapped role source: pure body mismatches.
-  info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
+  info = await make([{ id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
   assert.equal(info.prompt.profile?.match, "mismatch");
 
   // Wrong gateway prefix, same provider must not match.
-  info = await make([{ id: "cch-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
+  info = await make([{ id: "cch-implement", name: "任务执行", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
   assert.equal(info.prompt.profile, null);
 
   // Correct gateway, wrong provider must not match.
-  info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cch", model: "m", modeId: "full-access", systemPrompt: BODY }]);
+  info = await make([{ id: "cchp-implement", name: "任务执行", provider: "codex-cch", model: "m", modeId: "full-access", systemPrompt: BODY }]);
   assert.equal(info.prompt.profile, null);
 
   // Same gateway, another role must not match.
-  info = await make([{ id: "cchp-write", name: "文稿撰写", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
+  info = await make([{ id: "cchp-review", name: "独立审查", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
   assert.equal(info.prompt.profile, null);
 
   // 仅首尾空白差异的 Profile 保留 trimmed 技术状态，不改变内部字节；会话在 Profile 之外仍按自身来源判定。
-  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${BODY}`;
-  info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: ` 受管会话角色：编码实施。\n\n${BODY}\n` }]);
+  agent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${BODY}`;
+  info = await make([{ id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: ` 受管会话角色：任务执行。\n\n${BODY}\n` }]);
   assert.equal(info.prompt.roleMatch, "exact");
   assert.equal(info.prompt.profile?.match, "trimmed");
-  assert.equal(info.prompt.profile?.systemPromptLength, ` 受管会话角色：编码实施。\n\n${BODY}\n`.length);
+  assert.equal(info.prompt.profile?.systemPromptLength, ` 受管会话角色：任务执行。\n\n${BODY}\n`.length);
 
   // 反向混合态：会话 trimmed，但 Profile 正文不一致，仍保留 Profile mismatch。
-  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${BODY}\n`;
-  info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: "different" }]);
+  agent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${BODY}\n`;
+  info = await make([{ id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: "different" }]);
   assert.equal(info.prompt.roleMatch, "trimmed");
   assert.equal(info.prompt.profile?.match, "mismatch");
 });
@@ -414,19 +408,19 @@ test("SI-02 技能扫描复用受管/导入边界：缺目录、软链与占位�
   const root = await tempDir(t, "session-info-skills-");
   const managedRoot = join(root, "managed");
   const importedRoot = join(root, "imported");
-  await mkdir(join(managedRoot, "luno-core"), { recursive: true });
-  await writeFile(join(managedRoot, "luno-core", "SKILL.md"), "---\nname: luno-core\ndescription: 核心\n---\n正文");
+  await mkdir(join(managedRoot, "luca-core"), { recursive: true });
+  await writeFile(join(managedRoot, "luca-core", "SKILL.md"), "---\nname: luca-core\ndescription: 核心\n---\n正文");
   await mkdir(join(importedRoot, "ready"), { recursive: true });
   await writeFile(join(importedRoot, "ready", "SKILL.md"), "---\nname: ready\ndescription: 就绪\n---\n正文");
   await mkdir(join(importedRoot, "publishing"), { recursive: true });
   const base = fakePaseo();
   const ctx = {
-    checkout: "", skills: { enabled: true, managedRoot, importedRoot, disabled: ["luno-ops"] }, mcpServers: [], tracker: createContributionTracker(),
+    checkout: "", skills: { enabled: true, managedRoot, importedRoot, disabled: ["luca-work"] }, mcpServers: [], tracker: createContributionTracker(),
     settings: { configured: true, available: true, error: null },
   };
   let info = await collectSessionInfo(base, "agent_1", ctx);
   assert.equal(info.skills.declared.ok, true);
-  assert.deepEqual(info.skills.declared.managed.map((s) => s.name), ["luno-core"]);
+  assert.deepEqual(info.skills.declared.managed.map((s) => s.name), ["luca-core"]);
   assert.deepEqual(info.skills.declared.imported.map((s) => s.name), ["ready"], "发布占位目录跳过");
 
   // Missing managed root: strict listSkills reports fixed code.
@@ -931,21 +925,21 @@ test("loadConfigWithCheckout 单次读取同时返回 MCP 配置与 checkout；�
 
 test("历史版本判定只认受信共享配置里已确认部署过的原文；非部署 Git 历史不算证据", async (t) => {
   const root = await tempDir(t, "session-info-history-");
-  const current = "你是编码实施，负责角色。\n当前部署正文\n";
-  const old = "你是编码实施，负责角色。\n上一版已部署正文\n";
+  const current = "你是任务执行，负责角色。\n当前部署正文\n";
+  const old = "你是任务执行，负责角色。\n上一版已部署正文\n";
   const allBodies = Object.fromEntries(Object.keys(ROLE_FILES).map((key) => [key, `你是${ROLE_NAMES[key]}，负责角色。\n当前${ROLE_NAMES[key]}正文\n`]));
   allBodies.implement = current;
   await writeRoleSources(root, allBodies);
   const base = fakePaseo();
   const agent = (await base.agents.ref().refresh()).agent;
-  const wrappedOld = `受管会话角色：编码实施。\n\n${old}`;
+  const wrappedOld = `受管会话角色：任务执行。\n\n${old}`;
 
   // 显式受信历史（wrapped exact / wrapped trimmed）才显示 older。
   agent.persistence.metadata.systemPrompt = wrappedOld;
   let info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: old } }));
   assert.equal(info.prompt.roleMatch, "older");
   assert.equal(info.prompt.roleMatchSource, "history");
-  assert.equal(info.prompt.roleName, "编码实施");
+  assert.equal(info.prompt.roleName, "任务执行");
   assert.equal(sessionInfoSchema.safeParse(info).success, true);
   assert.match(info.prompt.note, /已确认部署的历史版本/);
 
@@ -955,13 +949,13 @@ test("历史版本判定只认受信共享配置里已确认部署过的原文�
   assert.equal(info.prompt.roleMatchSource, "history");
 
   // 当前 trimmed 仍然是正常成功匹配，不会被历史误判为较旧。
-  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${current}\n`;
+  agent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${current}\n`;
   info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: old } }));
   assert.equal(info.prompt.roleMatch, "trimmed");
   assert.equal(info.prompt.roleMatchSource, "wrapped");
 
   // 当前部署与历史意外相同（或当前 were exact）仍优先当前 exact。
-  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${current}`;
+  agent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${current}`;
   info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: current } }));
   assert.equal(info.prompt.roleMatch, "exact");
   assert.equal(info.prompt.roleMatchSource, "wrapped");
@@ -1056,8 +1050,8 @@ test("历史版本判定只认受信共享配置里已确认部署过的原文�
 
 test("旧会话+旧 Profile 同时出现：会话 older，Profile 仍只比当前 wrapper 判红 mismatch", async (t) => {
   const root = await tempDir(t, "session-info-old-profile-");
-  const current = "你是编码实施，负责角色。\n当前正文\n";
-  const old = "你是编码实施，负责角色。\n旧正文\n";
+  const current = "你是任务执行，负责角色。\n当前正文\n";
+  const old = "你是任务执行，负责角色。\n旧正文\n";
   const allBodies = Object.fromEntries(Object.keys(ROLE_FILES).map((key) => [key, `你是${ROLE_NAMES[key]}，负责角色。\n当前${ROLE_NAMES[key]}正文\n`]));
   allBodies.implement = current;
   await writeRoleSources(root, allBodies);
@@ -1065,11 +1059,11 @@ test("旧会话+旧 Profile 同时出现：会话 older，Profile 仍只比当�
   const paseo = {
     ...base,
     config: { get: async () => ({ requestId: "r", config: { daemon: {
-      agentProfiles: [{ id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "deepseek-flash", modeId: "full-access", systemPrompt: `受管会话角色：编码实施。\n\n${old}` }],
+      agentProfiles: [{ id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "deepseek-flash", modeId: "full-access", systemPrompt: `受管会话角色：任务执行。\n\n${old}` }],
     } } }) },
   };
   const agent = (await paseo.agents.ref().refresh()).agent;
-  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${old}`;
+  agent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${old}`;
   const info = await collectSessionInfo(paseo, "agent_1", context(root, { deployedRoleHistory: { implement: old } }));
   assert.equal(info.prompt.roleMatch, "older");
   assert.equal(info.prompt.profile?.match, "mismatch", "旧 Profile 仍红");
@@ -1079,18 +1073,18 @@ test("旧会话+旧 Profile 同时出现：会话 older，Profile 仍只比当�
 test("共享 checkout 解析与当前会话信息角色比对口径一致", async (t) => {
   const root = await tempDir(t, "session-info-checkout-consistency-");
   const checkout = join(root, "checkout");
-  const body = "你是编码实施，负责角色。\n正文\n";
+  const body = "你是任务执行，负责角色。\n正文\n";
   await writeRoleSource(checkout, "implement", body);
   const configPath = join(root, "agent-setup.json");
   await writeFile(configPath, JSON.stringify({ ...MINIMAL_CONFIG, shared: { enabled: false, checkout } }));
   const loaded = loadConfigWithCheckout(configPath);
   const base = fakePaseo();
   const agent = (await base.agents.ref().refresh()).agent;
-  agent.persistence.metadata.systemPrompt = `受管会话角色：编码实施。\n\n${body}`;
+  agent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${body}`;
   const info = await collectSessionInfo(base, "agent_1", context(loaded.checkout));
   assert.equal(info.prompt.roleMatch, "exact");
-  assert.equal(info.prompt.declaredRole, "编码实施");
-  assert.equal(info.agent.persistedSystemPrompt.roleName, "编码实施");
+  assert.equal(info.prompt.declaredRole, "任务执行");
+  assert.equal(info.agent.persistedSystemPrompt.roleName, "任务执行");
 
   // 非法 checkout 经同一解析入口得到空串，会话信息如实标为未验证而非误判普通会话。
   const badPath = join(root, "bad-agent-setup.json");
@@ -1152,8 +1146,8 @@ test("SI-A06 Profile 先按 ID 与 provider 唯一定位，再判正文缺失，
 
   for (const [systemPrompt, expectedLength] of [[null, null], ["", 0], ["   \n\t ", 6]]) {
     const profiles = [systemPrompt === null
-      ? { id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access" }
-      : { id: "cchp-implement", name: "编码实施", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt }];
+      ? { id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "m", modeId: "full-access" }
+      : { id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt }];
     const info = await make(profiles);
     assert.equal(info.prompt.profile?.id, "cchp-implement", "定位到 Profile");
     assert.equal(info.prompt.profile?.match, "missing", "正文缺失不等同于未找到配置");
@@ -1162,9 +1156,9 @@ test("SI-A06 Profile 先按 ID 与 provider 唯一定位，再判正文缺失，
   }
 
   // 找不到对应 ID/provider 时仍为 null。
-  let info = await make([{ id: "cchp-write", name: "文稿撰写", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
+  let info = await make([{ id: "cchp-review", name: "独立审查", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
   assert.equal(info.prompt.profile, null);
-  info = await make([{ id: "cchp-implement", name: "编码实施", provider: "codex-cch", model: "m", modeId: "full-access", systemPrompt: BODY }]);
+  info = await make([{ id: "cchp-implement", name: "任务执行", provider: "codex-cch", model: "m", modeId: "full-access", systemPrompt: BODY }]);
   assert.equal(info.prompt.profile, null);
 });
 

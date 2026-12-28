@@ -184,14 +184,11 @@ def staging_residue(actions, tree):
     return residue
 
 
-# 共用六角色：机器键、角色名和受管源文件。
+# 共用三角色：机器键、角色名和受管源文件。
 PASEO_ROLE_SPECS = (
     ("dispatch", "总控调度", "prompt/DISPATCH.md"),
-    ("implement", "编码实施", "subagents/IMPLEMENT.md"),
-    ("deploy", "生产运维", "subagents/DEPLOY.md"),
+    ("implement", "任务执行", "subagents/IMPLEMENT.md"),
     ("review", "独立审查", "subagents/REVIEW.md"),
-    ("investigate", "故障排查", "subagents/INVESTIGATE.md"),
-    ("write", "文稿撰写", "subagents/WRITE.md"),
 )
 PROFILE_GATEWAY_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
@@ -228,7 +225,7 @@ def profile_prompt_values(checkout, gateways, read=Path.read_bytes):
 
 
 def role_prompt_values(checkout, read=Path.read_bytes):
-    """六角色的原文。运行端再按各自的启动入口包装。"""
+    """三角色的原文。运行端再按各自的启动入口包装。"""
     roles = {}
     for key, name, relative in PASEO_ROLE_SPECS:
         body = _profile_source_text(checkout, relative, read)
@@ -883,9 +880,9 @@ def main(argv=None):
     modes.add_argument("--check-installer-upgrade", metavar="TARGET_REV",
                        help="只读：旧版 checkout 与目标安装器同一实际根均 match 且投影一致；不写文件")
     modes.add_argument("--render-paseo-profile-prompts", nargs="+", metavar="GATEWAY",
-                       help="只读：向 stdout 输出 <网关>-<六角色键> 的完整 Profile systemPrompt")
+                       help="只读：向 stdout 输出 <网关>-<三角色键> 的完整 Profile systemPrompt")
     modes.add_argument("--render-minis-role-prompts", action="store_true",
-                       help="只读：向 stdout 输出六角色的名称及未经裁边的共用正文")
+                       help="只读：向 stdout 输出三角色的名称及未经裁边的共用正文")
     args = parser.parse_args(argv)
     if args.previous and not args.apply:
         parser.error("--previous requires --apply")

@@ -64,7 +64,7 @@ test("daemon 设置存储保存、重读、冲突与 hook 生效", { skip: STORE
       values: {
         providers: ["codex-cchp"],
         skillsEnabled: true,
-        disabledSkills: ["luno-ops"],
+        disabledSkills: ["luca-work"],
         servers: [{ id: "plain", enabled: false }],
       },
     });
