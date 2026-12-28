@@ -20,21 +20,21 @@ interface Workspace {
   archivingAt?: string | null;
 }
 
-interface InFlight {
-  key: string;
-  promise: Promise<string>;
+interface DispatchOperation {
+  idempotencyKey: string;
+  promise?: Promise<string>;
 }
 
-interface OpenFailed {
+interface PendingOpen {
   agentId: string;
 }
 
-// 插件生命周期内的防重状态：弹层重挂载或连点时复用同一次创建。
-const inFlight = new Map<string, InFlight>();
-const openFailed = new Map<string, OpenFailed>();
+// 插件生命周期内的防重状态：按 daemon/workspace/profile 隔离，重挂载和后续点击复用同一次创建。
+const operations = new Map<string, DispatchOperation>();
+const pendingOpen = new Map<string, PendingOpen>();
 
-function baseKey(workspaceId: string, candidate: DispatchCandidate): string {
-  return `${workspaceId}\u0000${candidate.provider}\u0000${candidate.profileId}`;
+function baseKey(hostId: string, workspaceId: string, candidate: DispatchCandidate): string {
+  return `${hostId}\u0000${workspaceId}\u0000${candidate.provider}\u0000${candidate.profileId}`;
 }
 
 function newIdempotencyKey(workspaceId: string, candidate: DispatchCandidate): string {
@@ -45,19 +45,15 @@ function newIdempotencyKey(workspaceId: string, candidate: DispatchCandidate): s
   return `paseo-agent-setup:dispatch:${workspaceId}:${candidate.profileId}:${id}`;
 }
 
-function errorText(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  return "创建或打开总控会话失败。";
-}
-
-function notifyOpenFailure(agentId: string) {
-  console.warn("paseo-agent-setup: dispatch created but open failed", agentId);
-}
+const CREATE_ERROR = "创建总控会话失败，请稍后重试。";
+const OPEN_ERROR = "总控已创建，但打开会话失败；请重试打开，不会重复创建。";
+const OPEN_UNSUPPORTED = "当前宿主不支持打开会话，未创建总控会话。";
 
 /** 仅展示网关、提供方与 Profile 名，不返回或渲染角色正文。 */
 export function createDispatchShortcutContent(paseo: PluginClientContext["paseo"]) {
   return function DispatchShortcutContent(props: PluginButtonContentProps) {
-    const { workspaceId, theme, layout, navigation, close } = props;
+    const { workspaceId, theme, layout, navigation, close, host } = props;
+    const hostId = host.id;
     const [info, setInfo] = useState<DispatchShortcutInfo | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
@@ -76,77 +72,101 @@ export function createDispatchShortcutContent(paseo: PluginClientContext["paseo"
         if (!mounted.current) return;
         setInfo(result);
         setError(null);
-      } catch (cause) {
+      } catch {
         if (!mounted.current) return;
-        setError(errorText(cause));
+        setError("无法读取当前网关与总控 Profile，请稍后重试。");
       }
     }, [rpc, workspaceId]);
 
     useEffect(() => { void reload(); }, [reload]);
 
-    const open = useCallback((agentId: string) => {
-      if (!navigation?.openAgent) {
-        setError("当前宿主不支持打开会话；总控已创建，请在会话列表中打开。");
+    const open = useCallback((agentId: string, key: string): boolean => {
+      if (typeof navigation?.openAgent !== "function") {
+        pendingOpen.set(key, { agentId });
+        setError(OPEN_UNSUPPORTED);
         return false;
       }
       try {
-        navigation.openAgent({ agentId });
-      } catch (cause) {
-        setError(`总控已创建，但打开会话失败：${errorText(cause)}`);
+        navigation.openAgent({ agentId, serverId: hostId });
+      } catch {
+        pendingOpen.set(key, { agentId });
+        setError(OPEN_ERROR);
         return false;
       }
+      pendingOpen.delete(key);
+      operations.delete(key);
+      setError(null);
       setOpened(true);
       close();
       return true;
-    }, [navigation, close]);
+    }, [navigation, close, hostId]);
+
+    // 已由重挂载前的创建完成但尚未打开时，只恢复打开，不再次创建。
+    useEffect(() => {
+      if (!info) return;
+      const candidate = info.autoCandidate;
+      if (!candidate) return;
+      const key = baseKey(hostId, workspaceId, candidate);
+      const pending = pendingOpen.get(key);
+      if (pending) open(pending.agentId, key);
+    }, [info, hostId, workspaceId, open]);
 
     const create = useCallback(async (candidate: DispatchCandidate) => {
-      const key = baseKey(workspaceId, candidate);
-      const pendingOpen = openFailed.get(key);
-      if (pendingOpen) {
-        // 已创建但上次打开失败：只重试打开，绝不再次创建。
-        setError(null);
-        if (open(pendingOpen.agentId)) openFailed.delete(key);
+      const key = baseKey(hostId, workspaceId, candidate);
+      if (typeof navigation?.openAgent !== "function") {
+        setError(OPEN_UNSUPPORTED);
         return;
       }
       setError(null);
-      let flight = inFlight.get(key);
-      if (!flight) {
+      const pending = pendingOpen.get(key);
+      if (pending) {
+        open(pending.agentId, key);
+        return;
+      }
+      let operation = operations.get(key);
+      if (!operation) {
+        operation = { idempotencyKey: newIdempotencyKey(workspaceId, candidate) };
+        operations.set(key, operation);
+      }
+      const current = operation;
+      if (!current.promise) {
         const promise = (async () => {
           const handle = await paseo.workspaces.ref(workspaceId).agents.create({
-            idempotencyKey: newIdempotencyKey(workspaceId, candidate),
-            config: candidate.config as unknown as Parameters<ReturnType<typeof paseo.workspaces.ref>["agents"]["create"]>[0]["config"],
+            idempotencyKey: current.idempotencyKey,
+            config: candidate.config,
           });
           return handle.id;
         })();
-        flight = { key, promise };
-        inFlight.set(key, flight);
+        current.promise = promise;
+        promise.then(
+          (agentId) => {
+            if (current.promise === promise) current.promise = undefined;
+            pendingOpen.set(key, { agentId });
+          },
+          () => {
+            // 保留同一幂等键供下一次重试，避免超时或丢失响应时重复创建。
+            if (current.promise === promise) current.promise = undefined;
+          },
+        );
       }
       setBusy(key);
       try {
-        const agentId = await flight.promise;
-        if (inFlight.get(key) === flight) inFlight.delete(key);
+        const agentId = await current.promise;
         if (!mounted.current) return;
-        if (!open(agentId)) {
-          openFailed.set(key, { agentId });
-        }
-      } catch (cause) {
-        if (inFlight.get(key) === flight) inFlight.delete(key);
+        const unresolved = pendingOpen.get(key) ?? { agentId };
+        if (open(unresolved.agentId, key)) operations.delete(key);
+      } catch {
         if (!mounted.current) return;
-        setError(errorText(cause));
+        setError(CREATE_ERROR);
       } finally {
         if (mounted.current) setBusy((current) => current === key ? null : current);
       }
-    }, [paseo, workspaceId, open]);
+    }, [paseo, workspaceId, open, navigation, hostId]);
 
     const buttons: Array<{ candidate: DispatchCandidate; primary: boolean }> =
       info?.autoCandidate
         ? [{ candidate: info.autoCandidate, primary: true }]
-        : (info?.candidates ?? [])
-            .filter((candidate) => info?.activeGateways.length
-              ? info.activeGateways.includes(candidate.gateway) || info.missingGateways.includes(candidate.gateway)
-              : true)
-            .map((candidate) => ({ candidate, primary: false }));
+        : (info?.candidates ?? []).map((candidate) => ({ candidate, primary: false }));
 
     const palette = theme.colors;
     return (
@@ -155,7 +175,7 @@ export function createDispatchShortcutContent(paseo: PluginClientContext["paseo"
           新建总控
         </Text>
         <Text style={{ color: palette.foregroundMuted, fontSize: 13 }}>
-          在当前工作区新建并打开一个空的顶层总控会话（不发送任务）。
+          打开入口后，点击下方按钮在当前工作区新建并打开一个空的顶层总控会话（不发送任务）。
         </Text>
         {info ? (
           <Text testID="dispatch-gateways" style={{ color: palette.foregroundMuted, fontSize: 13 }}>
@@ -193,9 +213,9 @@ export function createDispatchShortcutContent(paseo: PluginClientContext["paseo"
           </Text>
         ) : null}
         {buttons.map(({ candidate, primary }) => {
-          const key = baseKey(workspaceId, candidate);
+          const key = baseKey(hostId, workspaceId, candidate);
           const isBusy = busy === key;
-          const pendingOpen = openFailed.has(key);
+          const pending = pendingOpen.has(key);
           return (
             <Pressable
               key={key}
@@ -223,7 +243,7 @@ export function createDispatchShortcutContent(paseo: PluginClientContext["paseo"
               >
                 {primary
                   ? (isBusy ? "正在创建…" : "新建总控")
-                  : `${pendingOpen ? "打开" : "新建总控"} · 网关 ${candidate.gateway}（${candidate.provider}）`}
+                  : `${pending ? "打开" : "新建总控"} · 网关 ${candidate.gateway}（${candidate.provider}）`}
               </Text>
               {!primary ? (
                 <Text style={{ color: palette.foregroundMuted, fontSize: 12, marginTop: 2 }}>
@@ -312,8 +332,8 @@ export function addDispatchShortcutHeaderButtons(client: HeaderHost): () => void
         void subscription.release();
       };
     })
-    .catch((error: unknown) => {
-      if (!stopped) console.warn("paseo-agent-setup: workspace list unavailable", error);
+    .catch(() => {
+      if (!stopped) console.warn("paseo-agent-setup: workspace list unavailable");
     });
 
   return () => {

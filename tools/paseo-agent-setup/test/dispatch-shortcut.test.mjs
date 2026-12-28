@@ -50,8 +50,9 @@ function agent(overrides = {}) {
   };
 }
 
-function fakePaseo({ profiles = [profile()], agents = [agent()], configError = false, listError = false } = {}) {
+function fakePaseo({ profiles = [profile()], agents = [agent()], pages, configError = false, listError = false } = {}) {
   const calls = [];
+  const pageList = pages ?? [{ agents, pageInfo: { hasMore: false, nextCursor: null } }];
   return {
     calls,
     config: {
@@ -64,15 +65,24 @@ function fakePaseo({ profiles = [profile()], agents = [agent()], configError = f
       list: async (options) => {
         calls.push(options);
         if (listError) throw new Error("agents down");
-        return { entries: agents.map((a) => ({ agent: a })), pageInfo: {} };
+        const index = options.page?.cursor ? Number(options.page.cursor) : 0;
+        const page = pageList[index] ?? { agents: [], pageInfo: { hasMore: false, nextCursor: null } };
+        return { entries: page.agents.map((a) => ({ agent: a })), pageInfo: page.pageInfo };
       },
     },
   };
 }
 
-test("唯一活跃网关直接确定总控 Profile，完整传递有效参数且不含展示字段", async (t) => {
+test("唯一活跃网关确定总控 Profile，只传白名单启动字段且合并 featureValues/options", async (t) => {
   const checkout = await checkoutWithDispatch(t);
-  const paseo = fakePaseo();
+  const paseo = fakePaseo({
+    profiles: [profile({
+      featureValues: { service_tier: "fast", fast_mode: true },
+      toolPolicy: { tools: { bash: false } },
+      mcpServers: { demo: { command: "x" } },
+      unknownField: "ignored",
+    })],
+  });
   const info = await collectDispatchShortcut(paseo, "wks_1", checkout);
   assert.deepEqual(info.activeGateways, ["cchp"]);
   assert.equal(info.reason, null);
@@ -82,10 +92,13 @@ test("唯一活跃网关直接确定总控 Profile，完整传递有效参数且
     provider: "codex-cchp/gpt-6.3-astra",
     modeId: "full-access",
     thinkingOptionId: "medium",
-    options: { service_tier: "default" },
+    options: { service_tier: "default", fast_mode: true },
     systemPrompt: EXPECTED,
   });
   assert.equal(Object.hasOwn(info.autoCandidate.config, "notes"), false, "私人备注不进入创建参数");
+  assert.equal(Object.hasOwn(info.autoCandidate.config, "toolPolicy"), false, "toolPolicy 不改变权限");
+  assert.equal(Object.hasOwn(info.autoCandidate.config, "mcpServers"), false, "mcpServers 不透传");
+  assert.equal(Object.hasOwn(info.autoCandidate.config, "unknownField"), false, "未知字段不透传");
   assert.equal((info.reason ?? "").includes("service_tier"), false, "说明不含私人字段值");
   assert.equal((info.reason ?? "").includes(EXPECTED), false, "说明不含角色正文");
   assert.equal(info.candidates[0].profileName.includes(EXPECTED), false, "展示名不含角色正文");
@@ -152,18 +165,66 @@ test("Profile 非空但不与受管检出总控正文一致时不作为候选", 
   assert.match(info.reason, /未找到.*总控正文一致/);
 });
 
-test("同一网关出现多个不同 Profile 或未知网关时停止自动选择并说明", async (t) => {
+test("重复 Profile id 整组不可选；其他唯一 id 仍正常，多网关或未知网关停止自动选择", async (t) => {
   const checkout = await checkoutWithDispatch(t);
-  const dup = fakePaseo({
+  const duplicate = fakePaseo({
     profiles: [
-      profile(),
-      profile({ provider: "codex-cchp", id: "cchp-dispatch" }),
+      profile({ name: "第一个" }),
+      profile({ name: "第二个" }),
     ],
     agents: [agent()],
   });
-  const dupInfo = await collectDispatchShortcut(dup, "wks_1", checkout);
-  assert.equal(dupInfo.autoCandidate, null);
-  assert.match(dupInfo.reason, /无法唯一/);
+  const duplicateInfo = await collectDispatchShortcut(duplicate, "wks_1", checkout);
+  assert.deepEqual(duplicateInfo.candidates, [], "重复 id 整组排除，不保留首个");
+  assert.equal(duplicateInfo.autoCandidate, null);
+
+  const duplicateBeforeFilter = fakePaseo({
+    profiles: [
+      profile(),
+      profile({ name: "不同正文", systemPrompt: "非总控正文", model: "other-model" }),
+      profile({ id: "cch-dispatch", provider: "codex-cch", name: "唯一 CCH" }),
+    ],
+    agents: [agent({ provider: "codex-cch" })],
+  });
+  const filteredInfo = await collectDispatchShortcut(duplicateBeforeFilter, "wks_1", checkout);
+  assert.deepEqual(filteredInfo.candidates.map((c) => c.profileId), ["cch-dispatch"],
+    "id 查重在正文/provider 过滤之前，重复组整组不可选，其他唯一 id 可正常选");
+  assert.equal(filteredInfo.autoCandidate?.profileId, "cch-dispatch");
+
+  const unique = fakePaseo({
+    profiles: [
+      profile(),
+      profile({ id: "cch-dispatch", provider: "codex-cch", name: "总控调度 · CCH" }),
+    ],
+    agents: [agent({ provider: "codex-cch" })],
+  });
+  const uniqueInfo = await collectDispatchShortcut(unique, "wks_1", checkout);
+  assert.equal(uniqueInfo.autoCandidate?.profileId, "cch-dispatch");
+  assert.equal(uniqueInfo.candidates.length, 2);
+
+  const multiGateway = fakePaseo({
+    profiles: [
+      profile(),
+      profile({ id: "cch-dispatch", provider: "codex-cch", name: "总控调度 · CCH" }),
+    ],
+    agents: [agent({ id: "a1", provider: "codex-cchp" }), agent({ id: "a2", provider: "codex-cch" })],
+  });
+  const multiGatewayInfo = await collectDispatchShortcut(multiGateway, "wks_1", checkout);
+  assert.equal(multiGatewayInfo.autoCandidate, null);
+  assert.match(multiGatewayInfo.reason, /多个活跃网关/);
+
+  const sameGatewayProviders = fakePaseo({
+    profiles: [profile()],
+    agents: [
+      agent({ id: "a1", provider: "codex-cchp" }),
+      agent({ id: "a2", provider: "claude-cchp" }),
+    ],
+  });
+  const sameGatewayInfo = await collectDispatchShortcut(sameGatewayProviders, "wks_1", checkout);
+  assert.deepEqual(sameGatewayInfo.activeGateways, ["cchp"]);
+  assert.deepEqual(sameGatewayInfo.ambiguousGateways, ["cchp"]);
+  assert.equal(sameGatewayInfo.autoCandidate, null);
+  assert.match(sameGatewayInfo.reason, /无法唯一/);
 
   const unknown = fakePaseo({
     profiles: [profile()],
@@ -183,4 +244,41 @@ test("受管检出正文缺失、配置读取失败或会话读取失败时给�
   const checkout = await checkoutWithDispatch(t);
   assert.equal((await collectDispatchShortcut(fakePaseo({ configError: true }), "wks_1", checkout)).reason, "config_read_failed");
   assert.match((await collectDispatchShortcut(fakePaseo({ listError: true }), "wks_1", checkout)).reason, /无法读取当前工作区会话/);
+});
+
+test("会话列表分页读取完整；未读完时不自动选择", async (t) => {
+  const checkout = await checkoutWithDispatch(t);
+  const paged = fakePaseo({
+    profiles: [profile(), profile({ id: "cch-dispatch", provider: "codex-cch", name: "CCH" })],
+    pages: [
+      { agents: [agent({ id: "p1", provider: "codex-cchp" })], pageInfo: { hasMore: true, nextCursor: "1" } },
+      { agents: [agent({ id: "p2", provider: "codex-cch" })], pageInfo: { hasMore: false, nextCursor: null } },
+    ],
+  });
+  const info = await collectDispatchShortcut(paged, "wks_1", checkout);
+  assert.equal(paged.calls.length, 2);
+  assert.equal(paged.calls[1].page.cursor, "1");
+  assert.deepEqual(info.activeGateways, ["cch", "cchp"]);
+  assert.equal(info.autoCandidate, null);
+  assert.match(info.reason, /多个活跃网关/);
+
+  const incomplete = fakePaseo({
+    pages: [
+      { agents: [agent()], pageInfo: { hasMore: true, nextCursor: null } },
+    ],
+  });
+  const incompleteInfo = await collectDispatchShortcut(incomplete, "wks_1", checkout);
+  assert.equal(incompleteInfo.autoCandidate, null);
+  assert.match(incompleteInfo.reason, /未完整读取/);
+
+  const looped = fakePaseo({
+    pages: [
+      { agents: [agent()], pageInfo: { hasMore: true, nextCursor: "1" } },
+      { agents: [agent()], pageInfo: { hasMore: true, nextCursor: "1" } },
+    ],
+  });
+  const loopedInfo = await collectDispatchShortcut(looped, "wks_1", checkout);
+  assert.equal(looped.calls.length, 2);
+  assert.equal(loopedInfo.autoCandidate, null);
+  assert.match(loopedInfo.reason, /未完整读取/);
 });

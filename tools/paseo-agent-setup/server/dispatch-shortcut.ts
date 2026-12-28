@@ -28,20 +28,30 @@ function readDispatchBody(checkout: string): string | null {
   }
 }
 
-const CONFIG_FIELDS = [
-  "modeId", "thinkingOptionId", "featureValues", "options", "systemPrompt", "toolPolicy", "mcpServers",
-] as const;
+type ProfileConfig = {
+  provider: string;
+  modeId?: string;
+  thinkingOptionId?: string;
+  options?: Record<string, unknown>;
+  systemPrompt?: string;
+};
 
-function profileConfig(profile: Record<string, unknown>, provider: string, model: string): Record<string, unknown> {
-  // Profile 字段名与会话配置一致；只保留创建参数，去掉展示用 id/name/icon/color/notes 与私有 notes。
-  const ignored = new Set(["id", "name", "icon", "color", "notes", "provider", "model"]);
-  const config: Record<string, unknown> = { provider: `${provider}/${model}` };
-  for (const [key, value] of Object.entries(profile)) {
-    if (!ignored.has(key) && value !== undefined) config[key] = value;
+function recordValue(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+/** 只取 0.23 `PaseoAgentConfig` 的启动字段，显式 options 覆盖 featureValues；不带出未知字段或权限。 */
+function profileConfig(profile: Record<string, unknown>, provider: string, model: string): ProfileConfig {
+  const config: ProfileConfig = { provider: `${provider}/${model}` };
+  for (const key of ["modeId", "thinkingOptionId", "systemPrompt"] as const) {
+    const value = profile[key];
+    if (typeof value === "string") config[key] = value;
   }
-  for (const key of CONFIG_FIELDS) {
-    if (config[key] === undefined && profile[key] !== undefined) config[key] = profile[key];
-  }
+  const features = recordValue(profile.featureValues);
+  const options = recordValue(profile.options);
+  const merged = features || options ? { ...features, ...options } : undefined;
+  if (merged && Object.keys(merged).length) config.options = merged;
   return config;
 }
 
@@ -89,23 +99,23 @@ export async function collectDispatchShortcut(
   const profilesRaw = pickConfig(config, "agentProfiles");
   const rawProfiles = Array.isArray(profilesRaw) ? profilesRaw as unknown[] : [];
   const candidates: DispatchCandidate[] = [];
-  const seen = new Set<string>();
-  let ambiguousProfiles = false;
+  const idCounts = new Map<string, number>();
+  for (const entry of rawProfiles) {
+    if (!entry || typeof entry !== "object") continue;
+    const id = (entry as Record<string, unknown>).id;
+    if (typeof id !== "string") continue;
+    idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
+  }
   for (const entry of rawProfiles) {
     if (!entry || typeof entry !== "object") continue;
     const profile = entry as Record<string, unknown>;
     if (typeof profile.id !== "string" || typeof profile.provider !== "string") continue;
+    if ((idCounts.get(profile.id) ?? 0) > 1) continue;
     const gateway = providerGatewayFor(profile.provider);
     if (!gateway || profile.id !== `${gateway}-dispatch`) continue;
     const model = typeof profile.model === "string" ? profile.model.trim() : "";
     const prompt = typeof profile.systemPrompt === "string" ? profile.systemPrompt : "";
     if (!model || !prompt.trim() || prompt.trim() !== expected) continue;
-    const key = `${gateway}/${profile.provider}`;
-    if (seen.has(key)) {
-      ambiguousProfiles = true;
-      continue;
-    }
-    seen.add(key);
     candidates.push({
       gateway,
       provider: profile.provider,
@@ -117,27 +127,46 @@ export async function collectDispatchShortcut(
   candidates.sort((a, b) => a.gateway.localeCompare(b.gateway) || a.provider.localeCompare(b.provider));
 
   let activeGateways: string[] = [];
+  let agentsComplete = true;
   try {
-    const listed = await paseo.agents.list({
-      includeBackground: false,
-      filter: {
-        workspaceId,
-        includeArchived: false,
-        includeBackground: false,
-        excludeSubagents: true,
-        includeInternal: false,
-      },
-      page: { limit: 200 },
-    });
     const providersByGateway = new Map<string, Set<string>>();
-    for (const entry of listed.entries) {
-      const agent = entry.agent as unknown as ActiveAgent;
-      if (!agent || !isUserTopLevel(agent, workspaceId)) continue;
-      const gateway = providerGatewayFor(agent.provider);
-      if (!gateway) continue;
-      const set = providersByGateway.get(gateway) ?? new Set<string>();
-      set.add(agent.provider);
-      providersByGateway.set(gateway, set);
+    let cursor: string | undefined;
+    const seenCursors = new Set<string>();
+    let pages = 0;
+    for (;;) {
+      pages += 1;
+      if (pages > 500) {
+        agentsComplete = false;
+        break;
+      }
+      const listed = await paseo.agents.list({
+        includeBackground: false,
+        filter: {
+          workspaceId,
+          includeArchived: false,
+          includeBackground: false,
+          excludeSubagents: true,
+          includeInternal: false,
+        },
+        page: { limit: 200, ...(cursor ? { cursor } : {}) },
+      });
+      for (const entry of listed.entries) {
+        const agent = entry.agent as unknown as ActiveAgent;
+        if (!agent || !isUserTopLevel(agent, workspaceId)) continue;
+        const gateway = providerGatewayFor(agent.provider);
+        if (!gateway) continue;
+        const set = providersByGateway.get(gateway) ?? new Set<string>();
+        set.add(agent.provider);
+        providersByGateway.set(gateway, set);
+      }
+      if (!listed.pageInfo?.hasMore) break;
+      const next = listed.pageInfo.nextCursor;
+      if (!next || seenCursors.has(next)) {
+        agentsComplete = false;
+        break;
+      }
+      seenCursors.add(next);
+      cursor = next;
     }
     activeGateways = [...providersByGateway.keys()].sort();
     const ambiguousGateways: string[] = [];
@@ -147,7 +176,7 @@ export async function collectDispatchShortcut(
       const providers = [...(providersByGateway.get(gateway) ?? [])].sort();
       const matching = candidates.filter((candidate) => candidate.gateway === gateway
         && providers.includes(candidate.provider));
-      if (providers.length > 1 || matching.length > 1 || ambiguousProfiles) {
+      if (providers.length > 1 || matching.length > 1) {
         ambiguousGateways.push(gateway);
         continue;
       }
@@ -158,9 +187,11 @@ export async function collectDispatchShortcut(
       autoCandidate = matching[0];
     }
     const auto = activeGateways.length === 1 && !ambiguousGateways.length && !missingGateways.length
-      ? autoCandidate : null;
+      && agentsComplete ? autoCandidate : null;
     let reason: string | null = null;
-    if (activeGateways.length === 0) {
+    if (!agentsComplete) {
+      reason = "当前工作区会话列表未完整读取，无法唯一确定网关，请明确选择。";
+    } else if (activeGateways.length === 0) {
       reason = candidates.length
         ? "当前工作区没有活跃顶层会话，请明确选择要使用的网关。"
         : "未找到与受管检出总控正文一致的 Profile。";
@@ -180,7 +211,9 @@ export async function collectDispatchShortcut(
       ambiguousGateways,
       missingGateways,
       reason,
-      note: "网关仅取当前工作区活跃、非归档、非后台、非内部、非子代理顶层会话；Profile 正文仅用于创建参数，不在界面展示。",
+      note: agentsComplete
+        ? "网关仅取当前工作区活跃、非归档、非后台、非内部、非子代理顶层会话；Profile 正文仅用于创建参数，不在界面展示。"
+        : "当前工作区会话列表未完整读取；仅按已读部分展示，需明确选择网关。",
     };
   } catch {
     return {

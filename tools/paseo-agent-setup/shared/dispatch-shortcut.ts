@@ -7,7 +7,13 @@ export const dispatchCandidateSchema = z.object({
   provider: z.string(),
   profileId: z.string(),
   profileName: z.string(),
-  config: z.record(z.string(), z.unknown()),
+  config: z.object({
+    provider: z.string(),
+    modeId: z.string().optional(),
+    thinkingOptionId: z.string().optional(),
+    options: z.record(z.string(), z.unknown()).optional(),
+    systemPrompt: z.string().optional(),
+  }),
 });
 
 export type DispatchCandidate = z.infer<typeof dispatchCandidateSchema>;

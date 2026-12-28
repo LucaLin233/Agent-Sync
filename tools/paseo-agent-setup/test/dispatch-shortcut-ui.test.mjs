@@ -1,5 +1,5 @@
-// 组件级夹具：转译真实 client/dispatch-shortcut.tsx，核入口、唯一网关直建、多网关选择、
-// 无会话选择、连点/重挂载不重复创建、创建成功但打开失败不重建，以及不发送 prompt/父会话/后台。
+// 组件级夹具：转译真实 client/dispatch-shortcut.tsx，核安全两步入口、唯一网关预选、多/无网关选择、
+// 连点/重挂载/卸载完成重挂不重复创建、同操作复用幂等键、daemon 隔离、缺导航不新建与固定安全提示。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -90,7 +90,7 @@ const THEME = {
 const LAYOUT = { compact: false, platform: "web" };
 
 let workspaceSeq = 0;
-function setup({ rpcResult, createImpl, navigation } = {}) {
+function setup({ rpcResult, createImpl, navigation, hostId = "h" } = {}) {
   const creates = [];
   const opened = [];
   let closed = 0;
@@ -98,7 +98,7 @@ function setup({ rpcResult, createImpl, navigation } = {}) {
   workspaceSeq += 1;
   const workspaceId = `wks_${workspaceSeq}`;
   globalThis.__DISPATCH_UI__ = {
-    rpc: { "dispatch-shortcut": async () => rpcResult },
+    rpc: { "dispatch-shortcut": async () => { if (rpcResult instanceof Error) throw rpcResult; return rpcResult; } },
   };
   const paseo = {
     workspaces: {
@@ -123,7 +123,7 @@ function setup({ rpcResult, createImpl, navigation } = {}) {
     workspaceId,
     props: {
       context: "workspace", workspaceId, theme: THEME, layout: LAYOUT,
-      host: { id: "h", label: "本机" }, navigation: navigationProp,
+      host: { id: hostId, label: "本机" }, navigation: navigationProp,
       close: () => { closed += 1; },
     },
   };
@@ -154,7 +154,7 @@ function textOf(node) {
   return (Array.isArray(value) ? value : [value]).map((item) => typeof item === "string" ? item : "").join("");
 }
 
-test("唯一网关直接显示单个「新建总控」，创建参数带有 workspace、有效 Profile、无 prompt/父会话/后台", async (t) => {
+test("唯一网关预选一个「新建总控」，点击入口后再点按钮两步创建并打开；不传 prompt/父会话/后台", async (t) => {
   const module = await loadModule(t);
   const env = setup({
     rpcResult: {
@@ -163,9 +163,10 @@ test("唯一网关直接显示单个「新建总控」，创建参数带有 work
     },
   });
   const { renderer, act, unmount } = await mount(t, module, env);
-  assert.ok(byTestID(renderer.root, "dispatch-create"), "唯一网关无需二次确认");
+  assert.ok(byTestID(renderer.root, "dispatch-create"), "唯一网关预选单个按钮，仍由用户点击创建");
   assert.match(textOf(renderer.root.findByProps({ testID: "dispatch-gateway-used" })), /cchp/);
   assert.equal(renderer.root.findAll((node) => node.props.testID?.startsWith("dispatch-choice-")).length, 0);
+  assert.match(textOf(renderer.root.findByProps({ testID: "dispatch-gateway-used" })), /cchp/);
   await act(async () => {
     await byTestID(renderer.root, "dispatch-create").parent.props.onPress();
     await new Promise((resolve) => setImmediate(resolve));
@@ -178,7 +179,7 @@ test("唯一网关直接显示单个「新建总控」，创建参数带有 work
   assert.equal(Object.hasOwn(options, "parent"), false, "顶层会话");
   assert.equal(Object.hasOwn(options, "background"), false, "非后台");
   assert.match(options.idempotencyKey, new RegExp(`^paseo-agent-setup:dispatch:${env.workspaceId}:cchp-dispatch:`));
-  assert.deepEqual(env.opened, [{ agentId: "agent_new" }], "创建成功后打开新会话");
+  assert.deepEqual(env.opened, [{ agentId: "agent_new", serverId: "h" }], "创建成功后打开新会话并带 serverId");
   assert.equal(env.closed, 1, "打开后关闭弹层");
   await unmount();
 });
@@ -215,7 +216,20 @@ test("多网关和无活跃会话都显示明确选择，只有点击所选网�
   assert.match(textOf(b.renderer.root.findByProps({ testID: "dispatch-gateways" })), /没有活跃顶层会话/);
   assert.match(b.renderer.root.findByProps({ testID: "dispatch-reason" }).props.children, /明确选择/);
   assert.ok(byTestID(b.renderer.root, "dispatch-choice-cchp"));
+  assert.equal(empty.creates.length, 0, "无会话时选择前不自动创建");
   await b.unmount();
+
+  const incomplete = setup({
+    rpcResult: {
+      activeGateways: ["cch"], candidates: [SECOND, CANDIDATE], autoCandidate: null,
+      ambiguousGateways: [], missingGateways: [], reason: "当前工作区会话列表未完整读取，无法唯一确定网关，请明确选择。", note: "",
+    },
+  });
+  const c = await mount(t, module, incomplete);
+  assert.equal(c.renderer.root.findAll((node) => node.props.testID === "dispatch-create").length, 0);
+  assert.ok(byTestID(c.renderer.root, "dispatch-choice-cchp"), "未读完时仍可显式选择全部候选");
+  assert.ok(byTestID(c.renderer.root, "dispatch-choice-cch"));
+  await c.unmount();
 });
 
 test("连点与弹层重挂载共享同一在途创建，只调用一次 agents.create", async (t) => {
@@ -245,8 +259,53 @@ test("连点与弹层重挂载共享同一在途创建，只调用一次 agents.
     await new Promise((resolve) => setImmediate(resolve));
   });
   assert.equal(env.creates.length, 1, "重挂载后仍复用同一在途创建");
-  assert.deepEqual(env.opened, [{ agentId: "agent_once" }], "重挂载后打开已创建会话，不重建");
+  assert.equal(env.creates[0].options.idempotencyKey, env.creates.at(-1).options.idempotencyKey);
+  assert.deepEqual(env.opened, [{ agentId: "agent_once", serverId: "h" }], "重挂载后打开已创建会话，不重建");
   await second.unmount();
+});
+
+test("创建中卸载、先完成后重挂：保留待打开 ID，不重复创建；无待打开时重挂也不自动创建", async (t) => {
+  const module = await loadModule(t);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const env = setup({
+    rpcResult: {
+      activeGateways: ["cchp"], candidates: [CANDIDATE], autoCandidate: CANDIDATE,
+      ambiguousGateways: [], missingGateways: [], reason: null, note: "",
+    },
+    createImpl: async () => { await gate; return { id: "agent_kept" }; },
+  });
+  const first = await mount(t, module, env);
+  await first.act(async () => {
+    byTestID(first.renderer.root, "dispatch-create").parent.props.onPress();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  await first.unmount();
+  await first.act(async () => {
+    release();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  assert.equal(env.creates.length, 1);
+  assert.equal(env.opened.length, 0, "卸载期间不打开");
+  const second = await mount(t, module, env);
+  await second.act(async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  assert.equal(env.creates.length, 1, "重挂后不重复创建");
+  assert.deepEqual(env.opened, [{ agentId: "agent_kept", serverId: "h" }], "重挂后打开保留的 agent");
+  await second.unmount();
+
+  // 无在途/待打开的新 env：仅挂载绝不会自动创建。
+  const idle = setup({
+    rpcResult: {
+      activeGateways: ["cchp"], candidates: [CANDIDATE], autoCandidate: CANDIDATE,
+      ambiguousGateways: [], missingGateways: [], reason: null, note: "",
+    },
+  });
+  const third = await mount(t, module, idle);
+  await third.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(idle.creates.length, 0, "挂载不自动创建");
+  await third.unmount();
 });
 
 test("创建成功但打开失败时不重建，重试只再次打开同一 agent", async (t) => {
@@ -273,17 +332,24 @@ test("创建成功但打开失败时不重建，重试只再次打开同一 agen
     await new Promise((resolve) => setImmediate(resolve));
   });
   assert.equal(env.creates.length, 1);
-  assert.match(byTestID(first.renderer.root, "dispatch-error").props.children, /打开会话失败.*open failed/);
+  assert.equal(
+    byTestID(first.renderer.root, "dispatch-error").props.children,
+    "总控已创建，但打开会话失败；请重试打开，不会重复创建。",
+    "固定安全提示，不回显原始错误",
+  );
   assert.equal(env.opened.length, 0, "本次打开失败");
-  await first.unmount();
-
-  const second = await mount(t, module, env);
-  await second.act(async () => {
-    await byTestID(second.renderer.root, "dispatch-create").parent.props.onPress();
+  await first.act(async () => {
+    await byTestID(first.renderer.root, "dispatch-create").parent.props.onPress();
     await new Promise((resolve) => setImmediate(resolve));
   });
   assert.equal(env.creates.length, 1, "打开重试绝不重建会话");
-  assert.deepEqual(env.opened, [{ agentId: "agent_new" }], "重试打开之前创建的 agent");
+  assert.deepEqual(env.opened, [{ agentId: "agent_new", serverId: "h" }], "重试打开之前创建的 agent");
+  await first.unmount();
+
+  const second = await mount(t, module, env);
+  await second.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(env.creates.length, 1);
+  assert.equal(env.opened.length, 1, "已打开后重挂不再重复打开");
   await second.unmount();
 });
 
@@ -306,13 +372,18 @@ test("创建失败提示错误并释放防重状态，可重试；宿主不支�
     await byTestID(first.renderer.root, "dispatch-create").parent.props.onPress();
     await new Promise((resolve) => setImmediate(resolve));
   });
-  assert.match(byTestID(first.renderer.root, "dispatch-error").props.children, /daemon busy/);
+  assert.equal(
+    byTestID(first.renderer.root, "dispatch-error").props.children,
+    "创建总控会话失败，请稍后重试。",
+    "固定安全提示，不回显原始错误",
+  );
   await first.act(async () => {
     await byTestID(first.renderer.root, "dispatch-create").parent.props.onPress();
     await new Promise((resolve) => setImmediate(resolve));
   });
   assert.equal(env.creates.length, 2, "失败后允许重试");
-  assert.deepEqual(env.opened, [{ agentId: "agent_retry" }]);
+  assert.equal(env.creates[0].options.idempotencyKey, env.creates[1].options.idempotencyKey, "同一次操作重试复用幂等键");
+  assert.deepEqual(env.opened, [{ agentId: "agent_retry", serverId: "h" }]);
   await first.unmount();
 
   const noNav = setup({
@@ -328,9 +399,62 @@ test("创建失败提示错误并释放防重状态，可重试；宿主不支�
     await byTestID(second.renderer.root, "dispatch-create").parent.props.onPress();
     await new Promise((resolve) => setImmediate(resolve));
   });
-  assert.equal(noNav.creates.length, 1, "已创建但不支持打开，不重复创建");
-  assert.match(byTestID(second.renderer.root, "dispatch-error").props.children, /不支持打开会话/);
+  assert.equal(noNav.creates.length, 0, "缺导航时禁止新建");
+  assert.equal(
+    byTestID(second.renderer.root, "dispatch-error").props.children,
+    "当前宿主不支持打开会话，未创建总控会话。",
+  );
   await second.unmount();
+});
+
+test("不同 daemon 的同一工作区/Profile 不共享在途或待打开状态", async (t) => {
+  const module = await loadModule(t);
+  const rpc = {
+    activeGateways: ["cchp"], candidates: [CANDIDATE], autoCandidate: CANDIDATE,
+    ambiguousGateways: [], missingGateways: [], reason: null, note: "",
+  };
+  const a = setup({ rpcResult: rpc, hostId: "daemon-a" });
+  const b = setup({ rpcResult: rpc, hostId: "daemon-b" });
+  // setup 每次生成不同 workspaceId；使用同一 workspaceId 以专门验证 host.id 隔离。
+  const original = a.workspaceId;
+  b.props.workspaceId = original;
+  const mountA = await mount(t, module, a);
+  await mountA.act(async () => {
+    await byTestID(mountA.renderer.root, "dispatch-create").parent.props.onPress();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  await mountA.unmount();
+  const mountB = await mount(t, module, b);
+  await mountB.act(async () => {
+    await byTestID(mountB.renderer.root, "dispatch-create").parent.props.onPress();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  assert.equal(a.creates.length, 1);
+  assert.equal(b.creates.length, 1, "另一 daemon 不因待打开状态跳过创建");
+  assert.deepEqual(a.opened, [{ agentId: "agent_new", serverId: "daemon-a" }]);
+  assert.deepEqual(b.opened, [{ agentId: "agent_new", serverId: "daemon-b" }]);
+  await mountB.unmount();
+});
+
+test("RPC 与打开错误只显示固定安全文案，日志不含原始错误", async (t) => {
+  const module = await loadModule(t);
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args);
+  t.after(() => { console.warn = originalWarn; });
+  const env = setup({
+    rpcResult: new Error("secret-ish raw rpc failure"),
+    hostId: "h",
+  });
+  const view = await mount(t, module, env);
+  await view.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(
+    byTestID(view.renderer.root, "dispatch-error").props.children,
+    "无法读取当前网关与总控 Profile，请稍后重试。",
+  );
+  assert.equal(warnings.length, 0, "不输出原始错误");
+  assert.equal(JSON.stringify(warnings).includes("secret-ish"), false);
+  await view.unmount();
 });
 
 test("按工作区订阅注册「新建总控」header 按钮，清理时移除且不建定时器", async (t) => {
