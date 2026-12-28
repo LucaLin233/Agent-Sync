@@ -6,6 +6,7 @@ import { CONFIG_PATH_ENV, ConfigError, loadConfigWithCheckout, serverName, type 
 import { applySetupDetailed } from "./server/context";
 import { createBridgeSockets } from "./server/socket";
 import { resolveSettings, setupMetadata } from "./server/overlay";
+import { registerRoleGuard } from "./server/role-guard";
 import { collectSessionInfo, createContributionTracker, snapshotRequestForCapture, snapshotResultForCapture } from "./server/session-info";
 import { emptyMetadata, setupMetadataRpc } from "./shared/metadata";
 import { sessionInfoRpc } from "./shared/session-info";
@@ -47,6 +48,16 @@ export default function contribute(server: PluginServerContext) {
   // 最近一次成功合并采用的 revision；初读迟到或非法更新都不能覆写已有效快照。
   let appliedRevision: string | null = null;
   let diagnostic: string | null = null;
+  const guardSettings = () => {
+    const guard = stored.roleGuard;
+    const providers = guard?.providers ?? base.requireWorkspaceProfile ?? [];
+    return {
+      enabled: guard?.enabled ?? !!providers.length,
+      diagnostics: guard?.diagnostics ?? false,
+      providers: base.providers.filter((id) => providers.includes(id)),
+    };
+  };
+  let guard: ReturnType<typeof registerRoleGuard> | undefined;
   const report = (code: string) => {
     diagnostic = code;
     console.error("paseo-agent-setup: " + code);
@@ -64,6 +75,7 @@ export default function contribute(server: PluginServerContext) {
     try {
       // 先完成合并，再一次性采用 values/config/revision；非法组合保留上一有效快照。
       const next = resolveSettings(base, state.values);
+      if (JSON.stringify(stored.roleGuard) !== JSON.stringify(state.values.roleGuard)) guard?.clearReports();
       stored = state.values;
       config = next.config;
       appliedRevision = state.revision;
@@ -76,6 +88,7 @@ export default function contribute(server: PluginServerContext) {
     await initialized;
     if (reload) await readSettings();
     const meta = setupMetadata(base, stored);
+    if (checkout) meta.settings.roleGuard = guardSettings();
     return {
       ...meta, configured: true, settingsError: diagnostic,
       settingsAvailable: appliedRevision !== null, settingsRevision: appliedRevision,
@@ -84,7 +97,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(sessionInfoRpc, async ({ agentId }, { paseo }) => {
     await initialized;
     const effective = config;
-    return collectSessionInfo(paseo, agentId, {
+    const info = await collectSessionInfo(paseo, agentId, {
       checkout,
       deployedRoleHistory,
       skills: null,
@@ -104,6 +117,8 @@ export default function contribute(server: PluginServerContext) {
         error: diagnostic,
       },
     });
+    const roleCheck = guard?.read(agentId);
+    return roleCheck ? { ...info, roleCheck } : info;
   });
   // 首次读取或手动重载期间，迟到的读回不能覆盖较新的订阅。
   let updates = 0;
@@ -132,6 +147,7 @@ export default function contribute(server: PluginServerContext) {
   };
   // 未命中受管范围的请求不等待初始化；首次装配前等待初读完成，无有效快照时明确失败。
   const remove = server.addHook("agent.open.before", async ({ request }) => {
+    guard?.verifyOpen(request);
     const before = snapshotRequestForCapture(request);
     if (!expectsManaged(request)) {
       tracker.capture(request, before, before, false);
@@ -151,7 +167,11 @@ export default function contribute(server: PluginServerContext) {
     tracker.capture(request, before, after, true);
     return applied.request;
   });
+  if (checkout) {
+    guard = registerRoleGuard(server, checkout, initialized, guardSettings);
+  }
   return () => {
+    guard?.close();
     unsubscribe();
     remove();
     bridges.close();

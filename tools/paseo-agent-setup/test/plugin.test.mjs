@@ -1,7 +1,7 @@
 // 入口装配：用假的 server 上下文跑真实 index.server.ts，核设置注册、元数据与 hook。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -188,7 +188,11 @@ test("旧设置通过 JSON 存储边界，技能与退役正文被忽略且不�
   });
   assert.equal(handlers.has("skills.import"), false);
   assert.equal(handlers.has("skills.remove"), false);
-  assert.deepEqual(hooks.map(([name]) => name), ["agent.open.before"]);
+  assert.deepEqual(hooks.map(([name]) => name), [
+    "agent.open.before", "workspace.create.before", "agent.create.before", "agent.create.after",
+  ]);
+  const legacyRequest = { agent: { config: { provider: "codex-cchp" }, clientMessageId: "draft:initial-message" } };
+  assert.deepEqual(await hooks[1][1]({ request: legacyRequest }), legacyRequest);
   const meta = await handlers.get("setup-metadata")({});
   assert.equal(meta.settingsAvailable, true);
   assert.equal(Object.hasOwn(meta.settings, "skillsEnabled"), false);
@@ -531,5 +535,169 @@ test("SI-A07 同会话重开与切换提供方采用新设置，历史打开不�
     cleanup();
     delete process.env.PASEO_AGENT_SETUP_CONFIG;
     delete process.env.PASEO_HOME;
+  }
+});
+
+test("新工作区首条消息仅接受当前受管 Profile，不按模型猜角色", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "paseo-role-guard-"));
+  const path = join(dir, "agent-setup.json");
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const checkout = join(import.meta.dirname, "../../..");
+  await writeFile(path, JSON.stringify({
+    ...CONFIG, shared: { checkout }, requireWorkspaceProfile: ["codex-cchp"],
+  }));
+  const old = process.env.PASEO_AGENT_SETUP_CONFIG;
+  process.env.PASEO_AGENT_SETUP_CONFIG = path;
+  t.after(() => {
+    if (old === undefined) delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    else process.env.PASEO_AGENT_SETUP_CONFIG = old;
+  });
+  const { server, hooks } = fakeServer();
+  const cleanup = contribute(server);
+  t.after(cleanup);
+  const hook = hooks.find(([name]) => name === "workspace.create.before")?.[1];
+  assert.ok(hook);
+  const config = { provider: "codex-cchp", cwd: dir, model: "same-model" };
+  const agent = { config, clientMessageId: "draft:initial-message" };
+  const request = { agent, source: { kind: "directory", path: dir } };
+  const invoke = (input) => hook({ request: input });
+  const withPrompt = (systemPrompt) => ({
+    ...request, agent: { ...agent, config: { ...config, systemPrompt } },
+  });
+  for (const value of [undefined, "", "   "]) {
+    await assert.rejects(invoke(withPrompt(value)), /workspace_profile_missing/);
+  }
+  const { roleSources, wrapperPrompt } = await import("../server/roles.ts");
+  for (const [name, file] of Object.values(roleSources)) {
+    const prompt = wrapperPrompt(name, await readFile(join(checkout, file), "utf8")).trim();
+    const valid = withPrompt(prompt);
+    const accepted = await invoke(structuredClone(valid));
+    assert.deepEqual(accepted, valid, "未标记新工作区只校验，不改写 agent");
+    assert.equal(accepted.agent.metadata, undefined);
+    await assert.rejects(invoke(withPrompt(prompt + "x")), /workspace_profile_mismatch/);
+  }
+  for (const other of [
+    { ...request, background: true }, { ...request, callerAgentId: "parent" },
+    { ...request, agent: undefined }, { ...request, agent: { config } },
+    { ...request, agent: { ...agent, config: { ...config, provider: "claude-cchp" } } },
+  ]) assert.deepEqual(await invoke(structuredClone(other)), other);
+});
+
+test("工作区校验名单不能超出受信 provider，角色源不可用时拒绝放行", async () => {
+  const { parseConfig } = await import("../server/config.ts");
+  const { verifyWorkspaceProfile, inspectWorkspaceProfile } = await import("../server/session-info.ts");
+  assert.throws(() => parseConfig({ ...CONFIG, requireWorkspaceProfile: ["other"] }),
+    /workspace_profile_provider_unknown/);
+  assert.throws(() => parseConfig({ ...CONFIG, requireWorkspaceProfile: ["codex-cchp"] }),
+    /workspace_profile_checkout_required/);
+  assert.throws(() => verifyWorkspaceProfile(inspectWorkspaceProfile("", "test")), /workspace_profile_unavailable/);
+  assert.deepEqual(parseConfig({ ...CONFIG, requireWorkspaceProfile: [] }), parseConfig(CONFIG));
+});
+
+test("角色保护：草稿标记关联三阶段，保护与诊断独立，动态设置生效", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "paseo-role-guard-e2e-"));
+  const path = join(dir, "agent-setup.json");
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const checkout = join(import.meta.dirname, "../../..");
+  await writeFile(path, JSON.stringify({
+    ...CONFIG, shared: { checkout }, requireWorkspaceProfile: ["codex-cchp"],
+  }));
+  const old = process.env.PASEO_AGENT_SETUP_CONFIG;
+  process.env.PASEO_AGENT_SETUP_CONFIG = path;
+  t.after(() => {
+    if (old === undefined) delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    else process.env.PASEO_AGENT_SETUP_CONFIG = old;
+  });
+  const saved = { roleGuard: { enabled: false, diagnostics: false, providers: [] } };
+  const { server, hooks, handlers, listeners } = fakeServer(saved);
+  const cleanup = contribute(server);
+  t.after(cleanup);
+  const handler = (name) => hooks.find(([hookName]) => hookName === name)?.[1];
+  // checkout 存在时始终注册钩子，不依赖注册时开关。
+  for (const name of ["workspace.create.before", "agent.create.before", "agent.create.after"]) {
+    assert.ok(handler(name), "应注册 " + name);
+  }
+  // setup-metadata 只要 checkout 存在就输出 roleGuard 有效值。
+  const initialMeta = await handlers.get("setup-metadata")({});
+  assert.deepEqual(initialMeta.settings.roleGuard, { enabled: false, diagnostics: false, providers: [] });
+
+  // 动态更新为仅保护、关闭诊断；钩子随后按新设置生效。
+  for (const listener of listeners) {
+    await listener({ status: "ready", revision: "r2", values: {
+      roleGuard: { enabled: true, diagnostics: false, providers: ["codex-cchp"] },
+    } });
+  }
+  const updatedMeta = await handlers.get("setup-metadata")({});
+  assert.deepEqual(updatedMeta.settings.roleGuard, { enabled: true, diagnostics: false, providers: ["codex-cchp"] });
+
+  const { roleSources, wrapperPrompt } = await import("../server/roles.ts");
+  const [[roleName, roleFile]] = Object.values(roleSources);
+  const prompt = wrapperPrompt(roleName, await readFile(join(checkout, roleFile), "utf8")).trim();
+  const paseoFor = (id, provider = "codex-cchp") => ({
+    agents: { ref: () => ({
+      refresh: async () => ({ agent: {
+        id, title: "首会话", provider, cwd: "/unrelated", workspaceId: "wks_1",
+        status: "idle", capabilities: {},
+        persistence: { metadata: { systemPrompt: prompt } },
+      } }),
+      commands: async () => ({ agentId: id, error: null, commands: [] }),
+    }) },
+    config: { get: async () => ({ requestId: "r", config: { daemon: { agentProfiles: [] } } }) },
+    providers: { snapshot: async () => ({ entries: [] }) },
+  });
+
+  const infos = [];
+  const originalInfo = console.info;
+  console.info = (...args) => infos.push(args);
+  try {
+    // 1) 新工作区带草稿标记：三个阶段通过唯一标记关联，且不改写 agent。
+    const marker = "new-workspace:unique-draft-12345678";
+    const workspaceRequest = {
+      agent: {
+        config: { provider: "codex-cchp", cwd: dir, model: "same-model", systemPrompt: prompt },
+        clientMessageId: "draft:initial-message",
+        metadata: { paseoAgentSetupDraft: marker },
+      },
+      source: { kind: "directory", path: dir },
+    };
+    const workspaceOut = await handler("workspace.create.before")({ request: workspaceRequest });
+    assert.deepEqual(workspaceOut, workspaceRequest, "不改写 agent，也不读 workspace.cwd 作为受管源");
+    const agentOut = await handler("agent.create.before")({ request: {
+      workspaceId: "wks_1", metadata: { paseoAgentSetupDraft: marker },
+      config: { provider: "codex-cchp", cwd: dir, model: "same-model", systemPrompt: prompt },
+    } });
+    assert.equal(agentOut.config.systemPrompt, prompt);
+    const open = (agentId, metadata) => handler("agent.open.before")({ request: {
+      agentId, metadata, provider: "codex-cchp", reason: "create", purpose: "interactive", workspaceId: "wks_1",
+      mcpServers: {}, tools: [], capabilities: { mcpServers: false },
+    } });
+    await open("agent_1", agentOut.metadata);
+    const paseo1 = paseoFor("agent_1");
+    await handler("agent.create.after")({
+      agent: { id: "agent_1", provider: "codex-cchp", workspaceId: "wks_1", metadata: agentOut.metadata, background: false },
+    }, { paseo: paseo1 });
+    const info1 = await handlers.get("session-info")({ agentId: "agent_1" }, { paseo: paseo1 });
+    assert.deepEqual(info1.roleCheck, {
+      source: "new-workspace", workspace: "matched", creation: "matched", persisted: "matched",
+    }, "保护开启、诊断关闭时仍回读并返回核验结果");
+    assert.equal(infos.some((line) => line.some((part) => String(part).includes("paseo-agent-setup role"))), false,
+      "关闭诊断不输出角色日志");
+
+    // 2) 已有工作区草稿未观测到 workspace 阶段：不得伪报为通过。
+    const marker2 = "draft:unobserved-workspace-12345678";
+    const agentOut2 = await handler("agent.create.before")({ request: {
+      workspaceId: "wks_1", metadata: { paseoAgentSetupDraft: marker2 },
+      config: { provider: "codex-cchp", systemPrompt: prompt },
+    } });
+    await open("agent_2", agentOut2.metadata);
+    const paseo2 = paseoFor("agent_2");
+    await handler("agent.create.after")({
+      agent: { id: "agent_2", provider: "codex-cchp", workspaceId: "wks_1", metadata: agentOut2.metadata, background: false },
+    }, { paseo: paseo2 });
+    const info2 = await handlers.get("session-info")({ agentId: "agent_2" }, { paseo: paseo2 });
+    assert.deepEqual(info2.roleCheck, { source: "draft", creation: "matched", persisted: "matched" });
+    assert.equal(Object.hasOwn(info2.roleCheck, "workspace"), false);
+  } finally {
+    console.info = originalInfo;
   }
 });

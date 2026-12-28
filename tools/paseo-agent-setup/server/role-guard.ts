@@ -1,0 +1,163 @@
+import { randomUUID } from "node:crypto";
+import type { PluginSessionOpenRequest, PluginServerContext } from "@getpaseo/plugin/server";
+import type { SessionInfo } from "../shared/session-info";
+import type { AgentSetupSettings } from "../shared/settings";
+import { inspectWorkspaceProfile, verifyWorkspaceProfile } from "./session-info";
+import { guardMarker } from "../shared/settings";
+
+type Guard = NonNullable<AgentSetupSettings["roleGuard"]>;
+type Check = NonNullable<SessionInfo["roleCheck"]>;
+type Result = ReturnType<typeof inspectWorkspaceProfile>;
+
+// 草稿标记由客户端随原生 agent.metadata 传递，仅用于关联各阶段，不能授权或替代正文校验。
+function marker(value: unknown) {
+  if (typeof value !== "string") return;
+  const match = /^(draft|new-workspace):[a-z0-9-]{8,64}$/.exec(value);
+  if (match) return { key: value, source: match[1] as Check["source"] };
+}
+
+function keep<T>(map: Map<string, T>, key: string, value: T) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > 128) map.delete(map.keys().next().value!);
+}
+
+export function registerRoleGuard(
+  server: PluginServerContext, checkout: string, initialized: Promise<void>, current: () => Guard,
+) {
+  // 同一草稿可能并发提交。只有唯一的工作区记录能作为阶段证据。
+  type Pending = { count: number; result?: Result };
+  type Entry = { check: Check; role?: string; provider: string; workspaceId: string | null };
+  const workspaces = new Map<string, Pending>();
+  const creations = new Map<string, Entry>();
+  const opened = new Map<string, Entry>();
+  const reports = new Map<string, { provider: string; check: Check }>();
+
+  const workspace = server.addHook("workspace.create.before", async ({ request }) => {
+    const { agent } = request;
+    if (!agent) return request;
+    const tag = marker(agent.metadata?.[guardMarker]);
+    if (!tag && !agent.clientMessageId?.endsWith(":initial-message")) return request;
+    await initialized;
+    const guard = current();
+    const provider = agent.config.provider;
+    if (!(guard.enabled || guard.diagnostics) || !guard.providers.includes(provider)) return request;
+    const excluded = Boolean(request.background || request.callerAgentId || agent.background ||
+      agent.callerAgentId || agent.labels?.["paseo.parent-agent-id"]);
+    const result = excluded ? undefined : inspectWorkspaceProfile(checkout, agent.config.systemPrompt);
+    if (result && guard.diagnostics) console.info("paseo-agent-setup role", "workspace", result.status);
+    if (result && guard.enabled) verifyWorkspaceProfile(result);
+    if (tag) {
+      const key = provider + "/" + tag.key;
+      const previous = workspaces.get(key);
+      keep(workspaces, key, previous
+        ? { count: previous.count + 1, result: { status: "unavailable" } }
+        : { count: 1, result });
+    }
+    return request;
+  });
+
+  const before = server.addHook("agent.create.before", async ({ request }) => {
+    const tag = marker(request.metadata?.[guardMarker]);
+    if (!tag) return request;
+    await initialized;
+    const guard = current();
+    const { provider, systemPrompt } = request.config;
+    if (!(guard.enabled || guard.diagnostics) || !guard.providers.includes(provider)) return request;
+    const key = provider + "/" + tag.key;
+    const pending = workspaces.get(key);
+    if (pending && --pending.count === 0) workspaces.delete(key);
+    const first = pending?.result;
+    const result = inspectWorkspaceProfile(checkout, systemPrompt);
+    const changed = first?.role && result.role && first.role !== result.role;
+    const check: Check = {
+      source: first ? "new-workspace" : tag.source,
+      ...(first ? { workspace: first.status } : {}),
+      creation: changed ? "mismatch" : result.status, persisted: "pending",
+    };
+    // 宿主将返回的 metadata 交给 open。每次创建单独分配关联键，不能沿用草稿 ID。
+    const token = "create:" + randomUUID();
+    keep(creations, token, { provider, workspaceId: request.workspaceId, role: result.role, check });
+    return { ...request, metadata: { ...request.metadata, [guardMarker]: token } };
+  });
+
+  // create.before 尚无父会话和后台字段。等到 provider 启动前才能决定是否拦截。
+  function verifyOpen(request: PluginSessionOpenRequest) {
+    if (request.reason !== "create" || request.purpose !== "interactive") return;
+    const token = request.metadata?.[guardMarker];
+    if (typeof token !== "string" || !token.startsWith("create:")) return;
+    const entry = creations.get(token);
+    const guard = current();
+    // 排除条件只使用当前打开请求。已标记前台创建丢失记录时不能静默启动。
+    if (request.background || request.labels?.["paseo.parent-agent-id"]) return;
+    if (!entry || entry.provider !== request.provider || entry.workspaceId !== request.workspaceId) {
+      if (guard.enabled && guard.providers.includes(request.provider)) {
+        throw new Error("角色核验记录失效，请重新选择 Profile（workspace_profile_expired）");
+      }
+      return;
+    }
+    creations.delete(token);
+    if (!guard.providers.includes(request.provider) || !(guard.enabled || guard.diagnostics)) return;
+    if (guard.diagnostics) console.info("paseo-agent-setup role", "agent", entry.check.creation);
+    if (guard.enabled) verifyWorkspaceProfile({ status: entry.check.creation });
+    keep(opened, request.agentId, entry);
+  }
+
+  const after = server.addHook("agent.create.after", async ({ agent }, { paseo }) => {
+    const entry = opened.get(agent.id);
+    if (!entry || entry.provider !== agent.provider || entry.workspaceId !== agent.workspaceId) return;
+    opened.delete(agent.id);
+    if (agent.background || agent.parentAgentId) return;
+    const active = current();
+    if (!(active.enabled || active.diagnostics) || !active.providers.includes(agent.provider)) return;
+    const { check } = entry;
+    keep(reports, agent.id, { provider: agent.provider, check });
+    // provider 首轮可能尚未写入 persistence，有限次回读，不阻塞会话。
+    for (const delay of [0, 400, 1600]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      const guard = current();
+      if (!(guard.enabled || guard.diagnostics) || !guard.providers.includes(agent.provider) ||
+          reports.get(agent.id)?.check !== check) return;
+      try {
+        const snapshot = (await paseo.agents.ref(agent.id).refresh())?.agent;
+        if (!snapshot || snapshot.id !== agent.id || snapshot.provider !== agent.provider) {
+          check.persisted = "unavailable";
+          continue;
+        }
+        if (!snapshot.persistence) {
+          check.persisted = "unavailable";
+          continue;
+        }
+        const prompt = snapshot.persistence.metadata?.systemPrompt;
+        const result = inspectWorkspaceProfile(checkout, typeof prompt === "string" ? prompt : undefined);
+        check.persisted = entry.role && result.role && entry.role !== result.role ? "mismatch" : result.status;
+        if (check.persisted !== "missing") break;
+      } catch {
+        check.persisted = "unavailable";
+      }
+    }
+    const guard = current();
+    if (guard.diagnostics && guard.providers.includes(agent.provider)) {
+      console.info("paseo-agent-setup role", "persisted", check.persisted);
+    }
+  });
+
+  function clear() {
+    workspaces.clear();
+    creations.clear();
+    opened.clear();
+    reports.clear();
+  }
+  return {
+    verifyOpen,
+    read(id: string) {
+      const guard = current();
+      const report = reports.get(id);
+      if ((guard.enabled || guard.diagnostics) && report && guard.providers.includes(report.provider)) {
+        return { ...report.check };
+      }
+    },
+    clearReports: () => reports.clear(),
+    close() { clear(); after(); before(); workspace(); },
+  };
+}

@@ -38,6 +38,7 @@ export interface McpConfig {
 export interface SetupConfig {
   version: 1;
   providers: string[];
+  requireWorkspaceProfile?: string[];
   mcp: McpConfig;
 }
 
@@ -169,7 +170,15 @@ export function parseConfig(raw: unknown): SetupConfig {
   const doc = object(raw, "config_not_object");
   if (doc.version !== 1) throw new ConfigError("config_version");
   const providers = providerIds(doc.providers ?? [], "providers_invalid");
-  // 旧的 shared 字段只保留兼容解析：技能由 provider 原生发现；会话信息只读使用 shared.checkout 比对角色提示词。
+  const required = doc.requireWorkspaceProfile === undefined
+    ? []
+    : providerIds(doc.requireWorkspaceProfile, "workspace_profile_providers_invalid");
+  if (required.some((provider) => !providers.includes(provider))) {
+    throw new ConfigError("workspace_profile_provider_unknown");
+  }
+  if (required.length && !checkoutFromConfig(raw)) {
+    throw new ConfigError("workspace_profile_checkout_required");
+  }
   const mcpDoc = object(doc.mcp ?? { enabled: false }, "mcp_invalid");
   const mcpEnabled = bool(mcpDoc.enabled ?? false, "mcp_enabled_invalid");
   const servers = parseServers(mcpDoc.servers ?? {}, providers);
@@ -182,6 +191,7 @@ export function parseConfig(raw: unknown): SetupConfig {
   return {
     version: 1,
     providers,
+    ...(required.length ? { requireWorkspaceProfile: required } : {}),
     mcp: { enabled: mcpEnabled, bridgeEntry, servers },
   };
 }

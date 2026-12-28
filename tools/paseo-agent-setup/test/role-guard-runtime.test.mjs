@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { resolveSettingsStore } from "./support/settings-store.mjs";
+import "./support/ts-resolve.mjs";
+
+const { default: contribute } = await import("../index.server.ts");
+const { wrapperPrompt } = await import("../server/roles.ts");
+const { sessionInfoSchema } = await import("../shared/session-info.ts");
+const store = resolveSettingsStore();
+
+test("0.22.4 Hook 校验、设置热更新和并发首会话持久化核对", {
+  skip: !store && "缺少本地 Paseo 运行时",
+}, async (t) => {
+  const { PluginHookHandlers } = await import(join(store, "../../lifecycle/index.js"));
+  const hooks = new PluginHookHandlers(() => {});
+  const handlers = new Map();
+  const dir = await mkdtemp(join(tmpdir(), "paseo-guard-"));
+  const checkout = join(import.meta.dirname, "../../..");
+  const path = join(dir, "agent-setup.json");
+  const previous = process.env.PASEO_AGENT_SETUP_CONFIG;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.PASEO_AGENT_SETUP_CONFIG;
+    else process.env.PASEO_AGENT_SETUP_CONFIG = previous;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const provider = "codex-cchp";
+  await writeFile(path, JSON.stringify({ version: 1, providers: [provider], shared: { checkout } }));
+  process.env.PASEO_AGENT_SETUP_CONFIG = path;
+  let update;
+  const cleanup = contribute({
+    addHook: hooks.addHook, on: hooks.on,
+    handle(contract, handler) { handlers.set(contract.name, handler); },
+    registerSettings: () => ({
+      read: async () => ({ status: "ready", revision: "0", values: {} }),
+      subscribe(listener) { update = listener; return () => {}; },
+    }),
+  });
+  t.after(cleanup);
+  const meta = () => handlers.get("setup-metadata")({});
+  assert.equal((await meta()).settings.roleGuard.enabled, false);
+  const guard = { enabled: true, providers: [provider], diagnostics: false };
+  update({ status: "ready", revision: "1", values: { roleGuard: guard } });
+  assert.deepEqual((await meta()).settings.roleGuard, guard);
+  const invoke = (name, value, api = {}) => hooks.invoke(name, name, value, api);
+  const config = { provider, cwd: dir };
+  const submit = (agent) => invoke("workspace.create.before", { source: { kind: "directory", path: dir }, agent });
+  await assert.rejects(submit({ config, clientMessageId: "draft:initial-message" }), /workspace_profile_missing/);
+  const create = (metadata, systemPrompt) => invoke("agent.create.before", {
+    workspaceId: "wks_test", config: { ...config, systemPrompt }, metadata,
+  });
+  await create({});
+  const open = (agentId, metadata, extra = {}) => invoke("agent.open.before", {
+    agentId, provider, metadata, workspaceId: "wks_test", reason: "create", purpose: "interactive",
+    background: false, labels: {}, cwd: dir, title: null, tools: [], mcpServers: {}, env: {},
+    capabilities: { mcpServers: false }, ...extra,
+  });
+  const marked = { paseoAgentSetupDraft: "draft:abcdefgh" };
+  await assert.rejects(open("missing", (await create(marked)).metadata), /workspace_profile_missing/);
+  await open("bg", (await create(marked)).metadata, { background: true });
+  await open("child", (await create(marked)).metadata, { labels: { "paseo.parent-agent-id": "parent" } });
+  for (const extra of [{ callerAgentId: "parent" }, { background: true }]) {
+    const metadata = { paseoAgentSetupDraft: "new-workspace:excluded" };
+    await invoke("workspace.create.before", { source: { kind: "directory", path: dir },
+      agent: { config, metadata, ...extra } });
+    const created = await create(metadata);
+    await assert.rejects(open("unrelated", created.metadata), /workspace_profile_missing/);
+    await submit({ config, metadata, ...extra });
+    await open("excluded", (await create(metadata)).metadata, extra.background
+      ? { background: true } : { labels: { "paseo.parent-agent-id": "parent" } });
+  }
+  const prompt = wrapperPrompt("总控调度", await readFile(join(checkout, "prompt/DISPATCH.md"), "utf8"));
+  const review = wrapperPrompt("独立审查", await readFile(join(checkout, "subagents/REVIEW.md"), "utf8"));
+  const duplicate = { paseoAgentSetupDraft: "new-workspace:duplicate" };
+  for (const systemPrompt of [prompt, review]) await submit({ metadata: duplicate, config: { ...config, systemPrompt } });
+  const first = await create(duplicate, prompt);
+  const second = await create(duplicate, review);
+  assert.notEqual(first.metadata.paseoAgentSetupDraft, second.metadata.paseoAgentSetupDraft);
+  await open("dup2", second.metadata);
+  await open("dup1", first.metadata);
+  const mixed = { paseoAgentSetupDraft: "new-workspace:bothkinds" };
+  await invoke("workspace.create.before", { source: { kind: "directory", path: dir },
+    background: true, agent: { config, metadata: mixed } });
+  await submit({ metadata: mixed, config: { ...config, systemPrompt: prompt } });
+  const foreground = await create(mixed);
+  const background = await create(mixed);
+  await open("bg-mixed", background.metadata, { background: true });
+  await assert.rejects(open("fg-mixed", foreground.metadata), /workspace_profile_missing/);
+  const inFlight = await create(marked);
+  update({ status: "ready", revision: "1a", values: { roleGuard: { ...guard, diagnostics: true } } });
+  await assert.rejects(open("hot", inFlight.metadata), /workspace_profile_missing/);
+  update({ status: "ready", revision: "1b", values: { roleGuard: guard } });
+  await assert.rejects(open("expired", inFlight.metadata), /workspace_profile_expired/);
+  const agents = [];
+  for (const id of ["agent-one", "agent-two"]) {
+    const metadata = { paseoAgentSetupDraft: "new-workspace:" + id };
+    await submit({ config: { ...config, systemPrompt: prompt }, metadata, clientMessageId: id + ":initial-message" });
+    // 0.22.4 启动首个会话时沿用原 agent 请求，不能依赖工作区 hook 的返回值。
+    const accepted = await create(metadata, prompt);
+    await open(id, accepted.metadata);
+    agents.push({ id, provider, cwd: dir, workspaceId: "wks_test", parentAgentId: null,
+      background: false, metadata: accepted.metadata });
+  }
+  agents.push({ id: "dup1", provider, workspaceId: "wks_test", metadata: first.metadata },
+    { id: "dup2", provider, workspaceId: "wks_test", metadata: second.metadata });
+  for (const agent of agents.reverse()) {
+    const mismatch = agent.id === "agent-two";
+    const snapshot = { ...agent, status: "idle", capabilities: {},
+      persistence: { metadata: { systemPrompt: mismatch ? "different" : agent.id === "dup2" ? review : prompt } } };
+    const paseo = {
+      agents: { ref: (id) => {
+        assert.equal(id, agent.id);
+        return { refresh: async () => ({ agent: snapshot }), commands: async () => ({ commands: [] }) };
+      } },
+      config: { get: async () => ({ config: {} }) },
+      providers: { snapshot: async () => ({ entries: [] }) },
+    };
+    await invoke("agent.create.after", { agent }, paseo);
+    const info = await handlers.get("session-info")({ agentId: agent.id }, { paseo });
+    assert.deepEqual(sessionInfoSchema.parse(info).roleCheck, {
+      source: "new-workspace", workspace: agent.id.startsWith("dup") ? "unavailable" : "matched", creation: "matched",
+      persisted: mismatch ? "mismatch" : "matched",
+    });
+  }
+  update({ status: "ready", revision: "2", values: { roleGuard: { ...guard, enabled: false } } });
+  await submit({ config, clientMessageId: "draft:initial-message" });
+});

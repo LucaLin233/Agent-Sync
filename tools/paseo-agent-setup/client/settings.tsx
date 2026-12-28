@@ -27,10 +27,11 @@ function ErrorText({ text, style }: { text: string; style: { color: string } }) 
 }
 
 /**
- * 新版只编辑 MCP 开关。逐服务的旧收窄绑定留在草稿中，由 buildPayload 决定是否写回。
+ * 角色保护与 MCP 服务分别保存。逐服务的旧收窄绑定留在草稿中，由 buildPayload 决定是否写回。
  */
 function formValues(settings: SetupMetadata["settings"]): AgentSetupSettings {
   return {
+    ...(settings.roleGuard ? { roleGuard: settings.roleGuard } : {}),
     servers: settings.servers.map((entry) => ({
       id: entry.id, enabled: entry.enabled, providers: entry.providers,
     })),
@@ -384,6 +385,11 @@ function ReadySettings({
   }
   if (meta === null || draft === null) return <Text style={style}>正在读取受信配置…</Text>;
 
+  const guard = draft.roleGuard;
+  const changeGuard = (patch: Partial<NonNullable<AgentSetupSettings["roleGuard"]>>) =>
+    edit((current) => current.roleGuard
+      ? { ...current, roleGuard: { ...current.roleGuard, ...patch } }
+      : current);
   const trusted = meta.mcp.servers;
   const saveDisabled = settings.saving || saveBusy || persistenceBlocked;
   const editDisabled = settings.saving || saveBusy || persistenceBlocked;
@@ -392,6 +398,25 @@ function ReadySettings({
 
   return (
     <View style={{ gap: 16 }}>
+      {guard && (
+        <SettingsSection title="受管角色">
+          <SettingsCard>
+            <SettingsSwitch label="创建保护" hint="新工作区和已标记的聊天草稿必须提供完整角色正文"
+              disabled={editDisabled} value={guard.enabled}
+              onValueChange={(enabled) => changeGuard({ enabled })} />
+            <SettingsSwitch label="装配诊断" hint="核对创建阶段与持久化结果，记录状态，不保存正文"
+              disabled={editDisabled} value={guard.diagnostics}
+              onValueChange={(diagnostics) => changeGuard({ diagnostics })} />
+            {meta.providers.map((id) => (
+              <SettingsSwitch key={id} label={id} hint="对该 Provider 应用以上设置"
+                value={guard.providers.includes(id)} disabled={editDisabled}
+                onValueChange={(selected) => changeGuard({
+                  providers: selected ? [...new Set([...guard.providers, id])] : guard.providers.filter((p) => p !== id),
+                })} />
+            ))}
+          </SettingsCard>
+        </SettingsSection>
+      )}
       <SettingsSection title="MCP 服务">
         <SettingsCard>
           {trusted.length === 0 && publicServers.length === 0

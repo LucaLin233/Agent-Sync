@@ -1196,6 +1196,28 @@ function ToolsCard({
   );
 }
 
+function RoleCheckNote({ check, palette, sizes }: {
+  check: NonNullable<SessionInfo["roleCheck"]>;
+  palette: Palette;
+  sizes: Sizes;
+}) {
+  const labels = {
+    matched: "匹配", missing: "缺少正文", mismatch: "不一致",
+    unavailable: "未验证", pending: "核验中",
+  };
+  const stages = [
+    ...(check.source === "new-workspace" ? [["工作区提交", check.workspace] as const] : []),
+    ["会话创建", check.creation] as const,
+    ["持久化", check.persisted] as const,
+  ];
+  const failed = stages.some(([, status]) => status === "missing" || status === "mismatch");
+  const pending = stages.some(([, status]) => status !== "matched");
+  const source = check.source === "draft" ? "已有工作区草稿" : "新工作区";
+  const details = stages.map(([name, status]) => name + (status ? labels[status] : "未捕获"));
+  return <Note text={[source, ...details].join(" · ")} tone={failed ? "danger" : pending ? "warning" : "muted"}
+    palette={palette} sizes={sizes} />;
+}
+
 function SessionInfoBody({
   info,
   theme,
@@ -1223,6 +1245,7 @@ function SessionInfoBody({
   return (
     <>
       <Alerts alerts={alerts} palette={palette} sizes={sizes} />
+      {info.roleCheck && <RoleCheckNote check={info.roleCheck} palette={palette} sizes={sizes} />}
       <OverviewCard info={info} palette={palette} sizes={sizes} width={width} compact={compact} platform={platform} loading={loading} onRefresh={onRefresh} showRefresh={showRefresh} />
       <View
         testID="card-grid"
