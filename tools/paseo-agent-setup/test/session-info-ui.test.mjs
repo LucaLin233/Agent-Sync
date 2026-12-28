@@ -1,5 +1,5 @@
 // 组件级夹具：转译真实 client/session-info.tsx，用 React Native / Paseo UI 薄桩验证胶囊、
-// 桌面 popover 与紧凑底部面板的四区首屏、异常置顶、失败/成功空/非空和暗色配色。
+// 桌面 popover、紧凑 Modal 与面板的四区首屏、异常置顶、失败/成功空/非空和暗色配色。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -51,7 +51,21 @@ export const SettingsRow = (props) => React.createElement("SettingsRow", props, 
 export const SettingsSwitch = (props) => React.createElement("SettingsSwitch", props, props.children);
 export const SettingsInput = (props) => React.createElement("SettingsInput", props, props.children);
 export const SettingsAction = (props) => React.createElement("SettingsAction", props, props.children);
-export const Modal = Object.assign((props) => props.open ? React.createElement("Modal", props, props.children) : null, { Content: (props) => React.createElement("ModalContent", props, props.children) });
+export const Modal = Object.assign((props) => React.createElement(
+  "Modal",
+  { open: props.open, title: props.title, onOpenChange: props.onOpenChange },
+  props.open ? React.createElement("View", { testID: "modal-header", style: { flexDirection: "row", alignItems: "center" } },
+    props.icon ? React.createElement("View", { testID: "modal-header-leading" }, props.icon) : null,
+    React.createElement("Text", { testID: "modal-header-title", numberOfLines: 1 }, props.title),
+    React.createElement(Pressable, {
+      testID: "modal-header-close",
+      accessibilityRole: "button",
+      accessibilityLabel: "关闭",
+      onPress: () => props.onOpenChange && props.onOpenChange(false),
+    }),
+  ) : null,
+  props.children,
+), { Content: (props) => React.createElement("ModalContent", props, props.children) });
 export function useToast() { return { show() {}, error() {} }; }
 `;
 
@@ -280,49 +294,182 @@ const DEFAULT_PROPS = {
   navigation: {}, close: () => {}, openScreen: () => {},
 };
 
-test("胶囊：桌面宽屏打开/复用原生独立标签页；紧凑窄屏保留宿主底部面板", async (t) => {
+test("胶囊：桌面宽屏原生标签；紧凑模式使用 Modal；宽屏移动保留宿主 popover", async (t) => {
   const { module } = await loadModule(t, "client/session-info.tsx");
   const React = await import("react");
   const { create, act } = await import("react-test-renderer");
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const calls = [];
   globalThis.__SESSION_INFO_UI__ = {
-    rpcs: {},
+    rpcs: { "session-info": async () => sampleInfo() },
     workspaceLayout: { open: (target, options) => { calls.push({ target, options }); } },
   };
   let opened = null;
+  let popoverCalls = 0;
   const render = async (layout) => {
     let renderer;
     await act(async () => {
       renderer = create(React.createElement(module.SessionInfoPill, {
         workspaceId: "wks_1", agentId: "agent_1", theme: DARK, layout,
         host: { id: "local", label: "本机" }, navigation: {}, openScreen: () => {},
-        openPopover: (Content) => { opened = Content; },
+        openPopover: (Content) => { popoverCalls += 1; opened = Content; },
       }));
     });
-    const pills = renderer.root.findAll((node) => node.type === "Pressable");
+    const pills = renderer.root.findAll((node) => node.type === "Pressable" && node.props.label === "会话信息");
     assert.equal(pills.length, 1);
-    assert.equal(pills[0].props.label, "会话信息");
+    assert.equal(pills[0].props.accessibilityLabel, "查看当前会话装配信息");
     assert.equal(pills[0].props.icon, "Info");
     await act(async () => { await pills[0].props.onPress(); });
+    return renderer;
   };
-  await render({ compact: false, platform: "web" });
+  const desktop = await render({ compact: false, platform: "web" });
   assert.equal(opened, null, "桌面宽屏不打开 popover");
+  assert.equal(popoverCalls, 0);
+  assert.equal(desktop.root.findAll((node) => node.type === "Modal").length, 0, "桌面宽屏不使用 Modal");
   assert.deepEqual(calls, [{ target: { panelId: "current-session-info", params: { agentId: "agent_1" } }, options: { intent: "reveal" } }]);
   await render({ compact: false, platform: "web" });
   assert.equal(calls.length, 2);
   assert.equal(calls[1].options.intent, "reveal");
-  await render({ compact: true, platform: "ios" });
-  assert.equal(opened, module.SessionInfoPanel, "紧凑窄屏保持宿主底部弹层");
-  assert.equal(calls.length, 2);
-  opened = null;
-  await render({ compact: false, platform: "ios" });
+
+  const compactIos = await render({ compact: true, platform: "ios" });
+  assert.equal(popoverCalls, 0, "紧凑模式不再打开宿主底部面板");
+  assert.equal(calls.length, 2, "紧凑模式不打开原生标签");
+  assert.equal(opened, null);
+  const compactIosModal = compactIos.root.findAll((node) => node.type === "Modal")[0];
+  assert.ok(compactIosModal, "紧凑模式使用 Modal");
+  assert.equal(compactIosModal.props.open, true, "打开后 Modal 为 open");
+  assert.equal(compactIosModal.props.title, "当前会话信息");
+
+  const wideIos = await render({ compact: false, platform: "ios" });
   assert.equal(opened, module.SessionInfoPanel, "宽屏 iOS 也走 popover");
+  assert.equal(popoverCalls, 1);
+  assert.equal(wideIos.root.findAll((node) => node.type === "Modal").length, 0);
   await render({ compact: false, platform: "android" });
   assert.equal(opened, module.SessionInfoPanel, "宽屏 Android 也走 popover");
-  await render({ compact: true, platform: "web" });
-  assert.equal(opened, module.SessionInfoPanel, "窄 Web 走 popover");
-  assert.equal(calls.length, 2, "popover 分支不得打开原生标签");
+  assert.equal(popoverCalls, 2);
+
+  const compactWeb = await render({ compact: true, platform: "web" });
+  assert.equal(popoverCalls, 2, "紧凑 Web 也使用 Modal，不走宿主 popover");
+  assert.equal(compactWeb.root.findAll((node) => node.type === "Modal").length, 1, "紧凑 Web 使用 Modal");
+  assert.equal(calls.length, 2, "Modal 分支不得打开原生标签");
+});
+
+test("紧凑 Modal：宿主标题与刷新、关闭单行，正文去重、刷新、切换会话与关闭重开", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const React = await import("react");
+  const { create, act } = await import("react-test-renderer");
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const rpcInputs = [];
+  let currentInfo = sampleInfo();
+  let workspaceOpens = 0;
+  let popoverCalls = 0;
+  globalThis.__SESSION_INFO_UI__ = {
+    rpcs: {
+      "session-info": async (input) => {
+        rpcInputs.push(input);
+        return currentInfo;
+      },
+    },
+    width: 390,
+    workspaceLayout: { open: () => { workspaceOpens += 1; } },
+  };
+  const pillProps = {
+    workspaceId: "wks_1", agentId: "agent_1", theme: DARK,
+    layout: { compact: true, platform: "ios" },
+    host: { id: "local", label: "本机" }, navigation: {}, openScreen: () => {},
+    openPopover: () => { popoverCalls += 1; },
+  };
+  let renderer;
+  await act(async () => {
+    renderer = create(React.createElement(module.SessionInfoPill, pillProps));
+  });
+  const closedModal = renderer.root.findAll((node) => node.type === "Modal")[0];
+  assert.ok(closedModal, "紧凑模式挂载 Modal 容器");
+  assert.equal(closedModal.props.open, false, "初始 Modal 关闭");
+  assert.equal(renderer.root.findAll((node) => node.type === "ModalContent").length, 1, "Modal.Content 保留给宿主关闭过渡");
+  assert.equal(renderer.root.findAll((node) => node.type === "View" && node.props.testID === "session-info-content").length, 0, "关闭时不挂载 SessionInfoView");
+  assert.equal(rpcInputs.length, 0, "关闭时无后台 RPC");
+  const pill = renderer.root.findAll((node) => node.type === "Pressable" && node.props.label === "会话信息")[0];
+  assert.ok(pill, "存在会话信息胶囊");
+  await act(async () => { await pill.props.onPress(); });
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(rpcInputs.length, 1, "打开即读取当前会话");
+  assert.equal(popoverCalls, 0, "紧凑模式不打开宿主 popover");
+  assert.equal(workspaceOpens, 0, "紧凑模式不打开桌面标签");
+  const modal = renderer.root.findAll((node) => node.type === "Modal")[0];
+  assert.ok(modal, "紧凑模式展示 Modal");
+  assert.equal(modal.props.title, "当前会话信息", "宿主 Modal 标题为当前会话信息");
+  const header = byTestID(modal, "modal-header");
+  assert.equal(header.props.style.flexDirection, "row", "刷新、标题与关闭同一行");
+  const modalTitle = byTestID(modal, "modal-header-title");
+  assert.equal(modalTitle.props.children, "当前会话信息");
+  assert.equal(modalTitle.props.numberOfLines, 1, "宿主标题单行");
+  const leading = byTestID(modal, "modal-header-leading");
+  const headerRefresh = leading.findAll((node) => node.type === "Pressable"
+    && node.props.accessibilityLabel === "刷新会话信息");
+  assert.equal(headerRefresh.length, 1, "左侧提供可访问名称的刷新按钮");
+  assert.equal(headerRefresh[0].props.style.width, 44, "刷新按钮 44pt 触摸宽度");
+  assert.equal(headerRefresh[0].props.style.height, 44, "刷新按钮 44pt 触摸高度");
+  const close = byTestID(modal, "modal-header-close");
+  assert.equal(close.props.accessibilityLabel, "关闭", "关闭走宿主按钮");
+  const modalContent = modal.findAll((node) => node.type === "ModalContent")[0];
+  assert.ok(modalContent, "使用 Modal.Content");
+  assert.equal(modalContent.props.scrollable, false, "Modal.Content 关闭宿主滚动，交由正文自身滚动");
+  assert.equal(modalContent.props.contentContainerStyle.padding, 0, "正文内边距由 SessionInfoView 控制");
+  const modalBody = byTestID(modal, "session-info-content");
+  assert.equal(modal.findAll((node) => node.type === "View" && node.props.testID === "session-header").length, 0, "正文去掉重复 header");
+  assert.equal(modalBody.findAll((node) => node.type === "Text" && node.props.children === "当前会话信息").length, 0, "正文不重复宿主标题");
+  assert.equal(modal.findAll((node) => node.type === "Pressable" && node.props.accessibilityLabel === "刷新会话信息").length, 1, "整份 Modal 只有宿主头部的刷新按钮");
+  const bodyScroll = modal.findAll((node) => node.type === "ScrollView");
+  assert.equal(bodyScroll.length, 1, "正文保留唯一滚动容器");
+  assert.equal(bodyScroll[0].props.contentContainerStyle.padding, 12, "紧凑正文内边距保持 12");
+  assert.ok(textOf(modalBody).includes("编码实施"), "正文内容已加载");
+
+  await act(async () => { await headerRefresh[0].props.onPress(); });
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(rpcInputs.length, 2, "刷新按钮读取当前会话");
+  assert.deepEqual(rpcInputs[1], { agentId: "agent_1" });
+
+  await act(async () => { close.props.onPress(); });
+  const closedAgain = renderer.root.findAll((node) => node.type === "Modal")[0];
+  assert.equal(closedAgain.props.open, false, "宿主关闭后 Modal 关闭");
+  assert.equal(renderer.root.findAll((node) => node.type === "View" && node.props.testID === "session-info-content").length, 0, "关闭后卸载 SessionInfoView");
+  assert.equal(rpcInputs.length, 2, "关闭不产生后台 RPC");
+  assert.equal(popoverCalls, 0);
+  const pillAgain = renderer.root.findAll((node) => node.type === "Pressable" && node.props.label === "会话信息")[0];
+  await act(async () => { await pillAgain.props.onPress(); });
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(rpcInputs.length, 3, "关闭重开后重新读取");
+
+  currentInfo = sampleInfo({ agent: { ...sampleInfo().agent, id: "agent_2", cwd: "/tmp/agent-2" } });
+  await act(async () => {
+    renderer.update(React.createElement(module.SessionInfoPill, { ...pillProps, agentId: "agent_2" }));
+  });
+  const duringSwitch = textOf(byTestID(renderer.root, "session-info-content"));
+  assert.equal(duringSwitch.includes("/tmp/work"), false, "切换会话后不再显示前一个会话内容");
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(rpcInputs.length, 4, "切换会话时按新 agent 重读");
+  assert.deepEqual(rpcInputs[3], { agentId: "agent_2" });
+  assert.ok(textOf(renderer.root).includes("/tmp/agent-2"), "切换会话后显示新会话内容");
+
+  const originalRpc = globalThis.__SESSION_INFO_UI__.rpcs["session-info"];
+  globalThis.__SESSION_INFO_UI__.rpcs["session-info"] = async (input) => {
+    rpcInputs.push(input);
+    throw new Error("offline");
+  };
+  let errorRenderer;
+  await act(async () => {
+    errorRenderer = create(React.createElement(module.SessionInfoPill, { ...pillProps, agentId: "agent_error" }));
+  });
+  const errorPill = errorRenderer.root.findAll((node) => node.type === "Pressable" && node.props.label === "会话信息")[0];
+  await act(async () => { await errorPill.props.onPress(); });
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const errorModal = errorRenderer.root.findAll((node) => node.type === "Modal")[0];
+  assert.equal(errorModal.findAll((node) => node.type === "View" && node.props.testID === "session-header").length, 0, "错误态正文无重复 header");
+  assert.equal(errorModal.findAll((node) => node.type === "Pressable" && node.props.accessibilityLabel === "刷新会话信息").length, 1, "错误态只有头部一个刷新按钮");
+  assert.equal(errorModal.findAll((node) => node.type === "Pressable" && node.props.accessibilityLabel === "重试读取会话信息").length, 1, "错误态保留正文重试按钮");
+  assert.equal(errorModal.findAll((node) => node.type === "Text" && node.props.children === "当前会话信息").length, 1, "错误态仅宿主头部保留一次标题");
+  globalThis.__SESSION_INFO_UI__.rpcs["session-info"] = originalRpc;
 });
 
 test("原生独立标签页从 params.agentId 读取会话、无关闭按钮，revision 变化会重新读取", async (t) => {
@@ -504,13 +651,13 @@ test("390 宽单列：概览纵向、技能单列、配置卡纵向、手机字�
   assert.equal(percent.props.style.fontSize, 30, "手机百分比 30");
   const header = byTestID(renderer.root, "session-header");
   const title = header.findAll((node) => node.type === "Text" && node.props.children === "当前会话信息")[0];
-  assert.equal(title.props.style.fontSize, 20, "移动端必要标题 20");
+  assert.equal(title.props.style.fontSize, 20, "非紧凑面板（原 popover）页内标题 20");
   assert.equal(header.findAll((node) => node.type === "Pressable"
-    && node.props.accessibilityLabel === "刷新会话信息").length, 1, "移动弹层标题右侧保留刷新");
+    && node.props.accessibilityLabel === "刷新会话信息").length, 1, "非紧凑面板（原 popover）标题右侧保留刷新");
   assert.equal(renderer.root.findAll((node) => node.type === "Pressable"
-    && node.props.accessibilityLabel === "刷新会话信息").length, 1, "移动弹层概览不重复刷新按钮");
+    && node.props.accessibilityLabel === "刷新会话信息").length, 1, "非紧凑面板（原 popover）概览不重复刷新按钮");
   assert.equal(cardOf(renderer.root, "card-overview").findAll((node) => node.type === "Pressable"
-    && node.props.accessibilityLabel === "刷新会话信息").length, 0, "移动弹层刷新只在标题栏");
+    && node.props.accessibilityLabel === "刷新会话信息").length, 0, "非紧凑面板（原 popover）刷新只在标题栏");
   const roleLabel = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "角色")[0];
   assert.equal(roleLabel.props.style.fontSize, 14, "辅助标签 14");
   const bodyText = renderer.root.findAll((node) => node.type === "Text" && node.props.children === "运行中")[0];
@@ -1314,16 +1461,16 @@ test("徽标与统计：技能数字徽标区分零值/失败，MCP/工具按适
     await mobile.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
     const header = byTestID(mobile.renderer.root, "session-header");
     assert.equal(header.findAll((node) => node.type === "Text"
-      && node.props.children === "当前会话信息").length, 0, "手机宿主弹层已显示标题，正文不再重复");
+      && node.props.children === "当前会话信息").length, 0, "原紧凑宿主弹层已显示标题，正文不再重复");
     assert.equal(textOf(mobile.renderer.root).split("当前会话信息").length - 1, 0, "整份正文不重复宿主标题");
     assert.equal(header.props.style.justifyContent, "flex-end", "无正文标题时控制区靠右且无空白占位");
     assert.equal(header.props.style.minHeight, undefined, "无正文标题时去掉标题行最小高度占位");
     const refresh = mobile.renderer.root.findAll((node) => node.type === "Pressable"
       && node.props.accessibilityLabel === "刷新会话信息");
-    assert.equal(refresh.length, 1, "手机弹层保留唯一刷新按钮");
+    assert.equal(refresh.length, 1, "原紧凑宿主弹层保留唯一刷新按钮");
     const close = header.findAll((node) => node.type === "Pressable"
       && node.props.accessibilityLabel === "关闭会话信息");
-    assert.equal(close.length, 1, "手机弹层保留关闭按钮");
+    assert.equal(close.length, 1, "原紧凑宿主弹层保留关闭按钮");
     await mobile.act(async () => { close[0].props.onPress(); });
     assert.equal(closed, 1, "关闭按钮回调仍生效");
   }
