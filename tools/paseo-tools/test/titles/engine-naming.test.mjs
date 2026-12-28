@@ -1530,20 +1530,9 @@ test("disposed directory pagination issues no further page read", async () => {
         pageInfo: { hasMore: true, nextCursor: "wc1" },
       };
     };
-    paseo.agents.list = async () => {
-      agentCalls += 1;
-      await release.promise;
-      return {
-        entries: [{ agent: { ...state.agent } }],
-        pageInfo: { hasMore: true, nextCursor: "ac1" },
-      };
-    };
-
     const workspaces = engine.listWorkspaces(paseo);
     await entered.promise;
     await engine.dispose();
-    const revived = makeEngine();
-    await revived.ready;
     release.resolve();
     assert.deepEqual(await workspaces, []);
     assert.equal(workspaceCalls, 1, "a disposed engine never requests the second workspace page");

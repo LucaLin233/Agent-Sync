@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listAgentIdsViaCli, listProjectIdsViaCli, listWorkspaceIdsViaCli } from "../../server/titles/cli.ts";
+import { listAgentIdsViaCli, listProjectIdsViaCli, listWorkspaceIdsViaCli, renameAgentViaCli } from "../../server/titles/cli.ts";
 
 async function withCli(payload, code = 0) {
   const root = await fs.mkdtemp(join(tmpdir(), "paseo-tools-cli-"));
@@ -102,19 +102,43 @@ test("CLI project and agent lists keep their own id semantics", async () => {
 });
 
 
-test("CLI baseline reads complete JSON beyond the old 16384-character cut", async () => {
+test("CLI baseline reads a multi-chunk JSON payload above 1 MiB", async () => {
   const payload = [
     { workspaceId: "wks_start" },
-    ...Array.from({ length: 1200 }, (_, i) => ({ workspaceId: `wks_${String(i).padStart(4, "0")}` })),
+    ...Array.from({ length: 60_000 }, (_, i) => ({ workspaceId: `wks_${String(i).padStart(5, "0")}` })),
   ];
   const text = JSON.stringify(payload);
-  assert.ok(text.length > 16_384);
-  const cli = await withCli(text);
+  assert.ok(text.length > 1024 * 1024, "fixture must exceed one pipe buffer");
+  assert.throws(() => JSON.parse(text.slice(0, 16_384)), "the old 16 KiB cut would leave invalid JSON");
+  const root = await fs.mkdtemp(join(tmpdir(), "paseo-tools-cli-"));
+  const previous = { HOME: process.env.HOME, PASEO_HOME: process.env.PASEO_HOME };
+  process.env.HOME = root;
+  process.env.PASEO_HOME = join(root, "paseo-home");
+  await fs.mkdir(process.env.PASEO_HOME, { recursive: true, mode: 0o700 });
+  const bin = join(root, "fake-paseo");
+  const script = join(root, "emit.mjs");
+  const payloadFile = join(root, "payload.json");
+  await fs.writeFile(payloadFile, text);
+  await fs.writeFile(script, [
+    `import { readFileSync } from 'node:fs';`,
+    `const bytes = readFileSync(${JSON.stringify(payloadFile)});`,
+    "(async () => {",
+    "  for (let i = 0; i < bytes.length; i += 65536) {",
+    "    process.stdout.write(bytes.subarray(i, i + 65536));",
+    "    await new Promise((resolve) => setImmediate(resolve));",
+    "  }",
+    "})();",
+  ].join("\n"));
+  await fs.writeFile(bin, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)}\n`, { mode: 0o755 });
   try {
-    const ids = await listWorkspaceIdsViaCli(cli.settings);
+    const ids = await listWorkspaceIdsViaCli({ paseoBin: bin });
     assert.deepEqual(ids, payload.map((entry) => entry.workspaceId));
   } finally {
-    await cli.cleanup();
+    for (const key of ["HOME", "PASEO_HOME"]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+    await fs.rm(root, { recursive: true, force: true });
   }
 });
 
@@ -151,15 +175,18 @@ test("CLI responses over the byte cap fail as too_large without partial data", a
   const bin = join(root, "fake-paseo");
   const script = join(root, "emit.mjs");
   await fs.writeFile(script, [
-    "const big = Buffer.alloc(8 * 1024 * 1024 + 64, 0x20);",
-    "process.stdout.write('[');",
-    "process.stdout.write(JSON.stringify('wks_' + 'x'.repeat(16)));",
-    "process.stdout.write(big);",
+    "const pad = Buffer.alloc(8 * 1024 * 1024 + 64, 0x20);",
+    "process.stdout.write('[' + JSON.stringify({workspaceId: 'wks_' + 'x'.repeat(16)}) + ' ');",
+    "process.stdout.write(pad);",
     "process.stdout.write(']');",
   ].join("\n"));
   await fs.writeFile(bin, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)}\n`, { mode: 0o755 });
   try {
-    assert.equal(await listWorkspaceIdsViaCli({ paseoBin: bin }), null);
+    const settings = { paseoBin: bin };
+    assert.equal(await listWorkspaceIdsViaCli(settings), null);
+    const result = await renameAgentViaCli(settings, "a1", "新标题");
+    assert.equal(result.ok, false);
+    assert.equal(result.failure, "too_large");
   } finally {
     for (const key of ["HOME", "PASEO_HOME"]) {
       if (previous[key] === undefined) delete process.env[key];
