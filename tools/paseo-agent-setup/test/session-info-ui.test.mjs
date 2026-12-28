@@ -28,6 +28,41 @@ export const ScrollView = host("ScrollView");
 export const TextInput = (props) => React.createElement("TextInput", { ...props, style: flat(props.style) }, props.children);
 export const Platform = { get OS() { return globalThis.__SESSION_INFO_UI__?.platformOS ?? "web"; } };
 export function useWindowDimensions() { return { width: globalThis.__SESSION_INFO_UI__?.width ?? 960, height: 844 }; }
+const animationEvent = (event) => {
+  const events = globalThis.__SESSION_INFO_UI__?.animationEvents;
+  if (Array.isArray(events)) events.push(event);
+};
+export const Animated = {
+  Value: class {
+    constructor(value) { this.value = value; }
+    setValue(value) { this.value = value; }
+    interpolate(config) { return { ...config, value: this.value }; }
+  },
+  View: (props) => React.createElement("Animated.View", { ...props, style: flat(props.style) }, props.children),
+  timing: (value, config) => ({
+    start() {
+      animationEvent({
+        type: "timing-start",
+        fromValue: value.value,
+        toValue: config.toValue,
+        duration: config.duration,
+        native: config.useNativeDriver,
+      });
+      value.setValue(config.toValue);
+    },
+    stop() { animationEvent({ type: "timing-stop" }); },
+  }),
+  loop: (animation) => ({
+    start() {
+      animationEvent({ type: "loop-start" });
+      animation.start();
+    },
+    stop() {
+      animationEvent({ type: "loop-stop" });
+      animation.stop();
+    },
+  }),
+};
 `;
 
 const CLIENT_STUB = `
@@ -470,6 +505,271 @@ test("紧凑 Modal：宿主标题与刷新、关闭单行，正文去重、刷�
   assert.equal(errorModal.findAll((node) => node.type === "Pressable" && node.props.accessibilityLabel === "重试读取会话信息").length, 1, "错误态保留正文重试按钮");
   assert.equal(errorModal.findAll((node) => node.type === "Text" && node.props.children === "当前会话信息").length, 1, "错误态仅宿主头部保留一次标题");
   globalThis.__SESSION_INFO_UI__.rpcs["session-info"] = originalRpc;
+});
+
+test("紧凑 Modal 刷新反馈：旋转、防连点、成功短显 Check、失败可重试，初开/切换/关闭不串并清理定时器", async (t) => {
+  const originalSetTimeout = globalThis.setTimeout;
+  const originalClearTimeout = globalThis.clearTimeout;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const mockedSetTimeout = globalThis.setTimeout;
+  const mockedClearTimeout = globalThis.clearTimeout;
+  const scheduledTimers = new Set();
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const id = mockedSetTimeout(() => {
+      scheduledTimers.delete(id);
+      fn(...args);
+    }, ms);
+    scheduledTimers.add(id);
+    return id;
+  };
+  globalThis.clearTimeout = (id) => {
+    scheduledTimers.delete(id);
+    mockedClearTimeout(id);
+  };
+  t.after(() => {
+    t.mock.timers.reset();
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
+  });
+
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const React = await import("react");
+  const { create, act } = await import("react-test-renderer");
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const pending = [];
+  globalThis.__SESSION_INFO_UI__ = {
+    rpcs: {
+      "session-info": (input) => new Promise((resolve, reject) => {
+        pending.push({ input, resolve, reject });
+      }),
+    },
+    width: 390,
+    platformOS: "ios",
+    workspaceLayout: { open() {} },
+    animationEvents: [],
+  };
+  const pillProps = {
+    workspaceId: "wks_1", agentId: "agent_1", theme: DARK,
+    layout: { compact: true, platform: "ios" },
+    host: { id: "local", label: "本机" }, navigation: {}, openScreen: () => {},
+    openPopover: () => {},
+  };
+  const flush = () => act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  const refreshButton = () => renderer.root.findAll((node) => node.type === "Pressable"
+    && node.props.accessibilityLabel === "刷新会话信息")[0];
+  const leading = () => byTestID(renderer.root, "modal-header-leading");
+  const checkIcons = () => leading().findAll((node) => node.type === "Icon" && node.props.name === "Check").length;
+  const refreshIcons = () => leading().findAll((node) => node.type === "Icon" && node.props.name === "RefreshCw").length;
+  const animationEvents = () => globalThis.__SESSION_INFO_UI__.animationEvents;
+
+  let renderer;
+  await act(async () => {
+    renderer = create(React.createElement(module.SessionInfoPill, pillProps));
+  });
+  const pill = () => renderer.root.findAll((node) => node.type === "Pressable" && node.props.label === "会话信息")[0];
+  await act(async () => { await pill().props.onPress(); });
+  await flush();
+  assert.equal(pending.length, 1, "初开自动读取一次");
+  assert.equal(refreshButton().props.style.width, 44, "刷新按钮保持 44pt 触摸宽度");
+  assert.equal(refreshButton().props.style.height, 44, "刷新按钮保持 44pt 触摸高度");
+  assert.equal(refreshButton().props.disabled, true, "初开读取期间禁用刷新");
+  assert.equal(checkIcons(), 0, "初开不显示成功反馈");
+  await act(async () => { pending[0].resolve(sampleInfo()); });
+  await flush();
+  assert.equal(refreshButton().props.disabled, false, "初开读取完成后可刷新");
+  assert.equal(checkIcons(), 0, "初开成功不显示 Check");
+  assert.equal(refreshIcons(), 1, "初开完成保持静态刷新图标");
+  assert.equal(scheduledTimers.size, 0, "初开完成无反馈定时器");
+  assert.equal(animationEvents().some((event) => event.type === "loop-start"), false, "初开未启动旋转");
+
+  await act(async () => { refreshButton().props.onPress(); });
+  assert.equal(pending.length, 2, "手动刷新只发起一次读取");
+  assert.equal(refreshButton().props.disabled, true, "刷新期间按钮禁用");
+  assert.ok(animationEvents().some((event) => event.type === "loop-start"), "手动刷新启动循环旋转");
+  const timingStart = animationEvents().find((event) => event.type === "timing-start");
+  assert.ok(timingStart, "手动刷新使用定时动画");
+  assert.equal(timingStart.fromValue, 0, "旋转动画从 0 开始");
+  assert.equal(timingStart.toValue, 1, "旋转动画到 1 结束");
+  assert.equal(timingStart.duration, 700, "旋转单圈时长 700ms");
+  assert.equal(timingStart.native, true, "iOS 使用原生驱动");
+  const animatedIcon = leading().findAll((node) => node.type === "Animated.View")[0];
+  assert.ok(animatedIcon, "刷新图标位于 Animated.View 内");
+  assert.deepEqual(animatedIcon.props.style.transform[0].rotate.inputRange, [0, 1], "旋转插值输入范围");
+  assert.deepEqual(animatedIcon.props.style.transform[0].rotate.outputRange, ["0deg", "360deg"], "刷新图标使用旋转 transform");
+  await act(async () => { refreshButton().props.onPress(); });
+  assert.equal(pending.length, 2, "忙时连点不重复读取");
+  await act(async () => { t.mock.timers.tick(100); });
+  await act(async () => { pending[1].resolve(sampleInfo()); });
+  await flush();
+  assert.equal(checkIcons(), 0, "短暂旋转期间不提前显示成功");
+  assert.equal(refreshIcons(), 1, "短暂旋转期间保持刷新图标");
+  assert.equal(scheduledTimers.size, 1, "短暂旋转由定时器收口");
+  await act(async () => { t.mock.timers.tick(299); });
+  await flush();
+  assert.equal(checkIcons(), 0, "未满最短旋转时间不显示成功");
+  await act(async () => { t.mock.timers.tick(1); });
+  await flush();
+  assert.equal(checkIcons(), 1, "成功后显示 Check");
+  assert.equal(refreshIcons(), 0, "成功时替换刷新图标");
+  assert.equal(refreshButton().props.disabled, true, "成功反馈期间防连点");
+  assert.ok(animationEvents().some((event) => event.type === "loop-stop"), "离开旋转态停止循环");
+  await act(async () => { refreshButton().props.onPress(); });
+  assert.equal(pending.length, 2, "成功反馈期间连点不重复读取");
+  await act(async () => { t.mock.timers.tick(999); });
+  await flush();
+  assert.equal(checkIcons(), 1, "Check 约保留 1 秒");
+  await act(async () => { t.mock.timers.tick(1); });
+  await flush();
+  assert.equal(checkIcons(), 0, "约 1 秒后还原");
+  assert.equal(refreshIcons(), 1, "还原刷新图标");
+  assert.equal(refreshButton().props.disabled, false, "还原后可再次刷新");
+  assert.equal(scheduledTimers.size, 0, "成功反馈定时器已清");
+
+  await act(async () => { refreshButton().props.onPress(); });
+  assert.equal(pending.length, 3, "失败场景先发起刷新");
+  await act(async () => { t.mock.timers.tick(50); });
+  await act(async () => { pending[2].reject(new Error("offline")); });
+  await flush();
+  await act(async () => { t.mock.timers.tick(350); });
+  await flush();
+  assert.equal(checkIcons(), 0, "失败不报成功");
+  assert.equal(refreshIcons(), 1, "失败还原刷新图标");
+  assert.equal(refreshButton().props.disabled, false, "失败后可重试");
+  assert.equal(scheduledTimers.size, 0, "失败不残留反馈定时器");
+  assert.ok(textOf(renderer.root).includes("暂时无法读取当前会话信息"), "失败保留错误提示");
+  await act(async () => { refreshButton().props.onPress(); });
+  assert.equal(pending.length, 4, "失败后可再次读取");
+  assert.equal(refreshButton().props.disabled, true, "重试期间禁用");
+  await act(async () => { t.mock.timers.tick(400); });
+  await act(async () => { pending[3].resolve(sampleInfo()); });
+  await flush();
+  assert.equal(checkIcons(), 1, "重试成功显示 Check");
+  assert.equal(scheduledTimers.size, 1, "重试成功进入 1 秒短显");
+
+  const close = byTestID(renderer.root, "modal-header-close");
+  await act(async () => { close.props.onPress(); });
+  await flush();
+  assert.equal(scheduledTimers.size, 0, "成功短显期间关闭清理定时器");
+  assert.equal(renderer.root.findAll((node) => node.type === "Modal")[0].props.open, false, "关闭后 Modal 收起");
+  await act(async () => { await pill().props.onPress(); });
+  await flush();
+  assert.equal(pending.length, 5, "关闭重开重新读取");
+  assert.equal(checkIcons(), 0, "重开初读不串上次成功");
+  await act(async () => { pending[4].resolve(sampleInfo()); });
+  await flush();
+  await act(async () => { t.mock.timers.tick(1000); });
+  await flush();
+  assert.equal(checkIcons(), 0, "重开读取成功不显示 Check");
+  assert.equal(refreshIcons(), 1, "重开保持刷新图标");
+  assert.equal(scheduledTimers.size, 0, "重开无残留定时器");
+
+  await act(async () => { refreshButton().props.onPress(); });
+  assert.equal(pending.length, 6, "切换前发起手动刷新");
+  await act(async () => { t.mock.timers.tick(400); });
+  await act(async () => { pending[5].resolve(sampleInfo()); });
+  await flush();
+  assert.equal(checkIcons(), 1, "切换前处于成功短显");
+  assert.equal(scheduledTimers.size, 1, "切换前存在成功定时器");
+  await act(async () => {
+    renderer.update(React.createElement(module.SessionInfoPill, { ...pillProps, agentId: "agent_2" }));
+  });
+  await flush();
+  assert.equal(pending.length, 7, "切换会话按新身份重新读取");
+  assert.deepEqual(pending[6].input, { agentId: "agent_2" });
+  assert.equal(scheduledTimers.size, 0, "切换会话清理旧成功定时器");
+  assert.equal(checkIcons(), 0, "切换后不串旧 Check");
+  assert.equal(refreshIcons(), 1, "切换后保持刷新图标");
+  await act(async () => { t.mock.timers.tick(1000); });
+  await act(async () => { pending[6].resolve(sampleInfo({ agent: { ...sampleInfo().agent, id: "agent_2" } })); });
+  await flush();
+  assert.equal(checkIcons(), 0, "切换后初读成功不显示 Check");
+  assert.equal(scheduledTimers.size, 0, "切换后无残留定时器");
+
+  await act(async () => { refreshButton().props.onPress(); });
+  const beforeSwitch = pending.length;
+  await act(async () => { t.mock.timers.tick(100); });
+  await act(async () => {
+    renderer.update(React.createElement(module.SessionInfoPill, { ...pillProps, agentId: "agent_3" }));
+  });
+  await flush();
+  assert.equal(pending.length, beforeSwitch + 1, "旋转中切换会按新会话读取");
+  await act(async () => {
+    pending[beforeSwitch - 1].resolve(sampleInfo({ agent: { ...sampleInfo().agent, id: "agent_2" } }));
+  });
+  await flush();
+  assert.equal(checkIcons(), 0, "旧会话晚到结果不串新会话成功");
+  assert.equal(refreshIcons(), 1, "旧会话晚到后保持新会话刷新图标");
+  await act(async () => {
+    pending[beforeSwitch].resolve(sampleInfo({ agent: { ...sampleInfo().agent, id: "agent_3" } }));
+  });
+  await flush();
+  await act(async () => { t.mock.timers.tick(1000); });
+  await flush();
+  assert.equal(checkIcons(), 0, "新会话初读完成不显示 Check");
+  assert.equal(scheduledTimers.size, 0, "切换与晚到后无残留定时器");
+
+  await act(async () => { refreshButton().props.onPress(); });
+  assert.equal(pending.length, beforeSwitch + 2, "旋转中关闭前发起读取");
+  await act(async () => { t.mock.timers.tick(100); });
+  await act(async () => { byTestID(renderer.root, "modal-header-close").props.onPress(); });
+  await flush();
+  assert.equal(scheduledTimers.size, 0, "旋转中关闭清理最短旋转定时器");
+  await act(async () => {
+    pending[beforeSwitch + 1].resolve(sampleInfo({ agent: { ...sampleInfo().agent, id: "agent_3" } }));
+  });
+  await flush();
+  await act(async () => { await pill().props.onPress(); });
+  await flush();
+  assert.equal(pending.length, beforeSwitch + 3, "旋转中关闭后重开重新读取");
+  assert.equal(checkIcons(), 0, "旧旋转结果不串成重开成功");
+  assert.equal(refreshIcons(), 1, "重开保持刷新图标");
+  await act(async () => {
+    pending[beforeSwitch + 2].resolve(sampleInfo({ agent: { ...sampleInfo().agent, id: "agent_3" } }));
+  });
+  await flush();
+  assert.equal(scheduledTimers.size, 0, "关闭重开初读后无残留定时器");
+
+  // 手动刷新失败后的最短旋转定时器仍在途时，通过正文重试；旧定时器不得提前解锁头部刷新。
+  const retryPendingIndex = pending.length;
+  await act(async () => { refreshButton().props.onPress(); });
+  assert.equal(pending.length, retryPendingIndex + 1, "失败前发起手动刷新");
+  await act(async () => { t.mock.timers.tick(50); });
+  await act(async () => { pending[retryPendingIndex].reject(new Error("offline")); });
+  await flush();
+  assert.equal(scheduledTimers.size, 1, "失败后最短旋转定时器仍在途");
+  const bodyRetry = renderer.root.findAll((node) => node.type === "Pressable"
+    && node.props.accessibilityLabel === "重试读取会话信息")[0];
+  assert.ok(bodyRetry, "失败正文可重试");
+  await act(async () => { bodyRetry.props.onPress(); });
+  assert.equal(pending.length, retryPendingIndex + 2, "正文重试发起一次读取");
+  await act(async () => { t.mock.timers.tick(400); });
+  assert.equal(refreshButton().props.disabled, true, "正文重试期间头部保持禁用，旧定时器不得提前解锁");
+  await act(async () => { refreshButton().props.onPress(); });
+  assert.equal(pending.length, retryPendingIndex + 2, "正文重试期间点击头部不产生额外读取");
+  await act(async () => {
+    pending[retryPendingIndex + 1].resolve(sampleInfo({ agent: { ...sampleInfo().agent, id: "agent_3" } }));
+  });
+  await flush();
+  assert.equal(refreshButton().props.disabled, false, "正文重试完成后解锁");
+  assert.equal(checkIcons(), 0, "正文重试成功不冒充手动刷新成功反馈");
+  assert.equal(scheduledTimers.size, 0, "正文重试完成后无残留定时器");
+
+  // 合法响应内 agent 读取失败时，手动刷新不得打勾报成功。
+  await act(async () => { refreshButton().props.onPress(); });
+  assert.equal(pending.length, retryPendingIndex + 3, "agent 读取失败前发起手动刷新");
+  await act(async () => { t.mock.timers.tick(400); });
+  await act(async () => {
+    pending[retryPendingIndex + 2].resolve(sampleInfo({
+      agent: { ...sampleInfo().agent, id: "agent_3", ok: false, error: "agent_read_failed", createdAt: null, contextUsage: null },
+    }));
+  });
+  await flush();
+  const failedAgentText = textOf(renderer.root);
+  assert.ok(failedAgentText.includes("会话基础：无法读取当前会话"), "正文显示会话读取失败标题");
+  assert.equal(checkIcons(), 0, "合法 agent_read_failed 不显示成功 Check");
+  assert.equal(refreshIcons(), 1, "合法 agent_read_failed 还原刷新图标");
+  assert.equal(refreshButton().props.disabled, false, "合法 agent_read_failed 后可重试");
+  assert.equal(scheduledTimers.size, 0, "合法 agent_read_failed 不进入成功短显定时器");
 });
 
 test("原生独立标签页从 params.agentId 读取会话、无关闭按钮，revision 变化会重新读取", async (t) => {
