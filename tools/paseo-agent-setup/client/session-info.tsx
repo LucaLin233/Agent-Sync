@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, useWindowDimensions, View, type ViewStyle } from "react-native";
+import { Animated, Platform, Pressable, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { Text } from "./fonts/text";
 import {
   type PluginAgentPanelProps,
@@ -404,6 +404,52 @@ function RefreshButton({
       <Icon name="RefreshCw" size={15} color={palette.accent} />
       <Text style={{ color: palette.ink, fontSize: sizes.label }}>{loading ? "读取中…" : "刷新"}</Text>
     </Pressable>
+  );
+}
+
+type RefreshPhase = "idle" | "loading" | "refreshing" | "success";
+
+const REFRESH_SPIN_DURATION_MS = 700;
+const REFRESH_MIN_SPIN_MS = 400;
+const REFRESH_SUCCESS_HOLD_MS = 1000;
+
+function SessionRefreshIcon({ phase, palette }: { phase: RefreshPhase; palette: Palette }) {
+  const spin = useRef(new Animated.Value(0)).current;
+  const spinning = phase === "refreshing";
+  useEffect(() => {
+    if (!spinning) {
+      spin.setValue(0);
+      return undefined;
+    }
+    spin.setValue(0);
+    const animation = Animated.loop(
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: REFRESH_SPIN_DURATION_MS,
+        easing: (value: number) => value,
+        useNativeDriver: Platform.OS !== "web",
+      }),
+    );
+    animation.start();
+    return () => {
+      animation.stop();
+      spin.setValue(0);
+    };
+  }, [spin, spinning]);
+
+  if (phase === "success") {
+    return <Icon name="Check" size={18} color={palette.success} />;
+  }
+  return (
+    <Animated.View
+      style={{
+        transform: [{
+          rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }),
+        }],
+      }}
+    >
+      <Icon name="RefreshCw" size={18} color={palette.accent} />
+    </Animated.View>
   );
 }
 
@@ -1214,6 +1260,8 @@ function SessionInfoView({
   agentId,
   workspaceId,
   revision,
+  onLoadingChange,
+  onLoadEnd,
   onClose,
   embedded = false,
 }: {
@@ -1222,6 +1270,8 @@ function SessionInfoView({
   agentId: string;
   workspaceId: string;
   revision?: number;
+  onLoadingChange?: (loading: boolean) => void;
+  onLoadEnd?: (ok: boolean) => void;
   onClose?: () => void;
   embedded?: boolean;
 }) {
@@ -1237,21 +1287,41 @@ function SessionInfoView({
   const sizes = useMemo(makeSizes, []);
 
   const requestSeq = useRef(0);
+  const mountedRef = useRef(true);
+  const onLoadingChangeRef = useRef(onLoadingChange);
+  onLoadingChangeRef.current = onLoadingChange;
+  const onLoadEndRef = useRef(onLoadEnd);
+  onLoadEndRef.current = onLoadEnd;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const load = useCallback(async () => {
     const seq = ++requestSeq.current;
+    let ok = false;
     setLoading(true);
     setError(false);
+    onLoadingChangeRef.current?.(true);
     try {
       const value = await rpc({ agentId });
-      if (seq !== requestSeq.current) return;
+      if (seq !== requestSeq.current || !mountedRef.current) return;
       setInfo(value);
       setError(false);
+      ok = value.agent.ok;
     } catch {
-      if (seq !== requestSeq.current) return;
+      if (seq !== requestSeq.current || !mountedRef.current) return;
       setInfo(null);
       setError(true);
     } finally {
-      if (seq === requestSeq.current) setLoading(false);
+      if (seq === requestSeq.current && mountedRef.current) {
+        setLoading(false);
+        onLoadingChangeRef.current?.(false);
+        onLoadEndRef.current?.(ok);
+      }
     }
   }, [agentId, rpc]);
 
@@ -1424,73 +1494,169 @@ export function SessionInfoNativePanel({
   );
 }
 
+function CompactSessionInfoModal({
+  open,
+  onOpenChange,
+  theme,
+  layout,
+  agentId,
+  workspaceId,
+  palette,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  theme: Theme;
+  layout: { compact: boolean; platform?: "ios" | "android" | "web" };
+  agentId: string;
+  workspaceId: string;
+  palette: Palette;
+}) {
+  const [revision, setRevision] = useState(0);
+  const [phase, setPhase] = useState<RefreshPhase>("idle");
+  const manualRef = useRef(false);
+  const startedAtRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const resetFeedback = useCallback(() => {
+    clearTimer();
+    manualRef.current = false;
+    setPhase("idle");
+  }, [clearTimer]);
+
+  useEffect(() => {
+    if (!open) resetFeedback();
+  }, [open, resetFeedback]);
+
+  useEffect(() => clearTimer, [clearTimer]);
+
+  const handleRefresh = () => {
+    if (!openRef.current || phase !== "idle" || manualRef.current) return;
+    clearTimer();
+    manualRef.current = true;
+    startedAtRef.current = Date.now();
+    setPhase("refreshing");
+    setRevision((value) => value + 1);
+  };
+
+  const handleLoadingChange = (next: boolean) => {
+    if (next && !manualRef.current) {
+      clearTimer();
+      setPhase("loading");
+      return;
+    }
+    setPhase((current) => next
+      ? current
+      : (current === "loading" ? "idle" : current));
+  };
+
+  const handleLoadEnd = (ok: boolean) => {
+    if (!manualRef.current) return;
+    manualRef.current = false;
+    const delay = Math.max(0, REFRESH_MIN_SPIN_MS - (Date.now() - startedAtRef.current));
+    const finish = () => {
+      timerRef.current = null;
+      if (!openRef.current) return;
+      if (ok) {
+        setPhase("success");
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null;
+          if (openRef.current) setPhase("idle");
+        }, REFRESH_SUCCESS_HOLD_MS);
+      } else {
+        setPhase("idle");
+      }
+    };
+    if (delay > 0) {
+      timerRef.current = setTimeout(finish, delay);
+    } else {
+      finish();
+    }
+  };
+
+  return (
+    <Modal
+      title="当前会话信息"
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={(
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="刷新会话信息"
+          disabled={phase !== "idle"}
+          onPress={handleRefresh}
+          style={{
+            width: 44,
+            height: 44,
+            borderRadius: 10,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: palette.raised,
+            borderWidth: 1,
+            borderColor: palette.line,
+          }}
+        >
+          <SessionRefreshIcon phase={phase} palette={palette} />
+        </Pressable>
+      )}
+    >
+      <Modal.Content
+        scrollable={false}
+        style={{ flex: 1, minHeight: 0, backgroundColor: palette.bg }}
+        contentContainerStyle={{ padding: 0, gap: 0 }}
+      >
+        {open ? (
+          <SessionInfoView
+            theme={theme}
+            layout={layout}
+            agentId={agentId}
+            workspaceId={workspaceId}
+            revision={revision}
+            onLoadingChange={handleLoadingChange}
+            onLoadEnd={handleLoadEnd}
+            embedded
+          />
+        ) : null}
+      </Modal.Content>
+    </Modal>
+  );
+}
+
 export function SessionInfoPill({ agentId, workspaceId, theme, layout, openPopover }: PluginComposerPillItemProps) {
   const workspaceLayout = useWorkspaceLayout(workspaceId);
   const [modalOpen, setModalOpen] = useState(false);
-  const [revision, setRevision] = useState(0);
   const palette = useMemo(() => makePalette(theme), [theme]);
   useEffect(() => {
     if (!layout.compact) setModalOpen(false);
   }, [layout.compact]);
   if (!agentId) return null;
   if (layout.compact) {
-    const openModal = () => {
-      setRevision((value) => value + 1);
-      setModalOpen(true);
-    };
     return (
       <>
         <ComposerPill
           icon="Info"
           label="会话信息"
           title="查看当前会话装配信息"
-          onPress={openModal}
+          onPress={() => setModalOpen(true)}
         />
-        <Modal
-          title="当前会话信息"
+        <CompactSessionInfoModal
+          key={workspaceId + ":" + agentId}
           open={modalOpen}
-          onOpenChange={(open) => {
-            if (open) setRevision((value) => value + 1);
-            setModalOpen(open);
-          }}
-          icon={(
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="刷新会话信息"
-              onPress={() => setRevision((value) => value + 1)}
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 10,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: palette.raised,
-                borderWidth: 1,
-                borderColor: palette.line,
-              }}
-            >
-              <Icon name="RefreshCw" size={18} color={palette.accent} />
-            </Pressable>
-          )}
-        >
-          <Modal.Content
-            scrollable={false}
-            style={{ flex: 1, minHeight: 0, backgroundColor: palette.bg }}
-            contentContainerStyle={{ padding: 0, gap: 0 }}
-          >
-            {modalOpen ? (
-              <SessionInfoView
-                key={workspaceId + ":" + agentId}
-                theme={theme}
-                layout={layout}
-                agentId={agentId}
-                workspaceId={workspaceId}
-                revision={revision}
-                embedded
-              />
-            ) : null}
-          </Modal.Content>
-        </Modal>
+          onOpenChange={setModalOpen}
+          theme={theme}
+          layout={layout}
+          agentId={agentId}
+          workspaceId={workspaceId}
+          palette={palette}
+        />
       </>
     );
   }
