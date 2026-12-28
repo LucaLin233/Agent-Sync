@@ -1297,11 +1297,35 @@ test("徽标与统计：技能数字徽标区分零值/失败，MCP/工具按适
     const popover = await mountPanel(module.SessionInfoPanel, { ...DEFAULT_PROPS, close: () => {} }, async () => info, 960);
     await popover.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
     const header = byTestID(popover.renderer.root, "session-header");
-    assert.ok(textOf(header).includes("当前会话信息"), "移动弹层保留必要标识");
+    assert.ok(textOf(header).includes("当前会话信息"), "桌面 anchored popover 无宿主标题，保留页内标识");
     assert.equal(header.findAll((node) => node.type === "Pressable"
-      && node.props.accessibilityLabel === "关闭会话信息").length, 1, "弹层保留关闭按钮");
+      && node.props.accessibilityLabel === "关闭会话信息").length, 1, "桌面 popover 保留关闭按钮");
     assert.equal(popover.renderer.root.findAll((node) => node.type === "Pressable"
       && node.props.accessibilityLabel === "刷新会话信息").length, 1, "刷新按钮不重复");
+  }
+
+  {
+    let closed = 0;
+    const mobile = await mountPanel(module.SessionInfoPanel, {
+      ...DEFAULT_PROPS,
+      layout: { compact: true, platform: "ios" },
+      close: () => { closed += 1; },
+    }, async () => info, 390);
+    await mobile.act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    const header = byTestID(mobile.renderer.root, "session-header");
+    assert.equal(header.findAll((node) => node.type === "Text"
+      && node.props.children === "当前会话信息").length, 0, "手机宿主弹层已显示标题，正文不再重复");
+    assert.equal(textOf(mobile.renderer.root).split("当前会话信息").length - 1, 0, "整份正文不重复宿主标题");
+    assert.equal(header.props.style.justifyContent, "flex-end", "无正文标题时控制区靠右且无空白占位");
+    assert.equal(header.props.style.minHeight, undefined, "无正文标题时去掉标题行最小高度占位");
+    const refresh = mobile.renderer.root.findAll((node) => node.type === "Pressable"
+      && node.props.accessibilityLabel === "刷新会话信息");
+    assert.equal(refresh.length, 1, "手机弹层保留唯一刷新按钮");
+    const close = header.findAll((node) => node.type === "Pressable"
+      && node.props.accessibilityLabel === "关闭会话信息");
+    assert.equal(close.length, 1, "手机弹层保留关闭按钮");
+    await mobile.act(async () => { close[0].props.onPress(); });
+    assert.equal(closed, 1, "关闭按钮回调仍生效");
   }
 
   const failed = {

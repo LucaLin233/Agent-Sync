@@ -50,14 +50,17 @@ export function startWorkspaceMetrics(client: PluginClientContext): () => void {
   const PillIcon = createPillIcon(hub, shared, {
     adoptScope: (scope) => surface.runtime?.adoptScope(scope) ?? false,
   });
+  // Native host sheets show their own title; the top stays fixed as 「工作区用量」.
+  // Desktop keeps the full open-action tooltip from the runtime.
+  const SHEET_TITLE = "工作区用量";
   const runtime = startPillRuntime({
     addPill({ workspaceId, agentId, title, label, onPress }) {
-      return client.addComposerPill({
+      const registration = client.addComposerPill({
         id: "open-metrics",
         workspaceId,
         agentId,
         button: {
-          title,
+          title: native ? SHEET_TITLE : title,
           icon: PillIcon,
           label,
           behavior: native
@@ -65,6 +68,18 @@ export function startWorkspaceMetrics(client: PluginClientContext): () => void {
             : { kind: "action", onPress },
         },
       });
+      return {
+        update(patch) {
+          const next: { title?: string; label?: string } = {};
+          if (patch.label !== undefined) next.label = patch.label;
+          if (native) next.title = SHEET_TITLE;
+          else if (patch.title !== undefined) next.title = patch.title;
+          if (next.title !== undefined || next.label !== undefined) registration.update(next);
+        },
+        remove() {
+          registration.remove();
+        },
+      };
     },
     openPanel(workspaceId, agentId) {
       client.openPanel("metrics", { workspaceId, agentId });

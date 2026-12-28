@@ -239,6 +239,24 @@ test("the phone sheet scrolls its own body inside the bounded canvas", () => {
   assert.match(panel, /paddingHorizontal: compact \? 14 : 32/);
 });
 
+test("the compact usage sheet omits the host title while desktop keeps it", () => {
+  // 紧凑宿主弹层标题栏已显示胶囊标题，正文不再重复「工作区用量」；
+  // 桌面原生面板保留页内标题，字体与布局不变。
+  assert.match(panel, /title=\{sheet \? undefined : "工作区用量"\}/);
+  assert.match(panel, /export function MetricsSheet\(props: PluginButtonContentProps\) \{\s*return <WorkspaceMetrics[^>]*sheet \/>;/);
+  assert.match(panel, /export function MetricsPanel\(props: PluginWorkspacePanelProps\) \{\s*return <WorkspaceMetrics[^>]*\/>;/);
+});
+
+test("the native usage sheet stays titled 工作区用量 while desktop keeps the open-action title", () => {
+  const module = readFileSync(new URL("../../client/metrics/module.tsx", import.meta.url), "utf8");
+  assert.match(module, /const SHEET_TITLE = "工作区用量";/);
+  assert.match(module, /title: native \? SHEET_TITLE : title/);
+  assert.match(module, /if \(native\) next\.title = SHEET_TITLE;/);
+  assert.match(module, /else if \(patch\.title !== undefined\) next\.title = patch\.title;/);
+  // 胶囊可见标签仍只显示实时百分比；无障碍信息由 label 承担。
+  assert.match(module, /label,/);
+});
+
 test("the compact usage header can wrap its status and refresh under a long title", () => {
   const parts = readFileSync(new URL("../../client/ui/parts.tsx", import.meta.url), "utf8");
   const header = parts.slice(parts.indexOf("export function PanelHeader"), parts.indexOf("export function StatusPill"));
