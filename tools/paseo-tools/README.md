@@ -90,9 +90,10 @@ Paseo 的插件设置按**插件 ID** 分目录存放（`plugin-settings/<插件
 
 ## 兼容与自验
 
-- 目标与类型检查：Paseo **0.22.4**（`@getpaseo/client`、`@getpaseo/plugin`、`@getpaseo/protocol` 均为 0.22.4，`zod` 4.6.7）。运行下限仍由 manifest 保持 `>=0.17.3`，已在官方 0.17.3 与 0.22.4 daemon 上做真实入口回归：三项都用 `registerSettings`、`addHook`、`defineSubscription` 与原生设置组件。
+- 目标与类型检查：Paseo **0.23.0**（`@getpaseo/client`、`@getpaseo/plugin`、`@getpaseo/protocol` 均为 0.23.0，`zod` 4.6.7），已在本地通过 `npm run typecheck` 与 `npm test`。运行下限仍由 manifest 保持 `>=0.17.3`；已在官方 0.17.3 与 0.22.4 daemon 上做真实入口回归（三项都用 `registerSettings`、`addHook`、`defineSubscription` 与原生设置组件），0.23.0 真实 daemon 入口回归尚未做。0.23.0 起，受保护宿主上的插件 RPC 与订阅默认需要 `daemon.manage` 权限；插件前端代码变更后需在设备上重新批准。
 - 插件按 client / server / shared 分目录打包：`client/**`、`server/**`、`shared/**`，入口是 `index.client.tsx` 与 `index.server.ts`。
 - 客户端验收：先在目标宿主批准该插件的客户端执行（客户端按宿主 `serverId` 与插件 ID 记录批准），再核对设置页、工作区面板、命令中心项、斜杠命令和输入框按钮等贡献是否出现。宿主或插件未批准时页面与贡献不出现，不算插件故障。
+- 无项目工作区限制：0.23.0 中，同一无项目工作区及会话在官方 `createHostClient` 默认连接配置下，`workspaces.ref` 与 `agents.ref` 的 `refresh()` 均返回空；连接配置包含 `capabilities: {projectless_workspaces:true}` 后两者均可读到（`projectId === null`）。官方服务端 `plugins/plugin-process.js` 固定使用不含该声明的 `SDK_CLIENT_CAPABILITIES`，而工具箱标题列表与累计用量依赖 `refresh()`，因此实测该无项目工作区列表为空、指定会话显示 unavailable。插件不绕过权限、不直连或修改主程序，也不扩大数据访问范围。
 - manifest 下限保持 `>=0.17.3`；不要添加 `requirements.app`，旧 daemon 的严格 schema 会拒绝这个新字段。
 
 ```sh

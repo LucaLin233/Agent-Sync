@@ -75,11 +75,11 @@ agent 相关状态集中在一个 agent 根目录下，示例为 `/home/example/
 
 ## 现行部署（插件模式）
 
-十二条受管 Profile 直接提供角色启动正文。技能由各 provider 的原生技能目录发现；插件 `paseo-agent-setup` 只装配受信的第三方 MCP。部署时使用相应的 Profile，私人追加继续来自 `daemon.appendSystemPrompt`。独立原生 CLI 的安装器不提供 Paseo 角色身份。
+十二条受管 Profile 直接提供角色启动正文。角色派发由 Paseo 原生入口承担，技能由各 provider 的原生技能目录发现；插件 `paseo-agent-setup` 装配受信的第三方 MCP，另提供会话信息、可选受管角色保护和角色配置校验。部署时使用相应的 Profile，私人追加继续来自 `daemon.appendSystemPrompt`。独立原生 CLI 的安装器不提供 Paseo 角色身份。
 
 - **Profile 分工**。两网关各六条，机器键依次为 `dispatch/implement/deploy/review/investigate/write`，显示名为「总控调度」「编码实施」「生产运维」「独立审查」「故障排查」「文稿撰写」，末尾加 ` · CCHP` 或 ` · CCH`。角色声明和正文自称使用同一四字角色名，网关后缀仅用于显示。每条 `systemPrompt` 由声明、两个 LF 与受管源文件的完整 UTF-8 正文组成，源文件的结尾换行也保留。总控调度取 `prompt/DISPATCH.md`，其余取对应的 `subagents/` 原文。
 - **渲染与核对**。运行 `python3 -B <受管检出>/tools/link-install.py --checkout <受管检出> --render-paseo-profile-prompts cchp cch` 取得以 Profile ID 为键的 JSON。示例和写入源按完整字节核对。Paseo 在编辑保存、转发或注入时可能裁边，按[目标版本的实际入口](../../skills/luno-platform/references/runtime-paseo.md#branch-paseo-dispatch)核对对应值。五个专业角色的 `notes` 取同一版本 `tools/sync-targets.json` 中对应对象的 `description`，按精确 Profile ID 只更新变化的正文和描述。保留原现役 `provider`、模型、思考档位、`modeId`、`options`、权限及其余元数据。
-- **插件设置**。插件只管理受信 MCP 的开关与无认证公开服务。技能索引、技能导入、逐项停用、共享启动开关、正文编辑、启动文件和文件摘要均已退役；旧字段兼容见[统一会话装配](../../tools/paseo-agent-setup/README.md#旧设置的兼容)。
+- **插件设置**。插件管理受信 MCP 的开关与无认证公开服务，另提供可选的受管角色保护与角色配置校验（见[受管角色保护](../../tools/paseo-agent-setup/README.md#受管角色保护)），不替代原生角色派发与角色来源。技能索引、技能导入、逐项停用、共享启动开关、正文编辑、启动文件和文件摘要均已退役；旧字段兼容见[统一会话装配](../../tools/paseo-agent-setup/README.md#旧设置的兼容)。
 
 - **派发入口**：六角色总控直接走 Paseo 原生入口：用 `list_profiles` 精确选取目标角色 Profile，手工映射其 `provider`/`model`/`modeId`/`thinkingOptionId`/`options`/`systemPrompt` 到 `create_agent`，并显式传工作区和只含任务正文的 `initialPrompt`；attached 会话沿用原生订阅。装配插件不提供 `dispatch_role`。普通会话及需正式取证或稳定幂等键的情形按各自的运行端契约处理。
 - **保持现值**：切换插件布局不改变已使用的 MCP 服务、凭据来源、模型、权限模式、完整 Profile 与私人追加；本次只更新插件承担的装配内容。
@@ -158,7 +158,7 @@ enabled = false
 
 Profile 角色指令在创建时保存，改 Profile 或在旧会话选择另一 Profile 不会补写旧会话的角色正文。插件重载后，已打开的 agent 可能在下次发送前重开并重新装配 MCP，旧历史仍保留；技能按 provider 原生目录发现。旧裸建和仅有总控单句的会话，需用对应的完整 Profile 新建，再按授权交接任务。不能以单句恢复角色。
 
-Paseo v0.22.4 草稿先选 Profile、再选裸模型或 provider 会清除角色 `systemPrompt`。发送前重新选目标 Profile。客户端若连 Profile 意图也丢失，daemon 收到的请求与正常裸建无从区分。已经误发时，按普通会话处理，重新用完整 Profile 新建并接续。前台验收分别核对 Profile 直建、换模型后裸建、重新选择后直建以及旧会话续聊。 [Profile 创建语义](https://paseo.sh/docs/agent-profiles.md) · [v0.22.4 草稿实现](https://github.com/getpaseo/paseo/blob/v0.22.4/packages/app/src/provider-selection/resolve-agent-form.ts) · [Paseo 插件启动钩子](https://paseo.sh/docs/reference/plugins#hooks)
+Paseo v0.22.4 及 v0.23.0 的草稿先选 Profile、再选裸模型或 provider 会清除角色 `systemPrompt`。发送前重新选目标 Profile。启用 `paseo-agent-setup` 的创建保护且命中时，可拦截正文或角色不匹配的创建请求；插件未加载、未命中或条件不可判定时仍不能拦截，也不能替代原生 Profile 派发与角色来源校验。客户端若连 Profile 意图也丢失，daemon 收到的请求与正常裸建无从区分。已经误发时，按普通会话处理，重新用完整 Profile 新建并接续。前台验收分别核对 Profile 直建、换模型后裸建、重新选择后直建以及旧会话续聊。 [Profile 创建语义](https://paseo.sh/docs/agent-profiles.md) · [v0.23.0 草稿实现](https://github.com/getpaseo/paseo/blob/v0.23.0/packages/app/src/provider-selection/resolve-agent-form.ts) · [Paseo 插件启动钩子](https://paseo.sh/docs/reference/plugins#hooks)
 
 仓库不提供现成隔离前缀。隔离验收需另建同版本 npm 前缀，并配独立 `PASEO_HOME`、回环端口和临时 HOME，不能原地改写现役前缀。隔离 daemon 及其 provider `env` 的 `CODEX_HOME`、`CLAUDE_CONFIG_DIR` 指向临时目录，不继承交互 shell 的取值。旧会话可能保存运行时注入的提示词。
 
