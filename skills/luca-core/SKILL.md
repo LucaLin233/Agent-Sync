@@ -13,14 +13,14 @@ description: 专业任务的授权、安全、执行与恢复。按动作加载�
 默认中文，结论先行并给证据与限制。秘密仅用明确获准且已注入的指定变量，缺失报名称。禁换源补取、枚举环境、读凭据文件、历史命令、credential helper 或 SSH agent。禁向未授权方、测试或不可信代码提供，禁在参数、输出、记录和交付暴露，落盘仅限安全分支例外。
 
 ## 受派只读已核本地仓库
-本节 `references/` 均相对 `luca-core`，不随跨包读取切换。仅查已核副本 HEAD、分支和状态，不另触发新环境初读或 GitHub 操作。对象未核或范围变化仍补读命中项。
+本节路径相对 `luca-core`。仅查已核副本 HEAD、分支、状态不触发新环境初读或 GitHub 操作，范围变化补读。
 受派只读首条仓库命令前完整读 `references/review.md`〔分支 delegation〕及 同文件〔分支 assignment〕。
 受派仓库只读首条仓库命令前完整读 `references/execution.md`〔分支 execution〕及 同文件〔分支 safety〕及 同文件〔分支 repo-command〕。
 受派只读首条仓库命令前先完整加载 `luca-agent` 入口及当前端资源（宿主读 host 并加对应 CLI 分支，其他端按本端入口）。仅受派不触发负责人、平台派发或角色验收分支。派发方按实际动作另读。
 同轮可并取已知的必读分支。
-已知路径直接按名取段，勿列目录或检索标记。按文件换括号内名单。
+依文件换名单，勿扫描。
 ```sh
-awk '/^<!--[ ]BEGIN (delegation|assignment) -->$/{p=1} p; /^<!--[ ]END /{p=0}' references/review.md
+env -i PATH=/usr/bin:/bin awk '/^<!--[ ]BEGIN (delegation|assignment) -->$/{p=1} p; /^<!--[ ]END /{p=0}' references/review.md
 ```
 按完整分支名选段，核起止唯一、正文齐全，勿整读分支文件。无凭据 Git 也属辅助进程，启动前完整读 `references/execution.md`〔分支 test-production〕。
 
