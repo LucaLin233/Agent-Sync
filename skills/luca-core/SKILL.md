@@ -17,6 +17,10 @@ description: 专业任务的授权、安全、执行与恢复。按动作加载�
 受派仓库只读首条仓库命令前完整读 `references/execution.md`〔分支 execution〕及 同文件〔分支 safety〕及 同文件〔分支 repo-command〕。
 受派只读首条仓库命令前先完整加载 `luca-agent` 入口及当前端资源（宿主读 host 并加对应 CLI 分支，其他端按本端入口）。仅受派不触发负责人、平台派发或角色验收分支。派发方按实际动作另读。
 同轮可并取已知的必读分支。
+已知路径直接按名取段，勿列目录或检索标记。按文件换括号内名单。
+```sh
+awk '/^<!-- BEGIN (delegation|assignment) -->$/{p=1} p; /^<!-- END /{p=0}' references/review.md
+```
 按完整分支名选段，核起止唯一、正文齐全，勿整读分支文件。无凭据 Git 也属辅助进程，启动前完整读 `references/execution.md`〔分支 test-production〕。
 
 ## 执行闭环
