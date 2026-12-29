@@ -16,7 +16,7 @@
 1. 从父活线程 provider 取 codex- 或 claude- 后的网关，按网关加连字符与 dispatch、implement 或 review 在 list_profiles 唯一匹配 ID。显示名分别用总控调度、任务执行、独立审查。核 list_providers 父子均启用可用，同网关，跨网关仅限用户明确指定且材料与接收范围均获准。不得按显示名或 notes 兜底。
 2. 按实际目录、默认值和继承核目标模型、思考档、模式、沙箱、审批和选项。跨 provider 显式传已核默认模式，官方无模式才省略。无法核清或权限扩大就停。Claude 角色另读 `references/runtime-claude.md`〔分支 claude-install〕及其运行端前置。核授权工作区与版本，候选保持唯一写者。定位或创建工作区读 `references/runtime-paseo.md`〔分支 paseo-workspace〕，预计大上下文读 `references/runtime-paseo.md`〔分支 paseo-long〕。
 3. 优先 create_agent，显式 workspaceId，要求开工核报 cwd。按现场定义原样传 Profile 的 provider/model、modeId、thinkingOptionId，featureValues 合并 options 后同键以后者为准，映射 settings.features，空对象保留。settings.systemPrompt 从精确 Profile 或已核渲染值完整传入，不手抄。仅在已证 trim 边界按其口径比对。截断重取，仍缺或冲突停派。initialPrompt 只放任务。SDK 选择、创建、验收或恢复另读 `references/runtime-paseo.md`〔分支 paseo-sdk〕。
-4. 普通派发 detached=false，保持订阅。拟同步等待先读 `references/runtime-paseo.md`〔分支 paseo-wait〕。异步按回执核订阅，缺则 subscribe_agent。通知可能排队或因主动回报被抑制，按 guidance 继续独立工作或在后续轮接续，不轮询。需安排检查读 `references/runtime-paseo.md`〔分支 paseo-heartbeat〕。追问、断流或投递不明读 `references/runtime-paseo.md`〔分支 paseo-follow〕。
+4. 普通派发 detached=false，保持订阅。拟同步等待先读 `references/runtime-paseo.md`〔分支 paseo-wait〕。异步按回执核订阅，缺则 subscribe_agent。通知可能排队或因主动回报被抑制，按 guidance 继续独立工作或在后续轮接续，不轮询；订阅只报事件，跨父轮按已加载的 `luca-core/references/review.md`〔分支 delegation-lead〕约定首检、复查、结束父轮前核计划与降级，获准且需定时才配有界 heartbeat。需安排检查读 `references/runtime-paseo.md`〔分支 paseo-heartbeat〕。追问、断流或投递不明读 `references/runtime-paseo.md`〔分支 paseo-follow〕。
 5. 验收核原 agent、轮次、工作区、实际 provider/model、模式、指令来源及交付。独审另证有效指令与任务绑定同一线程，来源不足不采纳。
 <!-- END paseo-dispatch -->
 
@@ -72,9 +72,11 @@ Codex 核原线程官方回执、线程 ID 与含附加文本的完整有效指�
 
 <a id="branch-paseo-heartbeat"></a>
 <!-- BEGIN paseo-heartbeat -->
-## 父轮结束前的有界检查
+## 跨父轮的有界检查
 
-短任务等通知。确需且授权覆盖创建和忙轮介入才安排 heartbeat，先核原对象、目标父会话、次数期限和清理条件。单次 maxRuns=1，长任务可有限周期，核 ID、maxRuns、expiresAt、nextRunAt。回执不明不补建，未确认不承诺唤醒。每次实际唤醒只查原任务。连续压缩无产出或两轮无进展停跟并交回，不取消在途。终态或停跟后获准才按 ID 清理。不可用则按原预算有界检查或等自然唤醒。
+短任务未约首检可等通知，已约不得漏；首检、复查、结束父轮前按实际计划（cron、nextRunAt）核对覆盖约定、期限及回传预留、后续复查至停点与降级按已加载的 `luca-core/references/review.md`〔分支 delegation-lead〕，不能兑现须明示缺口与责任接续。确需定时且授权覆盖创建和忙轮介入才安排 heartbeat：核原对象、当前父会话、次数期限和清理条件；单次 maxRuns=1，长任务有限周期并一次定清次数与到期，不续设；同名同目标创建可能覆盖，须先核本任务归属去重，已有或不明不重复建，不凭创建权覆盖或续期；按已有 ID 或回执核 ID、maxRuns、expiresAt、nextRunAt，未确认不承诺唤醒。0.23.0 目标固定为调用者当前 agent，不能代唤他会话；list_schedules、inspect_schedule 只覆盖 new-agent，不因缺项认定普通 heartbeat 不存在。
+
+每次实际唤醒只查原任务，按该分支判进展与停跟交回，不自行打断在途。0.23.0 父轮忙时触发报 active run，失败还计次；触发失败、忙轮未获准、版本不明、入口不可用、到期或次数用尽不算已检查，按原预算降级为父轮内有界检查、等自然唤醒或明确交接，不循环轮询。终态或停跟后获准按已核 ID 清理 heartbeat 并核删除回执；无普通 heartbeat 清单时说明仅按回执核销，不伪称回读无残留。
 <!-- END paseo-heartbeat -->
 
 <a id="branch-paseo-workspace"></a>
