@@ -63,6 +63,13 @@ SOURCE = 'skills/luca-surge/references/SOURCE.md'
 
 REQUIRED_ROUTES = (
     # skills/luca-core/SKILL.md
+    *(Route(CORE_ENTRY, 'branch', REVIEW, name, '受派只读', obligation='complete')
+      for name in ('assignment', 'delegation')),
+    Route(CORE_ENTRY, 'load', 'luca-agent', None, '受派只读', after='入口|当前端资源|宿主|host|对应 CLI 分支|其他端'),
+    Route(CORE_ENTRY, 'text', '', None, '仅受派不触发|负责人|平台派发|角色验收'),
+    *(Route(CORE_ENTRY, 'branch', EXECUTION, name, '仓库只读', obligation='complete')
+      for name in ('execution', 'safety', 'repo-command')),
+    Route(CORE_ENTRY, 'branch', EXECUTION, 'test-production', '无凭据 Git|辅助进程|启动前', obligation='complete'),
     Route(CORE_ENTRY, 'text', '', None, '专业任务|操作前|完整读本入口'),
     Route(CORE_ENTRY, 'branch', EXECUTION, 'execution', '操作|方案|判断前', obligation='complete', exceptions='仅据给定材料|无工具取数|操作建议|写入|正式判断|可免两支'),
     Route(CORE_ENTRY, 'branch', EXECUTION, 'safety', '操作|方案|判断前', obligation='complete'),
