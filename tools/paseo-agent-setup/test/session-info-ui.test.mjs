@@ -2128,3 +2128,55 @@ test("切换后首条消息前显示待核验而非缺失，真实缺失仍提�
   assert.match(text, /持久化缺少正文/);
   await act(async () => renderer.unmount());
 });
+
+test("跨网关切换原角色无法核实时区分当前正文匹配", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const props = {
+    ...DEFAULT_PROPS, params: { agentId: "agent_1" }, revision: 1,
+    tab: { id: "tab_1", state: undefined, setState() {}, setModified() {}, setTitle() {} },
+  };
+  const info = {
+    ...sampleInfo(),
+    roleCheck: { source: "switch", creation: "unavailable", persisted: "unavailable" },
+  };
+  const { renderer, act } = await mountPanel(module.SessionInfoNativePanel, props, async () => info);
+  const text = textOf(renderer.root);
+  assert.match(text, /跨网关切换 · 原角色无法核对 · 当前正文已匹配/);
+  assert.equal(text.includes("持久化未验证"), false, "当前正文已匹配时不得显示持久化未验证\n" + text);
+  assert.equal(text.includes("未识别到受管角色"), false);
+  await act(async () => renderer.unmount());
+});
+
+test("非切换与来源已知场景保留持久化未验证提示", async (t) => {
+  const { module } = await loadModule(t, "client/session-info.tsx");
+  const props = {
+    ...DEFAULT_PROPS, params: { agentId: "agent_1" }, revision: 1,
+    tab: { id: "tab_1", state: undefined, setState() {}, setModified() {}, setTitle() {} },
+  };
+  const cases = [
+    {
+      name: "新工作区",
+      roleCheck: { source: "new-workspace", workspace: "matched", creation: "unavailable", persisted: "unavailable" },
+      expected: "新工作区 · 工作区提交匹配 · 会话创建未验证 · 持久化未验证",
+    },
+    {
+      name: "草稿",
+      roleCheck: { source: "draft", creation: "unavailable", persisted: "unavailable" },
+      expected: "已有工作区草稿 · 会话创建未验证 · 持久化未验证",
+    },
+    {
+      name: "来源已知",
+      roleCheck: { source: "switch", creation: "matched", persisted: "unavailable" },
+      expected: "跨网关切换 · 切换前匹配 · 持久化未验证",
+    },
+  ];
+  for (const item of cases) {
+    const info = { ...sampleInfo(), roleCheck: item.roleCheck };
+    const { renderer, act } = await mountPanel(module.SessionInfoNativePanel, props, async () => info);
+    const text = textOf(renderer.root);
+    assert.ok(text.includes(item.expected), item.name + " 缺少：" + item.expected + "\n" + text);
+    assert.equal(text.includes("原角色无法核对"), false, item.name + " 不应显示原角色无法核对\n" + text);
+    assert.equal(text.includes("当前正文已匹配"), false, item.name + " 不应显示当前正文已匹配\n" + text);
+    await act(async () => renderer.unmount());
+  }
+});
