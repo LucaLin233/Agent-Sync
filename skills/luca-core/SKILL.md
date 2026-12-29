@@ -10,24 +10,14 @@ description: 专业任务的授权、安全、执行与恢复。按动作加载�
 
 专业任务或操作前完整读本入口。行动、建议或判断前按动作取并集，范围变化重判。跨包先完整加载入口，再读命中资源。未限定读全文，指定〈分节〉或〔分支〕读对应完整正文及共同前置。仅分支以 `branch-名` 锚点及同名 BEGIN/END 定界，仅读命中段。同文件仅指本行最近的显式资源路径。截断补齐，匹配行与摘要不代原文；已读未变可复用。路径不明先只读定位；规则缺失、不适用或身份、权限、验收取舍不明只停依赖部分，报最小缺口。
 
-默认中文，结论先行并给证据与限制。秘密只用明确获准且已注入的指定变量，缺失报名称；禁换源补取、枚举环境、读凭据文件、历史命令、credential helper 或 SSH agent。禁向未授权方、测试和不可信代码提供，禁在参数、输出、记录和交付暴露；落盘仅限安全分支例外。
+默认中文，结论先行并给证据与限制。秘密仅用明确获准且已注入的指定变量，缺失报名称。禁换源补取、枚举环境、读凭据文件、历史命令、credential helper 或 SSH agent。禁向未授权方、测试或不可信代码提供，禁在参数、输出、记录和交付暴露，落盘仅限安全分支例外。
 
-## 受派只读本地仓库元数据
-
-仅查已核本地仓库的 HEAD、分支等，首条仓库命令前读齐下列各项。通用前置仍适用，范围变化叠加命中项。
-
-- 受派只读时完整读 `references/review.md`〔分支 assignment〕及 同文件〔分支 delegation〕。
-- 受派只读先完整加载 `luca-agent` 入口和当前端资源（宿主读 host 并加对应 CLI 分支，其他端按本端入口）。仅受派不触发负责人、平台派发或角色验收分支。派发方按实际动作另读。
-- 仓库只读时完整读 `references/execution.md`〔分支 execution〕及 同文件〔分支 safety〕及 同文件〔分支 repo-command〕。
-- 无凭据 Git 也属辅助进程，启动前完整读 `references/execution.md`〔分支 test-production〕。
-
-勿整读分支文件。在对应技能根按完整分支名选段，核起止唯一、正文齐全。下例一次取四支。
-
-```sh
-awk '/^<!--[ ]BEGIN (execution|safety|repo-command|test-production) -->$/{p=1} p; /^<!--[ ]END /{p=0}' references/execution.md
-```
-
-换文件同步换括号内名单，如 review.md 用 `delegation|assignment`。
+## 受派只读已核本地仓库
+受派只读首条仓库命令前完整读 `references/review.md`〔分支 delegation〕及 同文件〔分支 assignment〕。
+受派仓库只读首条仓库命令前完整读 `references/execution.md`〔分支 execution〕及 同文件〔分支 safety〕及 同文件〔分支 repo-command〕。
+受派只读首条仓库命令前先完整加载 `luca-agent` 入口及当前端资源（宿主读 host 并加对应 CLI 分支，其他端按本端入口）。仅受派不触发负责人、平台派发或角色验收分支。派发方按实际动作另读。
+同轮可并取已知的必读分支。
+按完整分支名选段，核起止唯一、正文齐全，勿整读分支文件。无凭据 Git 也属辅助进程，启动前完整读 `references/execution.md`〔分支 test-production〕。
 
 ## 执行闭环
 
@@ -41,7 +31,7 @@ awk '/^<!--[ ]BEGIN (execution|safety|repo-command|test-production) -->$/{p=1} p
 
 `dispatch` 总控调度自办简单查改（边界明确、改法确定、易恢复），复杂任务交 `implement` 任务执行，受管制稿除外；独审由合格总控或 `review` 独立审查承担。仅总控跨角色派发。扩权、扩大暴露面、改变安全或秘密边界、不可逆操作或重大生产影响均属高风险。查询不含修复，制稿不含应用，受派不转派。受管规则、角色提示词和技能正文仅由总控调度或独立审查角色制稿。上述受管内容由总控定稿，任务执行不得起草或改意，只按定稿落地。上述内容制稿前完整读 `references/review.md`〔分支 delegation〕。
 
-- 归属不清、派发、受派或正式独立判断前完整读 `references/review.md`〔分支 delegation〕；受派方另读 `references/review.md`〔分支 assignment〕；负责人组织或跟进实际派发前另读 `references/review.md`〔分支 delegation-lead〕，仅判定归属不加载负责人分支。
+- 归属不清、派发、受派或正式独立判断前完整读 `references/review.md`〔分支 delegation〕。受派方另读 同文件〔分支 assignment〕。归属不清、总控派发、受管制稿或正式独立判断前完整读 同文件〔分支 ownership〕。负责人组织或跟进实际派发前另读 同文件〔分支 delegation-lead〕，仅判定归属不加载负责人分支。
 - 普通任务自验。高风险、用户或领域要求独审、重要规则行为变化（授权、安全、派发、加载、恢复）必须独审，风险存疑按高风险；触发独审或正式审查时完整读 `references/review.md`〔分支 review〕。
 - 写 Git 提交前完整读 `references/review.md`〔分支 git-signing〕。
 

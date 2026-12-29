@@ -298,7 +298,8 @@ case('CLI 与规范取证指针单换分节',1,'必需加载降级',
 # 精确同名分支防串：delegation 不能被子串 delegation-lead 命中。
 def swap_branch(p):
     f=p/'skills/luca-core/SKILL.md';s=f.read_text(encoding='utf-8')
-    out=s.replace('`references/review.md`〔分支 delegation〕','`references/review.md`〔分支 delegation-lead〕',1)
+    first=s.index('`references/review.md`〔分支 delegation〕')
+    out=s[:first]+'`references/review.md`〔分支 delegation-lead〕'+s[first+len('`references/review.md`〔分支 delegation〕'):]
     assert out!=s;f.write_text(out,encoding='utf-8')
 case('同名分支必须精确匹配（delegation 不能被子串 delegation-lead 命中）',1,'必需加载降级',swap_branch)
 def rename_code_review(p):
@@ -337,7 +338,7 @@ case('同步风险分级误放开任务执行制稿',1,'必需加载降级',
                    lambda s:s.replace('复杂工作除受管制稿外交任务执行','复杂工作交任务执行',1)))
 case('同步制稿分工指针误指向其他分支',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-agent/references/sync.md',
-                   lambda s:s.replace('`luca-core/references/review.md`〔分支 delegation〕','`luca-core/references/review.md`〔分支 review〕',1)))
+                   lambda s:s.replace('`luca-core/references/review.md`〔分支 ownership〕','`luca-core/references/review.md`〔分支 review〕',1)))
 case('复杂受管稿优先独立审查起草守卫缺失',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-core/references/review.md',
                    lambda s:s.replace('复杂稿优先派独立审查角色起草','复杂稿交任务执行起草',1)))
@@ -376,6 +377,55 @@ case('受派必需入口缺失错派越界仍停依赖项守卫缺失',1,'必需
 case('受派审批走原请求受派不转派守卫缺失',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-core/references/review.md',
                    lambda s:s.replace('审批走原请求，受派不转派','审批可转派，受派可转派',1)))
+
+# 移文与拆支后：ownership/supervision/host-operations 正反例、受派只读并集与首条命令前守卫。
+for before,after in (
+    ('〔分支 delegation〕','〔分支 delegation-lead〕'),
+    ('〔分支 execution〕','〔分支 execution-async〕'),
+    ('宿主读 host 并加','宿主读 host-operations 并加'),
+    ('首条仓库命令前完整读','首条仓库命令后完整读'),
+    ('首条仓库命令前完整读','首条仓库命令前可选合读'),
+    ('入口及当前端资源','入口')):
+    case('仓库只读不允许替换 '+before,1,'必需加载降级',
+         lambda p:edit(p,ENTRY,lambda s:s.replace(before,after,1)))
+for phrase in ('独审前提交候选与自验证据','放行后原执行者核版本、现场与授权仍匹配才续办',
+               '任务执行缺稿或有歧义交回总控','结束父轮前核本端实际计划时间覆盖首检'):
+    case('移文不得丢失 '+phrase,1,'必需加载降级',
+         lambda p:edit(p,REVIEW,lambda s:s.replace(phrase,'',1)))
+case('受派只读仅受派不触发负责人守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,ENTRY,lambda s:s.replace('仅受派不触发负责人、平台派发或角色验收分支。','',1)))
+case('同轮并取已知必读守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,ENTRY,lambda s:s.replace('同轮可并取已知的必读分支。','',1)))
+case('单次取齐命令守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/references/execution.md',lambda s:s.replace('git log -1 --no-show-signature --format="%H %h" HEAD','git log -1 HEAD',1)))
+case('分支状态命令守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/references/execution.md',lambda s:s.replace('git --no-optional-locks status --porcelain=v2 --branch','git status',1)))
+case('ownership 触发守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,ENTRY,lambda s:s.replace('归属不清、总控派发、受管制稿或正式独立判断前完整读 同文件〔分支 ownership〕','',1)))
+case('supervision 触发守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,REVIEW,lambda s:s.replace('长任务、关键依赖、约定检查、定时、跨父轮或异常跟进前完整读 `references/review.md`〔分支 supervision〕','',1)))
+case('delegation 新开头受派不转派丢失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/references/review.md',
+                   lambda s:s.replace('受派不转派。查只读取证，修复、发布与恢复各核授权。制稿不含应用。','受派可转派。',1)))
+case('delegation 生产独立窗口规则丢失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/references/review.md',
+                   lambda s:s.replace('生产独立窗口、基础设施、权限与现场恢复由执行者核前态、影响、回滚与生效，新增生产风险或偏离预案停依赖动作交总控。','',1)))
+case('ownership 任务归属被误移回 delegation',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/references/review.md',
+                   lambda s:s.replace('<!-- BEGIN ownership -->','<!-- BEGIN ownership -->\n<!-- BEGIN delegation -->\n## 任务归属\n',1)))
+case('supervision 支缺 END 定界',1,'分支指针失效',
+     lambda p:edit(p,'skills/luca-core/references/review.md',lambda s:s.replace('<!-- END supervision -->','',1)))
+case('host-operations 支缺 END 定界',1,'分支指针失效',
+     lambda p:edit(p,'skills/luca-agent/references/runtime-host.md',lambda s:s.replace('<!-- END host-operations -->','',1)))
+case('host-operations 路由降级',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-agent/references/runtime-host.md',
+                   lambda s:s.replace('临时秘密、安装或技能发现核验、远端工作目录、Surge 操作前完整读 `references/runtime-host.md`〔分支 host-operations〕','临时秘密前可选读 `references/runtime-host.md`〔分支 host-operations〕',1)))
+case('runtime-paseo 跨父轮 supervision 路由降级',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-agent/references/runtime-paseo.md',
+                   lambda s:s.replace('及 同文件〔分支 supervision〕约定首检、复查与降级','约定首检、复查与降级',1)))
+case('runtime-paseo heartbeat supervision 路由降级',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-agent/references/runtime-paseo.md',
+                   lambda s:s.replace('及 同文件〔分支 supervision〕，并以实际计划','，并以实际计划',1)))
 
 # 源分支约束：cchp.md 的〈现查资料〉自引用必须在 cchp-common 内，单独换分节也算降级。
 def cchp_move_out(p):
