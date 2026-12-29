@@ -688,3 +688,56 @@ test("disposing during baseline reads leaves the stored snapshot alone", async (
     await assert.rejects(fs.readFile(join(dataDir, "state.json")), { code: "ENOENT" });
   }, false);
 });
+
+
+test("R1: an old host without agent.update never falls back to the CLI daemon-owner write", async () => {
+  const { ChineseTitlesEngine } = await import("../../server/titles/engine.ts");
+  const { renameAgentViaCli } = await import("../../server/titles/cli.ts");
+  const { state, settings, paseo, helperPaseo } = makeEngineHarness();
+  // makeEngineHarness's agent ref has no update(), exactly like an older host.
+  // Isolate the engine from the real host: private HOME/PASEO_HOME and a
+  // controlled PATH containing only our fake `paseo`, which writes a marker.
+  const root = await fs.mkdtemp(join(tmpdir(), "chinese-titles-no-cli-"));
+  const home = join(root, "home");
+  const paseoHome = join(root, "paseo-home");
+  const binDir = join(root, "bin");
+  const marker = join(root, "cli-ran");
+  await fs.mkdir(home, { recursive: true, mode: 0o700 });
+  await fs.mkdir(paseoHome, { recursive: true, mode: 0o700 });
+  await fs.mkdir(binDir, { recursive: true, mode: 0o700 });
+  const bin = join(binDir, "paseo");
+  await fs.writeFile(bin, `#!/bin/sh\nprintf 'ran\\n' > ${JSON.stringify(marker)}\nprintf '{}\\n'\n`, { mode: 0o755 });
+  const previous = { HOME: process.env.HOME, PASEO_HOME: process.env.PASEO_HOME, PATH: process.env.PATH };
+  process.env.HOME = home;
+  process.env.PASEO_HOME = paseoHome;
+  process.env.PATH = `${binDir}:/nonexistent-for-engine-jobs-test`;
+  let engine;
+  try {
+    // Positive control: the controlled fake CLI is reachable and writes the
+    // marker through the same helper the old code would have used.
+    const settingsValues = (await settings.read()).values;
+    const control = await renameAgentViaCli(settingsValues, "a1", "对照标题", 5_000);
+    assert.equal(control.ok, true, JSON.stringify(control));
+    assert.equal(await fs.readFile(marker, "utf8"), "ran\n", "the fake CLI writes the marker");
+    await fs.rm(marker, { force: true });
+    assert.equal(await fs.readFile(marker, "utf8").catch(() => null), null);
+
+    engine = new ChineseTitlesEngine(settings);
+    await engine.usePaseo(paseo);
+    const started = engine.startRegeneration("w1", helperPaseo, "a1", "session");
+    assert.equal(started.status, "started");
+    const done = await settle(engine, started.jobId);
+    assert.equal(done.status, "done");
+    assert.equal(done.result.status, "error", JSON.stringify(done.result));
+    assert.equal(done.result.reason, "session_write_failed");
+    assert.equal(done.result.sessionUpdated, false);
+    assert.equal(await fs.readFile(marker, "utf8").catch(() => null), null, "the CLI owner credential was not used");
+  } finally {
+    if (engine) await engine.dispose();
+    for (const key of ["HOME", "PASEO_HOME", "PATH"]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

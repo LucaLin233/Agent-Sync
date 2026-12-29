@@ -42,12 +42,16 @@ import {
 import {
   regenerateWorkspaceTitle as runWorkspaceRegeneration,
   applyTitlePreview as runApplyPreview,
+  type AuthorizationResult,
+  type AuthorizationTarget,
   MANUAL_GENERATION_DEADLINE_MS,
   type RegenerateResult,
   type RegenerateScope,
   type RegenerationDiagnostics,
 } from "./regenerate.ts";
-import { RegenerationJobs, type RegenerationStatusOutcome, type StartRegenerationOutcome } from "./regeneration-jobs.ts";
+import { RegenerationJobs, type RegenerationStatusOutcome, type StartRegenerationOutcome, type RegenerationJobTarget, type RegenerationCaller } from "./regeneration-jobs.ts";
+import { CallerAccessDeniedError } from "./regenerate.ts";
+import { isDeniedError } from "./caller.ts";
 import { helperDirectory, isInsideDirectory, loadState, markBaseline, safePluginPath, saveState, type ChineseTitlesState } from "./state.ts";
 
 const STALE_GENERATING_MS = 3 * 60 * 1000;
@@ -232,13 +236,22 @@ export class ChineseTitlesEngine {
   private bootstrapSucceeded = false;
   private bootstrapProjectId: string | null = null;
   private disposed = false;
+  /**
+   * Fixed identity of this engine instance. Every async entry point captures
+   * this token before its first await and refuses to register work, write
+   * state or launch helpers if the instance was disposed or replaced while
+   * the read was suspended.
+   */
+  private readonly instanceToken = { active: true };
 
   private readonly settings: Settings;
   private readonly renameAgent: NonNullable<EngineDependencies["renameAgent"]>;
+  private readonly injectedRenameAgent: EngineDependencies["renameAgent"] | null;
 
   constructor(settings: Settings, dependencies: EngineDependencies = {}) {
     this.settings = settings;
     this.longLivedPaseo = dependencies.longLivedPaseo ?? null;
+    this.injectedRenameAgent = dependencies.renameAgent ?? null;
     this.renameAgent = dependencies.renameAgent ??
       ((values, agentId, title, timeoutMs) => renameAgentViaCli(values, agentId, title, timeoutMs));
     this.ready = this.load();
@@ -262,6 +275,7 @@ export class ChineseTitlesEngine {
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    this.instanceToken.active = false;
     // A job that outlived its owner may not write a late title; its next write
     // guard sees this and the panel reads `unknown` after a reload.
     this.regenerationJobs.dispose();
@@ -274,6 +288,15 @@ export class ChineseTitlesEngine {
       for (const resolve of pending.waiters) resolve();
     }
     this.pendingCompletedTurns.clear();
+  }
+
+  /** True only for this exact engine instance, while it is not disposed. */
+  isActive(): boolean {
+    return this.instanceToken.active && !this.disposed;
+  }
+
+  private live(token: { active: boolean }): boolean {
+    return token === this.instanceToken && token.active && !this.disposed;
   }
 
   private async currentSettings(): Promise<ChineseTitlesSettings | null> {
@@ -328,7 +351,9 @@ export class ChineseTitlesEngine {
   }
 
   async usePaseo(paseo: PaseoApi): Promise<void> {
+    const token = this.instanceToken;
     await this.ready;
+    if (!this.live(token)) return;
     this.attach(paseo);
   }
 
@@ -385,29 +410,45 @@ export class ChineseTitlesEngine {
     agentId?: string,
     scope?: RegenerateScope,
     previewOnly = false,
+    caller: RegenerationCaller = { key: "" },
+    checkAccess?: (agentIdOverride?: string, target?: AuthorizationTarget) => Promise<AuthorizationResult>,
+    callerActive?: () => boolean,
   ): StartRegenerationOutcome {
-    const wantsWorkspace = (scope ?? "workspace") !== "session";
+    if (!this.isActive()) return { status: "busy" };
+    const token = this.instanceToken;
+    const resolvedScope: RegenerateScope = scope ?? "workspace";
+    const wantsWorkspace = resolvedScope !== "session";
     const wantsSession = (scope ?? "workspace") !== "workspace";
     // A repeated click must not start the work again. The key mirrors the
     // automatic/manual claim the worker takes, so the two paths stay exclusive.
     const claimKey = wantsWorkspace ? `workspace:${workspaceId}` : `session:${agentId ?? workspaceId}`;
+    const target: RegenerationJobTarget = { workspaceId, scope: resolvedScope, ...(agentId ? { agentId } : {}) };
     if (this.regenerationJobs.isRunning(claimKey)) return { status: "busy" };
     if (wantsWorkspace && this.processingWorkspaces.has(workspaceId)) return { status: "busy" };
     if (wantsSession && agentId && this.processingAgents.has(agentId)) return { status: "busy" };
     // The job's diagnostic line can name the step and the selected session even
     // when the run fails before the result carries an agentId.
     const diagnostics: RegenerationDiagnostics = {};
-    const started = this.regenerationJobs.start({ workspaceId, claimKey, diagnostics }, async (isCancelled) => {
+    const started = this.regenerationJobs.start({ workspaceId, claimKey, diagnostics, target, caller }, async (isCancelled) => {
       // The job owns its own deadline; nothing here depends on the RPC transport.
       const deadlineAt = Date.now() + MANUAL_GENERATION_DEADLINE_MS;
+      const stopped = () => isCancelled() || !this.live(token) || (callerActive ? !callerActive() : false);
       await this.ready;
+      if (!this.live(token)) return { status: "error", reason: "cancelled", workspaceUpdated: false, sessionUpdated: false };
       const settings = await this.currentSettings();
-      if (!settings) {
-        return { status: "error", reason: "settings_unavailable", workspaceUpdated: false, sessionUpdated: false };
+      if (!settings || !this.live(token)) {
+        return { status: "error", reason: this.live(token) ? "settings_unavailable" : "cancelled", workspaceUpdated: false, sessionUpdated: false };
       }
-      this.attach(paseo);
+      // Manual work always runs through the caller's own scoped client: the
+      // handler passes the client held by the live caller subscription, so it
+      // keeps the caller's identity, scope and live permissions after the RPC
+      // returns. `server.paseo` is only the plugin's privileged background
+      // client for automatic timers, never for a manual chain.
+      const jobPaseo = paseo;
+      if (!this.live(token)) return { status: "error", reason: "cancelled", workspaceUpdated: false, sessionUpdated: false };
+      this.attach(jobPaseo);
       const result = await runWorkspaceRegeneration({
-        paseo,
+        paseo: jobPaseo,
         settings,
         workspaceId,
         ...(agentId ? { agentId } : {}),
@@ -416,26 +457,34 @@ export class ChineseTitlesEngine {
         claims: this.processingWorkspaces,
         agentClaims: this.processingAgents,
         deadlineAt,
-        isCancelled: () => isCancelled() || this.disposed,
+        isCancelled: stopped,
+        // Every re-check after selection verifies the actually bound session
+        // too, including when the caller omitted agentId.
+        isAuthorized: checkAccess ? (writeTarget) => checkAccess(target.agentId, writeTarget) : undefined,
+        onSelected: (selectedId) => { target.agentId = selectedId; },
         diagnostics,
         generateConversation: (request, timeoutMs, generateDeadlineAt) =>
-          generateConversationTitle(paseo, settings, request, {
+          generateConversationTitle(jobPaseo, settings, request, {
             timeoutMs,
             deadlineAt: generateDeadlineAt,
-            isActive: () => !isCancelled() && !this.disposed,
+            isActive: () => !stopped(),
           }),
-        listAgents: () => this.listAgents(paseo),
-        readConversation: (sessionId) => readSessionConversation(paseo, sessionId, {
+        listAgents: () => this.listAgents(jobPaseo),
+        readConversation: (sessionId) => readSessionConversation(jobPaseo, sessionId, {
           deadlineAt,
-          isActive: () => !isCancelled() && !this.disposed,
+          isActive: () => !stopped(),
         }),
         renameSession: async (sessionId, title, timeoutMs) => {
-          // Use the engine's one substitutable rename (defaults to the CLI).
-          const renamed = await this.renameAgent(settings, sessionId, title, timeoutMs);
+          // The caller-scoped agent.update is tried first by the worker.
+          // Without one, only an explicitly injected writer may run; the
+          // plugin never borrows the CLI's daemon-owner credential for a
+          // manual caller.
+          if (!this.injectedRenameAgent) return { ok: false, failure: "write_unavailable" };
+          const renamed = await this.injectedRenameAgent(settings, sessionId, title, timeoutMs);
           return renamed.ok ? { ok: true } : { ok: false, failure: renamed.failure ?? "failed" };
         },
       });
-      return await this.recordRegeneration(workspaceId, result, diagnostics);
+      return await this.recordRegeneration(workspaceId, result, diagnostics, token);
     });
     return started;
   }
@@ -457,11 +506,14 @@ export class ChineseTitlesEngine {
       sessionOriginal: string | null;
       title: string;
     },
+    checkAccess?: (target?: AuthorizationTarget) => Promise<AuthorizationResult>,
   ): Promise<RegenerateResult> {
+    const token = this.instanceToken;
     await this.ready;
+    if (!this.live(token)) return { status: "error", reason: "cancelled", workspaceUpdated: false, sessionUpdated: false };
     const settings = await this.currentSettings();
-    if (!settings) {
-      return { status: "error", reason: "settings_unavailable", workspaceUpdated: false, sessionUpdated: false };
+    if (!settings || !this.live(token)) {
+      return { status: "error", reason: this.live(token) ? "settings_unavailable" : "cancelled", workspaceUpdated: false, sessionUpdated: false };
     }
     this.attach(paseo);
     const diagnostics: RegenerationDiagnostics = {};
@@ -481,31 +533,45 @@ export class ChineseTitlesEngine {
       claims: this.processingWorkspaces,
       agentClaims: this.processingAgents,
       deadlineAt: Date.now() + APPLY_PREVIEW_BUDGET_MS,
-      isCancelled: () => this.disposed,
+      isCancelled: () => !this.live(token),
+      isAuthorized: checkAccess,
       diagnostics,
       // The engine's one substitutable rename (defaults to the official CLI),
       // so the synchronous apply path is exercisable without a daemon.
       renameSession: async (sessionId, title, timeoutMs) => {
-        const renamed = await this.renameAgent(settings, sessionId, title, timeoutMs);
+        if (!this.injectedRenameAgent) return { ok: false, failure: "write_unavailable" };
+        const renamed = await this.injectedRenameAgent(settings, sessionId, title, timeoutMs);
         return renamed.ok ? { ok: true } : { ok: false, failure: renamed.failure ?? "failed" };
       },
     });
-    return await this.recordRegeneration(input.workspaceId, result, diagnostics);
+    return await this.recordRegeneration(input.workspaceId, result, diagnostics, token);
   }
 
   /** Reads the bounded live job state the panel polls after starting. */
-  regenerationStatus(input: { jobId?: string; workspaceId?: string }): RegenerationStatusOutcome {
+  regenerationStatus(input: {
+    jobId?: string;
+    workspaceId?: string;
+    caller?: RegenerationCaller;
+  }): RegenerationStatusOutcome {
     return this.regenerationJobs.status(input);
+  }
+
+  /** The target and caller binding of one job, used by the RPC before delivery. */
+  regenerationJob(jobId: string, caller?: RegenerationCaller): { target: RegenerationJobTarget; caller: RegenerationCaller } | null {
+    const target = this.regenerationJobs.targetOf(jobId, caller);
+    if (!target) return null;
+    return { target, caller: this.regenerationJobs.callerOf(jobId) ?? { key: "" } };
   }
 
   private async recordRegeneration(
     workspaceId: string,
     result: RegenerateResult,
     diagnostics: RegenerationDiagnostics,
+    token = this.instanceToken,
   ): Promise<RegenerateResult> {
     // After a reload the old process must not rewrite the state file over the
     // new process's view; the title itself was already written and verified.
-    if (!this.state || this.disposed) return result;
+    if (!this.state || !this.live(token)) return result;
     let changed = false;
     if (result.status === "done" || result.status === "partial") {
       if (result.workspaceUpdated && result.title) {
@@ -528,6 +594,7 @@ export class ChineseTitlesEngine {
     diagnostics.timeoutSource = undefined;
     try {
       await this.save();
+      if (!this.live(token)) return result;
       return result;
     } catch {
       return {
@@ -549,18 +616,47 @@ export class ChineseTitlesEngine {
     workspaceId: string,
     paseo: PaseoApi,
   ): Promise<Array<{ id: string; title: string | null; lastActivityAt: string | null }>> {
+    return (await this.listWorkspaceSessionsView(workspaceId, paseo)).sessions;
+  }
+
+  /**
+   * The same list with an explicit outcome, so an empty list, a failed read
+   * and an access refusal stay distinguishable up to the panel without ever
+   * forwarding the daemon's own error text.
+   */
+  async listWorkspaceSessionsView(
+    workspaceId: string,
+    paseo: PaseoApi,
+  ): Promise<{
+    outcome: "ok" | "empty" | "workspace_not_found" | "read_failed" | "permission_denied";
+    sessions: Array<{ id: string; title: string | null; lastActivityAt: string | null }>;
+  }> {
+    const token = this.instanceToken;
+    if (!this.live(token)) return { outcome: "read_failed", sessions: [] };
     this.attach(paseo);
-    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
-    if (this.disposed) return [];
+    let workspace: Awaited<ReturnType<ReturnType<PaseoApi["workspaces"]["ref"]>["refresh"]>>;
+    try {
+      workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    } catch (error) {
+      if (!this.live(token)) return { outcome: "read_failed", sessions: [] };
+      return { outcome: isDeniedError(error) ? "permission_denied" : "read_failed", sessions: [] };
+    }
+    if (!this.live(token)) return { outcome: "read_failed", sessions: [] };
     // Never expose another workspace's sessions, a background workspace or the
     // plugin's own helper directory through this list.
-    if (!workspace || workspace.archivingAt || workspace.background ||
-      isInsideDirectory(workspace.workspaceDirectory, helperDirectory())) {
-      return [];
+    if (!workspace || workspace.archivingAt) return { outcome: "workspace_not_found", sessions: [] };
+    if (workspace.background || isInsideDirectory(workspace.workspaceDirectory, helperDirectory())) {
+      return { outcome: "empty", sessions: [] };
     }
-    const agents = await this.listAgents(paseo);
-    if (this.disposed) return [];
-    return selectableSessionsFor(
+    let agents: PaseoAgent[];
+    try {
+      agents = await this.listAgents(paseo);
+    } catch (error) {
+      if (!this.live(token)) return { outcome: "read_failed", sessions: [] };
+      return { outcome: isDeniedError(error) ? "permission_denied" : "read_failed", sessions: [] };
+    }
+    if (!this.live(token)) return { outcome: "read_failed", sessions: [] };
+    const sessions = selectableSessionsFor(
       agents.filter((agent) => !isInsideDirectory(agent.cwd, helperDirectory())).map((agent) => ({
         id: agent.id,
         workspaceId: agent.workspaceId,
@@ -575,11 +671,13 @@ export class ChineseTitlesEngine {
       })),
       workspaceId,
     );
+    return { outcome: sessions.length === 0 ? "empty" : "ok", sessions };
   }
 
   async onWorkspaceCreated(workspace: { id: string; projectId: string | null }, paseo: PaseoApi): Promise<void> {
+    const token = this.instanceToken;
     await this.ready;
-    if (!this.state || this.disposed) return;
+    if (!this.state || !this.live(token)) return;
     this.attach(paseo);
     await this.ensureBaseline(paseo, { workspaceId: workspace.id });
     if (this.disposed) return;
@@ -605,8 +703,9 @@ export class ChineseTitlesEngine {
   }
 
   async onAgentCreated(agentId: string, paseo: PaseoApi): Promise<void> {
+    const token = this.instanceToken;
     await this.ready;
-    if (!this.state || this.disposed) return;
+    if (!this.state || !this.live(token)) return;
     this.attach(paseo);
     await this.ensureBaseline(paseo, { agentId });
     if (this.disposed) return;
@@ -623,8 +722,9 @@ export class ChineseTitlesEngine {
    * naming waits for a finished answer, so it is not attempted here.
    */
   async onTurnBefore(agentId: string, turnId: string | null, paseo: PaseoApi): Promise<void> {
+    const token = this.instanceToken;
     await this.ready;
-    if (!this.state || this.disposed) return;
+    if (!this.state || !this.live(token)) return;
     this.attach(paseo);
     await this.ensureBaseline(paseo, { agentId });
     if (this.disposed) return;
@@ -637,8 +737,9 @@ export class ChineseTitlesEngine {
    * naming attempt.
    */
   async onTurnAfter(agentId: string, turnId: string | null, paseo: PaseoApi, completed: boolean): Promise<void> {
+    const token = this.instanceToken;
     await this.ready;
-    if (!this.state || this.disposed) return;
+    if (!this.state || !this.live(token)) return;
     this.attach(paseo);
     await this.ensureBaseline(paseo, { agentId });
     if (this.disposed) return;
@@ -646,8 +747,9 @@ export class ChineseTitlesEngine {
   }
 
   async reconcile(paseo: PaseoApi): Promise<ReconcileSummary> {
+    const token = this.instanceToken;
     await this.ready;
-    if (!this.state || this.reconciling || this.disposed) return { ok: false, projects: 0, workspaces: 0, agents: 0 };
+    if (!this.state || this.reconciling || !this.live(token)) return { ok: false, projects: 0, workspaces: 0, agents: 0 };
     this.attach(paseo);
     this.reconciling = true;
     let projects = 0;
@@ -655,19 +757,19 @@ export class ChineseTitlesEngine {
     let agents = 0;
     try {
       await this.ensureBaseline(paseo);
-      if (this.disposed) return { ok: false, projects, workspaces, agents };
+      if (!this.live(token)) return { ok: false, projects, workspaces, agents };
       await this.recoverStaleGenerating();
       const settings = await this.currentSettings();
-      if (!settings || this.disposed) return { ok: false, projects, workspaces, agents };
+      if (!settings || !this.live(token)) return { ok: false, projects, workspaces, agents };
 
       const allProjects = await this.listProjects(paseo);
       // Each list is a separate daemon read; a switch-off during one of them
       // must stop the chain before the next request is issued.
-      if (this.disposed) return { ok: false, projects, workspaces, agents };
+      if (!this.live(token)) return { ok: false, projects, workspaces, agents };
       const allWorkspaces = await this.listWorkspaces(paseo);
-      if (this.disposed) return { ok: false, projects, workspaces, agents };
+      if (!this.live(token)) return { ok: false, projects, workspaces, agents };
       const allAgents = await this.listAgents(paseo);
-      if (this.disposed) return { ok: false, projects, workspaces, agents };
+      if (!this.live(token)) return { ok: false, projects, workspaces, agents };
       const workspaceById = new Map(allWorkspaces.map((workspace) => [workspace.id, workspace]));
 
       for (const workspace of allWorkspaces) {
@@ -681,7 +783,7 @@ export class ChineseTitlesEngine {
 
       if (settings.autoNameProjects) {
         for (const project of allProjects) {
-          if (this.disposed) break;
+          if (!this.live(token)) break;
           if (this.state.projects[project.projectId]?.status === "legacy") continue;
           if (isInsideDirectory(project.projectRootPath, helperDirectory())) {
             this.state.projects[project.projectId] = { status: "skipped", at: now() };
@@ -692,7 +794,7 @@ export class ChineseTitlesEngine {
       }
 
       for (const agent of allAgents) {
-        if (this.disposed) break;
+        if (!this.live(token)) break;
         if (agent.background || isSubagent(agent) || isHelperAgent(agent) || isInsideDirectory(agent.cwd, helperDirectory())) continue;
         if (!agent.workspaceId || !agent.lastUserMessageAt) continue;
         // A reconcile scan has no turn id and no outcome. It may still trigger
@@ -706,11 +808,11 @@ export class ChineseTitlesEngine {
         if (before === "pending" && this.state.agents[agent.id]?.status !== "pending") agents += 1;
       }
 
-      if (!this.disposed && settings.autoNameWorkspaces) await this.repairPlaceholderWorkspaces(paseo, settings, allAgents);
+      if (this.live(token) && settings.autoNameWorkspaces) await this.repairPlaceholderWorkspaces(paseo, settings, allAgents);
 
-      if (this.disposed) return { ok: false, projects, workspaces, agents };
+      if (!this.live(token)) return { ok: false, projects, workspaces, agents };
       await this.save();
-      if (this.disposed) return { ok: false, projects, workspaces, agents };
+      if (!this.live(token)) return { ok: false, projects, workspaces, agents };
       return { ok: true, projects, workspaces, agents };
     } catch {
       console.warn("[paseo-chinese-titles] reconcile failed");

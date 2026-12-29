@@ -1,6 +1,7 @@
 import {
   type PluginWorkspacePanelProps,
   useRpc,
+  useSubscription,
   useWorkspace,
 } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -9,6 +10,7 @@ import { Text, TextInput } from "../fonts/text";
 import {
   applyTitlePreviewRpc,
   listWorkspaceSessionsRpc,
+  regenerationCallerSubscription,
   regenerationStatusRpc,
   startRegenerationRpc,
   type RegenerateResultPayload,
@@ -16,6 +18,16 @@ import {
 } from "../../shared/titles/rpc";
 import { Feedback, OptionCard, PanelHeader, SurfaceCard } from "../ui/parts";
 import { actionPalette, toolboxColors, TYPE } from "../ui/toolbox";
+import {
+  CALLER_RECONNECT_LIMIT,
+  callerSubscriptionInput,
+  callerSubscriptionFailure,
+  callerSubscriptionReady,
+  initialCallerSubscriptionState,
+  retryCallerSubscription,
+  type CallerSubscriptionState,
+} from "./caller-subscription.ts";
+import { partialResultMessage } from "./partial-result.ts";
 
 type Scope = "both" | "workspace" | "session";
 
@@ -54,7 +66,15 @@ function coverageNote(coverage: { reason?: string; turns: number }): string {
 type SessionList =
   | { kind: "loading" }
   | { kind: "ready"; sessions: Array<{ id: string; title: string | null; lastActivityAt: string | null }> }
-  | { kind: "error" };
+  | { kind: "empty" }
+  | { kind: "error"; reason: "read_failed" | "permission_denied" | "workspace_not_found" | "request_failed" };
+
+const SESSION_LIST_MESSAGES: Record<string, string> = {
+  read_failed: "会话列表读取失败，未修改标题；重新打开面板可重试。",
+  permission_denied: "当前账户没有读取这个工作区会话的权限。",
+  workspace_not_found: "工作区不存在、已归档或不在当前访问范围内。",
+  request_failed: "会话列表请求失败，未修改标题；重新打开面板可重试。",
+};
 
 const SCOPES: ReadonlyArray<{ value: Scope; label: string; hint: string }> = [
   { value: "both", label: "工作区和所选会话", hint: "两处使用同一个中文标题。" },
@@ -89,6 +109,12 @@ const MESSAGES: Record<string, string> = {
   no_session: "这个工作区还没有可选的普通会话，未修改原标题。",
   choose_session: "请先选择要概括的会话。",
   session_not_selectable: "所选会话不在这个工作区或不可选，请重新选择。",
+  workspace_not_found: "工作区不存在、已归档或不在当前访问范围内。",
+  read_failed: "读取工作区或所选会话失败，未修改标题；可以重试。",
+  session_read_failed: "读取所选会话失败。",
+  disabled: "中文标题已关闭或正在重新加载，未启动生成；请稍后重试。",
+  caller_unavailable: "当前账户连接尚未就绪，重连有界；不会自动反复请求，请稍后点击重试。",
+  permission_denied: "当前账户没有重命名所需的权限。",
   cancelled: "本次生成已随插件重新加载而中止，未再写入标题；可以重试。",
 };
 
@@ -156,6 +182,30 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
   const applyPreview = useRpc(applyTitlePreviewRpc);
   const regenerationStatus = useRpc(regenerationStatusRpc);
   const loadSessions = useRpc(listWorkspaceSessionsRpc);
+  const [callerState, setCallerState] = useState<CallerSubscriptionState>(initialCallerSubscriptionState);
+  // The server echoes the input attempt on its ready event. Paseo 0.23.0 may
+  // reconnect transparently with the same handle and attempt, so every ready
+  // event that matches the current attempt gets a new sequence number; the
+  // effect below consumes each one once and ignores events for older attempts.
+  const [readyEvent, setReadyEvent] = useState<{ attempt: number; seq: number } | null>(null);
+  const readySeq = useRef(0);
+  const currentAttempt = useRef(callerState.subscriptionId);
+  currentAttempt.current = callerState.subscriptionId;
+  const callerSubscription = useSubscription(
+    regenerationCallerSubscription,
+    callerSubscriptionInput(callerState),
+    (event) => {
+      if (event.attempt !== currentAttempt.current) return;
+      readySeq.current += 1;
+      setReadyEvent({ attempt: event.attempt, seq: readySeq.current });
+    },
+  );
+  const callerReady = callerSubscription.status === "live" && readyEvent?.attempt === callerState.subscriptionId;
+  const callerExhausted = callerState.exhausted;
+  const handledReadySeq = useRef(0);
+  const lastReadyAttempt = useRef<number | null>(null);
+  const listRequestInFlight = useRef(false);
+  const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sessions, setSessions] = useState<SessionList>({ kind: "loading" });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [scope, setScope] = useState<Scope>("both");
@@ -185,13 +235,78 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
     };
   }, [stopPolling]);
 
+  // Paseo 0.23.0 disposes a caller-scoped client when its RPC returns. The
+  // panel keeps one caller subscription alive for as long as it is mounted, so
+  // the background job and status/apply calls keep the caller's own identity,
+  // permissions and scope; a closed or failed subscription is retried.
+  useEffect(() => {
+    if (callerSubscription.status !== "live" || readyEvent === null) return;
+    if (readyEvent.attempt !== callerState.subscriptionId) return;
+    if (handledReadySeq.current === readyEvent.seq) return;
+    const observed = callerSubscriptionReady(callerState, readyEvent.attempt);
+    if (!observed.confirmed) return;
+    handledReadySeq.current = readyEvent.seq;
+    const hadReady = lastReadyAttempt.current !== null;
+    const firstReadyForAttempt = lastReadyAttempt.current !== readyEvent.attempt;
+    lastReadyAttempt.current = readyEvent.attempt;
+    if (reconnectTimer.current) {
+      clearTimeout(reconnectTimer.current);
+      reconnectTimer.current = null;
+    }
+    const sessionsFailed = sessions.kind === "error";
+    setCallerState(observed.state);
+    // A recovered connection, a failed list, or a repeated ready event arriving
+    // while a list request is still in flight must reload the list once and
+    // discard the superseded result. A ready list makes a repeated event a
+    // no-op, and the first event does not duplicate the initial request.
+    if ((observed.recovered && firstReadyForAttempt) || sessionsFailed || (hadReady && listRequestInFlight.current)) {
+      setRefreshKey((value) => value + 1);
+    }
+  }, [callerSubscription.status, readyEvent, callerState, sessions.kind]);
+
+  useEffect(() => {
+    if (callerSubscription.status !== "error" && callerSubscription.status !== "closed") {
+      if (reconnectTimer.current) {
+        clearTimeout(reconnectTimer.current);
+        reconnectTimer.current = null;
+      }
+      return;
+    }
+    if (callerExhausted || reconnectTimer.current) return;
+    // One bounded reconnect step per observed failure; no self-feeding loop.
+    const attempt = callerState.subscriptionId;
+    reconnectTimer.current = setTimeout(() => {
+      reconnectTimer.current = null;
+      setCallerState((current) => {
+        if (current.subscriptionId !== attempt) return current;
+        return callerSubscriptionFailure(current).state;
+      });
+    }, 1_000);
+    return () => {
+      if (reconnectTimer.current) {
+        clearTimeout(reconnectTimer.current);
+        reconnectTimer.current = null;
+      }
+    };
+  }, [callerSubscription.status, callerExhausted, callerState.subscriptionId]);
+
   useEffect(() => {
     let live = true;
+    listRequestInFlight.current = true;
     setSessions({ kind: "loading" });
     void loadSessions({ workspaceId }).then(
       (result) => {
         if (!live) return;
-        setSessions({ kind: "ready", sessions: result.sessions });
+        listRequestInFlight.current = false;
+        if (result.outcome === "ok") {
+          setSessions({ kind: "ready", sessions: result.sessions });
+        } else if (result.outcome === "empty") {
+          setSessions({ kind: "empty" });
+        } else if (result.outcome === "read_failed" || result.outcome === "permission_denied" || result.outcome === "workspace_not_found") {
+          setSessions({ kind: "error", reason: result.outcome });
+        } else {
+          setSessions({ kind: "error", reason: "read_failed" });
+        }
         // One session is the only choice there is; several need an explicit pick.
         setSelectedId((current) => {
           if (current && result.sessions.some((session) => session.id === current)) return current;
@@ -199,10 +314,15 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
         });
       },
       () => {
-        if (live) setSessions({ kind: "error" });
+        if (!live) return;
+        listRequestInFlight.current = false;
+        setSessions({ kind: "error", reason: "request_failed" });
       },
     );
-    return () => { live = false; };
+    return () => {
+      live = false;
+      listRequestInFlight.current = false;
+    };
   }, [loadSessions, workspaceId, lastPromptAt, refreshKey]);
 
   const styles = useMemo(() => {
@@ -292,18 +412,7 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
         ...(result.coverage ? { coverage: coverageNote(result.coverage) } : {}),
       });
     } else if (result.status === "partial") {
-      const failedReason = MESSAGES[result.reason ?? ""] ?? "另一处未写入。";
-      const retryRemaining = workspace
-        ? "所选会话未更新，可只选「仅所选会话」重试。"
-        : "工作区未更新，可只选「仅工作区」重试。";
-      const message = result.reason === "state_save_failed"
-        ? `新标题为「${title}」。${writtenTargets(workspace, session)}已更新，本地状态保存失败。` +
-          (scope === "both" && workspace !== session ? retryRemaining : "")
-        : workspace && session
-          ? `新标题为「${title}」。工作区和所选会话都已更新，但本地状态保存失败。`
-          : workspace
-            ? `新标题为「${title}」。工作区已更新；所选会话未更新：${failedReason}可只选「仅所选会话」重试。`
-            : `新标题为「${title}」。所选会话已更新；工作区未更新：${failedReason}可只选「仅工作区」重试。`;
+      const message = partialResultMessage(result, scope);
       setPhase({
         kind: "partial",
         title,
@@ -339,7 +448,7 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
             return;
           }
           if (state.status === "unknown") {
-            setPhase({ kind: "error", message: "生成任务已丢失（插件或 daemon 可能重启），可以重试。" });
+            setPhase({ kind: "error", message: "生成任务已丢失、当前账户已无权读取，或目标不在访问范围内；可以重试。" });
             setRefreshKey((value) => value + 1);
             return;
           }
@@ -406,6 +515,10 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
 
   const press = () => {
     if (running || applying || !selectedId) return;
+    if (!callerReady) {
+      setPhase({ kind: "idle" });
+      return;
+    }
     setPhase({ kind: "running" });
     void startRegeneration({ workspaceId, agentId: selectedId, scope, previewOnly: true }).then(
       (started) => {
@@ -418,6 +531,15 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
           setPhase({ kind: "busy" });
           setRefreshKey((value) => value + 1);
           return;
+        }
+        if (started.reason === "caller_unavailable") {
+          // A missing subscription lease consumes the same bounded reconnect
+          // budget as a closed/errored subscription.
+          setCallerState((current) =>
+            current.failures >= CALLER_RECONNECT_LIMIT || current.exhausted
+              ? { ...current, exhausted: true }
+              : callerSubscriptionFailure(current).state
+          );
         }
         setPhase({ kind: "error", message: MESSAGES[started.reason ?? ""] ?? "无法启动生成，请重试。" });
       },
@@ -510,9 +632,9 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
           <Text style={styles.helper}>只读取所选会话的用户和助手可见文本。</Text>
           {sessions.kind === "loading" ? <Text style={styles.muted}>正在读取本工作区的会话…</Text> : null}
           {sessions.kind === "error" ? (
-            <Text style={styles.error}>会话列表读取失败，未修改标题；重新打开面板可重试。</Text>
+            <Text style={styles.error}>{SESSION_LIST_MESSAGES[sessions.reason] ?? SESSION_LIST_MESSAGES.read_failed}</Text>
           ) : null}
-          {sessions.kind === "ready" && readySessions.length === 0 ? (
+          {sessions.kind === "empty" || (sessions.kind === "ready" && readySessions.length === 0) ? (
             <Text style={styles.muted}>这个工作区还没有可选的普通会话，无法生成可选范围的摘要。</Text>
           ) : null}
           {readySessions.length === 1 && readySessions[0] ? (
@@ -653,16 +775,36 @@ export function ChineseTitlePanel({ theme, layout, workspaceId }: PluginWorkspac
             </View>
           ) : null}
           {notice ? <Feedback tone={notice.tone} title={notice.title} body={notice.body} colors={colors} /> : null}
+          {callerExhausted ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="重新连接当前账户"
+              onPress={() => {
+                if (reconnectTimer.current) {
+                  clearTimeout(reconnectTimer.current);
+                  reconnectTimer.current = null;
+                }
+                setCallerState((current) => retryCallerSubscription(current));
+              }}
+              style={({ pressed }) => ({
+                minHeight: compact ? 44 : 36, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8,
+                borderWidth: 1, borderColor: accent.action, backgroundColor: pressed ? colors.surface2 : "transparent",
+                alignItems: "center", justifyContent: "center",
+              })}
+            >
+              <Text style={{ color: accent.action, fontSize: 14, fontWeight: "600" }}>重新连接当前账户</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={phase.kind === "preview" ? "重新生成预览" : `生成中文标题预览（${selectedScope.label}）`}
-            accessibilityState={{ disabled: running || !selectedId }}
-            disabled={running || !selectedId}
+            accessibilityState={{ disabled: running || !selectedId || !callerReady }}
+            disabled={running || !selectedId || !callerReady}
             onPress={press}
             style={[styles.button, phase.kind === "preview" ? { alignSelf: compact ? "stretch" : "flex-end", backgroundColor: "transparent", borderWidth: 1, borderColor: accent.action } : null]}
           >
             <Text style={[styles.buttonText, phase.kind === "preview" ? { color: accent.action } : null]}>
-              {phase.kind === "applying" ? "正在应用…" : running ? "正在生成…" : phase.kind === "preview" ? "重新生成预览" : `生成标题预览（${selectedScope.label}）`}
+              {phase.kind === "applying" ? "正在应用…" : callerExhausted ? "当前账户连接失败，请重新连接" : !callerReady ? "正在连接当前账户…" : running ? "正在生成…" : phase.kind === "preview" ? "重新生成预览" : `生成标题预览（${selectedScope.label}）`}
             </Text>
           </Pressable>
           <Text style={styles.disclosure}>所选会话的可见文本会发送到插件设置中的标题模型。</Text>

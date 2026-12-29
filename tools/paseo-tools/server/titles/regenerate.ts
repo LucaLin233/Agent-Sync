@@ -5,6 +5,7 @@ import type { ConversationExcerpt } from "../../shared/titles/transcript.ts";
 import { selectableSessionsFor, resolveSessionSelection, isSelectableSession } from "../../shared/titles/session-options.ts";
 import { sanitizeConversationTitle, truncateChars } from "../../shared/titles/title.ts";
 import { helperDirectory, isInsideDirectory } from "./state.ts";
+import { isDeniedError } from "./caller.ts";
 
 /**
  * A manual regeneration runs in the plugin's background job, not inside the
@@ -103,6 +104,108 @@ export interface SessionRenameResult {
   failure?: string;
 }
 
+/**
+ * The authorization probe shared by the engine and the RPC handlers. Boolean
+ * results stay supported for older/internal callers; named failures preserve
+ * an explicit denial, an unconfirmed permission read and a missing target
+ * instead of collapsing all three into permission_denied. A successful probe
+ * may carry the target snapshots read during that final check so the write
+ * compares against the last actual target state without another await.
+ */
+export interface AuthorizationSnapshot {
+  workspace?: Awaited<ReturnType<ReturnType<PaseoApi["workspaces"]["ref"]>["refresh"]>> | null;
+  agent?: Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>> | null;
+}
+
+export interface AuthorizationSuccess {
+  ok: true;
+  snapshot?: AuthorizationSnapshot;
+}
+
+export type AuthorizationResult =
+  | boolean
+  | "permission_denied"
+  | "read_failed"
+  | "workspace_not_found"
+  | "session_not_found"
+  | AuthorizationSuccess;
+
+export type AuthorizationFailure = "permission_denied" | "read_failed" | "workspace_not_found" | "session_not_found";
+
+/** The target about to be written: its snapshot must be read last. */
+export type AuthorizationTarget = "workspace" | "session";
+
+export function isAuthorizationSuccess(result: AuthorizationResult): result is AuthorizationSuccess | true {
+  return result === true || (typeof result === "object" && result !== null && result.ok === true);
+}
+
+export function authorizationSnapshot(result: AuthorizationResult): AuthorizationSnapshot {
+  return typeof result === "object" && result !== null && result.ok === true && result.snapshot
+    ? result.snapshot
+    : {};
+}
+
+/** A successful authorization object can only carry the snapshots read by that check. */
+function snapshotWasRead<T>(value: T | null | undefined): value is T {
+  return value !== null && value !== undefined;
+}
+
+/** Same title rule as the preflight; a snapshot must be compared, not re-read. */
+function snapshotTitleChanged(original: string | null, value: string | null | undefined): boolean {
+  return value !== undefined && normalizedTitle(value) !== original;
+}
+
+export function authorizationFailure(result: AuthorizationResult): AuthorizationFailure | null {
+  if (isAuthorizationSuccess(result)) return null;
+  if (result === false) return "permission_denied";
+  return typeof result === "string" ? result : "read_failed";
+}
+
+/** Raised by a caller-scoped read/write when the daemon denied access. */
+export class CallerAccessDeniedError extends Error {
+  constructor(message = "caller_access_denied") {
+    super(message);
+    this.name = "CallerAccessDeniedError";
+  }
+}
+
+interface SessionRenameContext {
+  paseo: PaseoApi;
+  agentId: string;
+  title: string;
+  timeoutMs: number;
+  renameSession: (agentId: string, title: string, timeoutMs: number) => Promise<SessionRenameResult>;
+  isCancelled: () => boolean;
+}
+
+/**
+ * Writes a session title through the caller's own scoped client when the host
+ * exposes `agent.update`; older hosts fall back to the official CLI after
+ * proving the target is still inside the caller's scope. Either path keeps the
+ * caller's permission and scope checks authoritative.
+ */
+async function renameSessionForCaller(context: SessionRenameContext): Promise<SessionRenameResult & { reason?: string }> {
+  const { paseo, agentId, title } = context;
+  const handle = paseo.agents.ref(agentId) as unknown as { update?: (patch: { title: string }) => Promise<void> };
+  if (typeof handle.update === "function") {
+    try {
+      await handle.update({ title });
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, failure: isDeniedError(error) ? "permission_denied" : "failed" };
+    }
+  }
+  // Older hosts have no scoped agent update. Never fall back to the CLI's
+  // daemon-owner credential: the caller's own writer (if injected) may run,
+  // otherwise the write is explicitly unavailable.
+  if (context.isCancelled()) return { ok: false, failure: "cancelled" };
+  try {
+    return await context.renameSession(agentId, title, context.timeoutMs);
+  } catch (error) {
+    return { ok: false, failure: isDeniedError(error) ? "permission_denied" : "failed" };
+  }
+}
+
 export interface RegenerateOptions {
   paseo: PaseoApi;
   settings: ChineseTitlesSettings;
@@ -146,6 +249,10 @@ export interface RegenerateOptions {
    * is disposed or reloaded, so work that outlived its job never writes late.
    */
   isCancelled?: () => boolean;
+  /** Re-checks the caller's live permission and target scope before continuing. */
+  isAuthorized?: (target?: AuthorizationTarget) => Promise<AuthorizationResult>;
+  /** Called once the actual session (explicit or the only eligible one) is selected. */
+  onSelected?: (agentId: string) => void;
   /** Internal failure context for the job's one diagnostic line; never returned. */
   diagnostics?: RegenerationDiagnostics;
 }
@@ -213,12 +320,13 @@ async function runRegeneration(
   const now = options.now ?? Date.now;
   const deadlineAt = options.deadlineAt ?? now() + MANUAL_GENERATION_DEADLINE_MS;
   const cancelled = options.isCancelled ?? (() => false);
+  const authorized = options.isAuthorized ?? (async () => true);
   const reserve = wantsWorkspace && wantsSession ? DOUBLE_WRITE_RESERVE_MS : WRITE_RESERVE_MS;
 
   if (wantsWorkspace && claims.has(workspaceId)) {
     return { status: "busy", workspaceUpdated: false, sessionUpdated: false };
   }
-  if (wantsWorkspace) claims.add(workspaceId);
+  let claimedWorkspace = false;
   let claimedAgentId: string | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const diagnostics = options.diagnostics;
@@ -237,9 +345,29 @@ async function runRegeneration(
     diagnostics.budgetMs = budgetMs;
     diagnostics.timeoutSource = source;
   };
-  atStage("workspace_read");
   try {
-    const workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    if (wantsWorkspace) {
+      claims.add(workspaceId);
+      claimedWorkspace = true;
+    }
+    atStage("workspace_read");
+    if (cancelled()) return { status: "error", reason: "cancelled", workspaceUpdated: false, sessionUpdated: false };
+    const firstAuthFailure = authorizationFailure(await authorized());
+    if (firstAuthFailure) {
+      if (firstAuthFailure === "workspace_not_found") {
+        return { status: "skipped", reason: "not_found", workspaceUpdated: false, sessionUpdated: false };
+      }
+      return { status: "error", reason: firstAuthFailure, workspaceUpdated: false, sessionUpdated: false };
+    }
+    let workspace: Awaited<ReturnType<ReturnType<PaseoApi["workspaces"]["ref"]>["refresh"]>>;
+    try {
+      workspace = await paseo.workspaces.ref(workspaceId).refresh();
+    } catch (error) {
+      if (isDeniedError(error)) {
+        return { status: "error", reason: "permission_denied", workspaceUpdated: false, sessionUpdated: false };
+      }
+      return { status: "error", reason: "read_failed", workspaceUpdated: false, sessionUpdated: false };
+    }
     if (!workspace || workspace.archivingAt) {
       return { status: "skipped", reason: "not_found", workspaceUpdated: false, sessionUpdated: false };
     }
@@ -247,8 +375,25 @@ async function runRegeneration(
       return { status: "skipped", reason: "excluded", workspaceUpdated: false, sessionUpdated: false };
     }
 
+    if (cancelled()) return { status: "error", reason: "cancelled", workspaceUpdated: false, sessionUpdated: false };
+    const secondAuthFailure = authorizationFailure(await authorized());
+    if (secondAuthFailure) {
+      if (secondAuthFailure === "workspace_not_found") {
+        return { status: "skipped", reason: "not_found", workspaceUpdated: false, sessionUpdated: false };
+      }
+      return { status: "error", reason: secondAuthFailure, workspaceUpdated: false, sessionUpdated: false };
+    }
     atStage("agent_list");
-    const agents = (await options.listAgents()).filter(
+    let listed: PaseoAgent[];
+    try {
+      listed = await options.listAgents();
+    } catch (error) {
+      if (isDeniedError(error)) {
+        return { status: "error", reason: "permission_denied", workspaceUpdated: false, sessionUpdated: false };
+      }
+      return { status: "error", reason: "read_failed", workspaceUpdated: false, sessionUpdated: false };
+    }
+    const agents = listed.filter(
       (agent) => agent.workspaceId === workspace.id && !isExcludedAgent(agent),
     );
     const selected = options.agentId
@@ -268,6 +413,9 @@ async function runRegeneration(
         sessionUpdated: false,
       };
     }
+    // Bind the actually selected session to the job before any late result is
+    // delivered, including when the caller omitted agentId.
+    options.onSelected?.(agentId);
     // Recorded here, before any early deadline return or throw can lose it.
     if (diagnostics) diagnostics.agentId = agentId;
     atStage("session_select");
@@ -297,9 +445,20 @@ async function runRegeneration(
       return { status: "error", reason: "timeout", workspaceUpdated: false, sessionUpdated: false };
     }
     atStage("conversation_read");
-    const conversation = await options.readConversation(agentId);
+    let conversation: ConversationExcerpt | null;
+    try {
+      conversation = await options.readConversation(agentId);
+    } catch (error) {
+      if (error instanceof CallerAccessDeniedError || isDeniedError(error)) {
+        return { status: "error", reason: "permission_denied", agentId, workspaceUpdated: false, sessionUpdated: false };
+      }
+      return { status: "error", reason: "read_failed", agentId, workspaceUpdated: false, sessionUpdated: false };
+    }
+    if (cancelled()) return { status: "error", reason: "cancelled", agentId, workspaceUpdated: false, sessionUpdated: false };
     if (conversation === null) {
-      return { status: "skipped", reason: "conversation_unavailable", agentId, workspaceUpdated: false, sessionUpdated: false };
+      // A null read is a read failure, never an empty conversation: the two
+      // get separate reasons so the panel can tell the user what happened.
+      return { status: "error", reason: "read_failed", agentId, workspaceUpdated: false, sessionUpdated: false };
     }
     const transcript = conversation.text.trim();
     if (!transcript) {
@@ -326,6 +485,7 @@ async function runRegeneration(
       atTimeout("model_generation", "task_deadline", remaining);
       return { status: "error", reason: "timeout", agentId, workspaceUpdated: false, sessionUpdated: false };
     }
+    if (cancelled()) return { status: "error", reason: "cancelled", agentId, workspaceUpdated: false, sessionUpdated: false };
     const generationBudget = Math.min(
       options.generationTimeoutMs ?? GENERATION_DEADLINE_MS,
       remaining,
@@ -400,8 +560,18 @@ async function runRegeneration(
     // Re-read every target before the first write: a manual rename that landed
     // while the model was running must win, and no target is touched then.
     atStage("write_preflight");
+    if (cancelled()) return { status: "error", reason: "cancelled", agentId, workspaceUpdated: false, sessionUpdated: false };
+    const preflightAuthFailure = authorizationFailure(await authorized());
+    if (preflightAuthFailure) return { status: "error", reason: preflightAuthFailure, agentId, workspaceUpdated: false, sessionUpdated: false };
+    if (cancelled()) return { status: "error", reason: "cancelled", agentId, workspaceUpdated: false, sessionUpdated: false };
     if (wantsWorkspace) {
-      const current = await paseo.workspaces.ref(workspaceId).refresh();
+      let current: Awaited<ReturnType<ReturnType<PaseoApi["workspaces"]["ref"]>["refresh"]>>;
+      try {
+        current = await paseo.workspaces.ref(workspaceId).refresh();
+      } catch (error) {
+        if (isDeniedError(error)) return { status: "error", reason: "permission_denied", agentId, workspaceUpdated: false, sessionUpdated: false };
+        return { status: "error", reason: "read_failed", agentId, workspaceUpdated: false, sessionUpdated: false };
+      }
       if (!current || current.archivingAt) {
         return { status: "skipped", reason: "not_found", agentId, workspaceUpdated: false, sessionUpdated: false };
       }
@@ -410,7 +580,13 @@ async function runRegeneration(
       }
     }
     if (wantsSession) {
-      const refreshed = await paseo.agents.ref(agentId).refresh();
+      let refreshed: Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>>;
+      try {
+        refreshed = await paseo.agents.ref(agentId).refresh();
+      } catch (error) {
+        if (isDeniedError(error)) return { status: "error", reason: "permission_denied", agentId, workspaceUpdated: false, sessionUpdated: false };
+        return { status: "error", reason: "read_failed", agentId, workspaceUpdated: false, sessionUpdated: false };
+      }
       const current = refreshed?.agent;
       if (!current) {
         return { status: "skipped", reason: "session_not_found", agentId, workspaceUpdated: false, sessionUpdated: false };
@@ -480,6 +656,22 @@ async function runRegeneration(
         reason = "cancelled";
         skipped = true;
       } else {
+        const authResult = await authorized("workspace");
+        const authFailure = authorizationFailure(authResult);
+        const snapshot = authorizationSnapshot(authResult);
+        if (authFailure) {
+          reason = authFailure;
+          writeFailed = true;
+        } else if (cancelled()) {
+          reason = "cancelled";
+          skipped = true;
+        } else if (snapshotWasRead(snapshot.workspace) &&
+          snapshotTitleChanged(startWorkspaceTitle, snapshot.workspace.title)) {
+          reason = "manual_change";
+          skipped = true;
+        } else if (cancelled()) {
+          reason = "cancelled";
+        } else {
         const remainingForWrite = deadlineAt - WRITE_RESERVE_MS - now();
         if (remainingForWrite <= 0) {
           // Its own measured shortfall, so this write timeout is not read as a
@@ -489,8 +681,8 @@ async function runRegeneration(
         } else {
           try {
             await paseo.workspaces.ref(workspaceId).setTitle(summary);
-          } catch {
-            reason = "workspace_write_failed";
+          } catch (error) {
+            reason = isDeniedError(error) ? "permission_denied" : "workspace_write_failed";
             writeFailed = true;
           }
           const verified = await paseo.workspaces.ref(workspaceId).refresh().catch(() => null);
@@ -500,6 +692,7 @@ async function runRegeneration(
             reason = "workspace_verification_failed";
             writeFailed = true;
           }
+        }
         }
       }
       // Snapshot once, right here: a timeout keeps its measured shortfall and a
@@ -519,9 +712,24 @@ async function runRegeneration(
       // immediately before the CLI so a manual rename, archive or move that
       // landed in between is never overwritten; the workspace write already
       // happened and is reported as a verified partial result.
-      const latest = await paseo.agents.ref(agentId).refresh().catch(() => null);
+      let latest: Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>> | null;
+      try {
+        latest = await paseo.agents.ref(agentId).refresh();
+      } catch (error) {
+        if (isDeniedError(error)) {
+          reason ??= "permission_denied";
+          latest = null;
+        } else {
+          reason ??= "session_read_failed";
+          latest = null;
+        }
+        writeFailed = true;
+        skipped = false;
+      }
       const latestAgent = latest?.agent;
-      if (!latestAgent || latestAgent.archivedAt || latestAgent.workspaceId !== workspaceId ||
+      if (writeFailed && reason === "permission_denied") {
+        // already recorded a permission refusal for this session write
+      } else if (!latestAgent || latestAgent.archivedAt || latestAgent.workspaceId !== workspaceId ||
         normalizedTitle(latestAgent.title) !== startSessionTitle) {
         skipped = true;
         reason ??= !latestAgent
@@ -535,19 +743,46 @@ async function runRegeneration(
         skipped = true;
         reason ??= "cancelled";
       } else {
+        const authResult = await authorized("session");
+        const authFailure = authorizationFailure(authResult);
+        const snapshot = authorizationSnapshot(authResult);
+        if (authFailure) {
+          reason ??= authFailure;
+          writeFailed = true;
+        } else if (cancelled()) {
+          skipped = true;
+          reason ??= "cancelled";
+        } else if (snapshotWasRead(snapshot.agent) &&
+          snapshotTitleChanged(startSessionTitle, snapshot.agent.agent?.title)) {
+          skipped = true;
+          reason ??= "session_manual_change";
+        } else if (cancelled()) {
+          skipped = true;
+          reason ??= "cancelled";
+        } else {
         // The same single sample as before for the check itself; the rename
         // branch then samples once more for the budget it hands to the CLI.
         const remainingForRename = deadlineAt - 1_000 - now();
         if (remainingForRename <= 0) {
           atTimeout("session_write", "task_deadline", remainingForRename);
           reason ??= "timeout";
+        } else if (cancelled()) {
+          skipped = true;
+          reason ??= "cancelled";
         } else {
           const renameBudget = Math.max(1_000, deadlineAt - now() - 1_000);
-          let renamed: SessionRenameResult = { ok: false, failure: "failed" };
+          let renamed: SessionRenameResult & { reason?: string } = { ok: false, failure: "failed" };
           try {
-            renamed = await options.renameSession(agentId, summary, renameBudget);
-          } catch {
-            renamed = { ok: false, failure: "failed" };
+            renamed = await renameSessionForCaller({
+              paseo,
+              agentId,
+              title: summary,
+              timeoutMs: renameBudget,
+              renameSession: options.renameSession,
+              isCancelled: cancelled,
+            });
+          } catch (error) {
+            renamed = { ok: false, failure: isDeniedError(error) ? "permission_denied" : "failed" };
           }
           const verified = await paseo.agents.ref(agentId).refresh().catch(() => null);
           if (verified?.agent && normalizedTitle(verified.agent.title) === summary) {
@@ -556,15 +791,20 @@ async function runRegeneration(
             // The CLI's own budget can be what failed; keep the existing reason,
             // and record the budget actually handed to it and its source only
             // when this is the failure the line will report.
-            if (reason === undefined && renamed.failure === "timeout") {
-              atTimeout("session_write", "cli", renameBudget);
+            if (renamed.failure === "permission_denied") {
+              reason ??= "permission_denied";
+            } else {
+              if (reason === undefined && renamed.failure === "timeout") {
+                atTimeout("session_write", "cli", renameBudget);
+              }
+              reason ??= "session_write_failed";
             }
-            reason ??= "session_write_failed";
             writeFailed = true;
           } else {
             reason ??= "session_verification_failed";
             writeFailed = true;
           }
+        }
         }
       }
     }
@@ -588,12 +828,17 @@ async function runRegeneration(
       sessionUpdated,
       agentId,
     };
-  } catch {
-    return { status: "error", reason: "internal_failed", workspaceUpdated: false, sessionUpdated: false };
+  } catch (error) {
+    return {
+      status: "error",
+      reason: isDeniedError(error) ? "permission_denied" : "internal_failed",
+      workspaceUpdated: false,
+      sessionUpdated: false,
+    };
   } finally {
     if (timer) clearTimeout(timer);
     if (claimedAgentId) options.agentClaims.delete(claimedAgentId);
-    if (wantsWorkspace) claims.delete(workspaceId);
+    if (claimedWorkspace) claims.delete(workspaceId);
   }
 }
 
@@ -611,6 +856,8 @@ export interface ApplyPreviewOptions {
   now?: () => number;
   /** Checked immediately before every write, like the generation path. */
   isCancelled?: () => boolean;
+  /** Re-checks the caller's live permission and target scope before continuing. */
+  isAuthorized?: (target?: AuthorizationTarget) => Promise<AuthorizationResult>;
   diagnostics?: RegenerationDiagnostics;
 }
 
@@ -625,6 +872,7 @@ export async function applyTitlePreview(options: ApplyPreviewOptions): Promise<R
   const now = options.now ?? Date.now;
   const deadlineAt = options.deadlineAt ?? now() + MANUAL_GENERATION_DEADLINE_MS;
   const cancelled = options.isCancelled ?? (() => false);
+  const authorized = options.isAuthorized ?? (async () => true);
   const wantsWorkspace = preview.scope !== "session";
   const wantsSession = preview.scope !== "workspace";
   const notWritten = { workspaceUpdated: false, sessionUpdated: false } as const;
@@ -658,13 +906,34 @@ export async function applyTitlePreview(options: ApplyPreviewOptions): Promise<R
   let workspaceUpdated = false;
   let sessionUpdated = false;
   let reason: string | undefined;
+  let skipped = false;
+  let writeFailed = false;
   try {
     atStage("write_preflight");
+    if (cancelled()) return { status: "error", reason: "cancelled", ...notWritten };
+    const preflightAuthFailure = authorizationFailure(await authorized());
+    // Apply already reports a vanished workspace/session as a stale preview
+    // skip; keep that shape while still distinguishing it from a permission
+    // refusal (error/permission_denied) and an unreadable check (error/read_failed).
+    if (preflightAuthFailure === "workspace_not_found") {
+      return { status: "skipped", reason: "not_found", ...notWritten };
+    }
+    if (preflightAuthFailure === "session_not_found") {
+      return { status: "skipped", reason: "session_not_found", ...notWritten };
+    }
+    if (preflightAuthFailure) return { status: "error", reason: preflightAuthFailure, ...notWritten };
+    if (cancelled()) return { status: "error", reason: "cancelled", ...notWritten };
     // Every scope owns its target(s), but an archived or missing workspace
     // makes the whole preview stale, including a session-only apply: the
     // workspace can be archived while the preview sits open. Check that first
     // for all scopes; only a workspace write also compares the old title.
-    const currentWorkspace = await paseo.workspaces.ref(preview.workspaceId).refresh();
+    let currentWorkspace: Awaited<ReturnType<ReturnType<PaseoApi["workspaces"]["ref"]>["refresh"]>>;
+    try {
+      currentWorkspace = await paseo.workspaces.ref(preview.workspaceId).refresh();
+    } catch (error) {
+      if (isDeniedError(error)) return { status: "error", reason: "permission_denied", ...notWritten };
+      return { status: "error", reason: "read_failed", ...notWritten };
+    }
     if (!currentWorkspace || currentWorkspace.archivingAt) {
       return { status: "skipped", reason: "not_found", ...notWritten };
     }
@@ -672,7 +941,13 @@ export async function applyTitlePreview(options: ApplyPreviewOptions): Promise<R
       return { status: "skipped", reason: "manual_change", ...notWritten };
     }
     if (wantsSession) {
-      const refreshed = await paseo.agents.ref(preview.agentId).refresh();
+      let refreshed: Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>>;
+      try {
+        refreshed = await paseo.agents.ref(preview.agentId).refresh();
+      } catch (error) {
+        if (isDeniedError(error)) return { status: "error", reason: "permission_denied", ...notWritten };
+        return { status: "error", reason: "read_failed", ...notWritten };
+      }
       const current = refreshed?.agent;
       if (!current) return { status: "skipped", reason: "session_not_found", ...notWritten };
       if (current.archivedAt) return { status: "skipped", reason: "session_archived", ...notWritten };
@@ -685,26 +960,66 @@ export async function applyTitlePreview(options: ApplyPreviewOptions): Promise<R
 
     if (wantsWorkspace) {
       atStage("workspace_write");
-      const remaining = deadlineAt - WRITE_RESERVE_MS - now();
-      if (remaining <= 0) {
-        reason = "timeout";
+      if (cancelled()) {
+        reason = "cancelled";
       } else {
+        const authResult = await authorized("workspace");
+        const authFailure = authorizationFailure(authResult);
+        const snapshot = authorizationSnapshot(authResult);
+        if (authFailure) {
+          reason = authFailure;
+          writeFailed = true;
+        } else if (cancelled()) {
+          reason = "cancelled";
+        } else if (snapshotWasRead(snapshot.workspace) &&
+          snapshotTitleChanged(preview.workspaceOriginal, snapshot.workspace.title)) {
+          reason = "manual_change";
+          skipped = true;
+        } else if (cancelled()) {
+          reason = "cancelled";
+        } else {
+        const remaining = deadlineAt - WRITE_RESERVE_MS - now();
+        if (remaining <= 0) {
+          reason = "timeout";
+        } else {
         try {
           await paseo.workspaces.ref(preview.workspaceId).setTitle(title);
-        } catch {
-          reason = "workspace_write_failed";
+        } catch (error) {
+          reason = isDeniedError(error) ? "permission_denied" : "workspace_write_failed";
+          writeFailed = true;
         }
         const verified = await paseo.workspaces.ref(preview.workspaceId).refresh().catch(() => null);
         if (verified && normalizedTitle(verified.title) === title) workspaceUpdated = true;
-        else reason ??= "workspace_verification_failed";
+        else {
+          reason ??= "workspace_verification_failed";
+          writeFailed = true;
+        }
+        }
+        }
       }
     }
 
     if (wantsSession) {
       atStage("session_write");
-      const latest = await paseo.agents.ref(preview.agentId).refresh().catch(() => null);
+      let latest: Awaited<ReturnType<ReturnType<PaseoApi["agents"]["ref"]>["refresh"]>> | null;
+      let latestDenied = false;
+      try {
+        latest = await paseo.agents.ref(preview.agentId).refresh();
+      } catch (error) {
+        if (isDeniedError(error)) {
+          reason ??= "permission_denied";
+          latestDenied = true;
+        } else {
+          reason ??= "session_read_failed";
+          latestDenied = true;
+        }
+        writeFailed = true;
+        latest = null;
+      }
       const latestAgent = latest?.agent;
-      if (!latestAgent || latestAgent.archivedAt || latestAgent.workspaceId !== preview.workspaceId ||
+      if (latestDenied) {
+        // permission refusal recorded above
+      } else if (!latestAgent || latestAgent.archivedAt || latestAgent.workspaceId !== preview.workspaceId ||
         normalizedTitle(latestAgent.title) !== preview.sessionOriginal) {
         reason ??= !latestAgent
           ? "session_not_found"
@@ -716,6 +1031,21 @@ export async function applyTitlePreview(options: ApplyPreviewOptions): Promise<R
       } else if (cancelled()) {
         reason ??= "cancelled";
       } else {
+        const authResult = await authorized("session");
+        const authFailure = authorizationFailure(authResult);
+        const snapshot = authorizationSnapshot(authResult);
+        if (authFailure) {
+          reason ??= authFailure;
+          writeFailed = true;
+        } else if (cancelled()) {
+          reason ??= "cancelled";
+        } else if (snapshotWasRead(snapshot.agent) &&
+          snapshotTitleChanged(preview.sessionOriginal, snapshot.agent.agent?.title)) {
+          reason ??= "session_manual_change";
+          skipped = true;
+        } else if (cancelled()) {
+          reason ??= "cancelled";
+        } else {
         // The re-read above already spent time. Only a positive remainder may
         // start the CLI: the old 1 s floor could launch a write after the
         // deadline and leave a late rename outside this RPC's bound. The
@@ -723,23 +1053,46 @@ export async function applyTitlePreview(options: ApplyPreviewOptions): Promise<R
         const remainingForRename = deadlineAt - 1_000 - now();
         if (remainingForRename <= 0) {
           reason ??= "timeout";
+        } else if (cancelled()) {
+          reason ??= "cancelled";
         } else {
           const renameBudget = remainingForRename;
-          let renamed: SessionRenameResult = { ok: false, failure: "failed" };
+          let renamed: SessionRenameResult & { reason?: string } = { ok: false, failure: "failed" };
           try {
-            renamed = await options.renameSession(preview.agentId, title, renameBudget);
-          } catch {
-            renamed = { ok: false, failure: "failed" };
+            renamed = await renameSessionForCaller({
+              paseo,
+              agentId: preview.agentId,
+              title,
+              timeoutMs: renameBudget,
+              renameSession: options.renameSession,
+              isCancelled: cancelled,
+            });
+          } catch (error) {
+            renamed = { ok: false, failure: isDeniedError(error) ? "permission_denied" : "failed" };
           }
           const verified = await paseo.agents.ref(preview.agentId).refresh().catch(() => null);
           if (verified?.agent && normalizedTitle(verified.agent.title) === title) sessionUpdated = true;
-          else reason ??= renamed.ok ? "session_verification_failed" : renamed.failure === "timeout" ? "timeout" : "session_write_failed";
+          else {
+            reason ??= renamed.ok
+              ? "session_verification_failed"
+              : renamed.failure === "permission_denied"
+                ? "permission_denied"
+                : renamed.failure === "timeout"
+                  ? "timeout"
+                  : "session_write_failed";
+            writeFailed = true;
+          }
+        }
         }
       }
     }
 
     const written = statusFor(wantsWorkspace, wantsSession, workspaceUpdated, sessionUpdated);
-    const status: RegenerateStatus = written === "done" || written === "partial" ? written : "error";
+    const status: RegenerateStatus = skipped && !writeFailed && written === "error"
+      ? "skipped"
+      : written === "done" || written === "partial"
+        ? written
+        : "error";
     return {
       status,
       title,
@@ -748,8 +1101,8 @@ export async function applyTitlePreview(options: ApplyPreviewOptions): Promise<R
       sessionUpdated,
       agentId: preview.agentId,
     };
-  } catch {
-    return { status: "error", reason: "internal_failed", ...notWritten };
+  } catch (error) {
+    return { status: "error", reason: isDeniedError(error) ? "permission_denied" : "internal_failed", ...notWritten };
   } finally {
     if (wantsWorkspace) options.claims.delete(preview.workspaceId);
     if (wantsSession) options.agentClaims.delete(preview.agentId);
