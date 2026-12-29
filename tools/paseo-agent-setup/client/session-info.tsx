@@ -1212,8 +1212,9 @@ function ToolsCard({
   );
 }
 
-function RoleCheckNote({ check, palette, sizes }: {
+function RoleCheckNote({ check, prompt, palette, sizes }: {
   check: NonNullable<SessionInfo["roleCheck"]>;
+  prompt: SessionInfo["prompt"];
   palette: Palette;
   sizes: Sizes;
 }) {
@@ -1230,7 +1231,16 @@ function RoleCheckNote({ check, palette, sizes }: {
   const pending = stages.some(([, status]) => status !== "matched");
   if (!pending) return null;
   const source = check.source === "switch" ? "跨网关切换" : check.source === "draft" ? "已有工作区草稿" : "新工作区";
-  const details = stages.map(([name, status]) => name + (status ? labels[status] : "未捕获"));
+  // 仅限跨网关切换且来源与持久化都未捕获、当前已保存正文为匹配的 wrapped 正文时，分开说明来源未知与当前正文状态。
+  const switchBodyMatched = check.source === "switch"
+    && check.creation === "unavailable" && check.persisted === "unavailable"
+    && prompt.ok && isMatched(prompt.roleMatch)
+    && prompt.sourceForm === "wrapped" && prompt.roleMatchSource === "wrapped";
+  const details = stages.map(([name, status]) => {
+    if (switchBodyMatched && name === "切换前" && status === "unavailable") return "原角色无法核对";
+    if (switchBodyMatched && name === "持久化" && status === "unavailable") return "当前正文已匹配";
+    return name + (status ? labels[status] : "未捕获");
+  });
   return <Note text={[source, ...details].join(" · ")} tone={failed ? "danger" : pending ? "warning" : "muted"}
     palette={palette} sizes={sizes} />;
 }
@@ -1262,7 +1272,7 @@ function SessionInfoBody({
   return (
     <>
       <Alerts alerts={alerts} palette={palette} sizes={sizes} />
-      {info.roleCheck && <RoleCheckNote check={info.roleCheck} palette={palette} sizes={sizes} />}
+      {info.roleCheck && <RoleCheckNote check={info.roleCheck} prompt={info.prompt} palette={palette} sizes={sizes} />}
       <OverviewCard info={info} palette={palette} sizes={sizes} width={width} compact={compact} platform={platform} loading={loading} onRefresh={onRefresh} showRefresh={showRefresh} />
       <View
         testID="card-grid"
