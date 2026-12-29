@@ -146,6 +146,24 @@ case('仅判定任务归属不加载负责人分支的守卫缺失',1,'必需加
                    lambda s:s.replace('，仅判定任务归属不因此加载负责人分支',
                                       '；即使仅判定任务归属也须加载负责人分支', 1)))
 
+# 仓库命令前规则按需加载：所有仓库命令包括只读都触发；普通无仓库查询不读；原 luca-agent 入口触发不升级。
+case('仓库命令前规则按需加载守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/SKILL.md',
+                   lambda s:s.replace('执行任何仓库命令（包括只读）前另完整读', '执行仓库命令前可选读', 1)))
+case('仓库命令触发被收窄为只读以外',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/SKILL.md',
+                   lambda s:s.replace('执行任何仓库命令（包括只读）前', '执行仓库写命令前', 1)))
+case('普通无仓库查询免读仓库分支守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/SKILL.md',
+                   lambda s:s.replace('，普通无仓库查询不读。', '。', 1)))
+case('原 luca-agent 入口触发被升级为当前端资源',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/SKILL.md',
+                   lambda s:s.replace('先完整加载 `luca-agent` 入口。',
+                                      '先完整加载 `luca-agent` 入口和当前端资源。', 1)))
+case('仓库命令前分支义务缺失',1,'义务块缺失或重复',
+     lambda p:edit(p,'skills/luca-core/references/execution.md',
+                   lambda s:s.replace('## 仓库命令前', '## 仓库命令前已删', 1)))
+
 # 运行端必读入口：任一端判定或合用指针被删掉都要失败。
 for rel,fragment in G.REQUIRED_READS:
     case('运行端必读入口缺失 %s：%s'%(rel.rsplit('/',1)[1],fragment[:24]),1,'必需加载降级',
@@ -214,6 +232,8 @@ case('分支指针指向不存在的分支',1,'分支指针失效',
      lambda p:edit(p,ENTRY,lambda s:s.replace('〔分支 execution〕','〔分支 absent〕',1)))
 case('被指向的分支缺 END 定界',1,'分支指针失效',
      lambda p:edit(p,'skills/luca-core/references/execution.md',lambda s:s.replace('<!-- END safety -->','',1)))
+case('task-dir-cleanup 分支缺 END 定界',1,'分支指针失效',
+     lambda p:edit(p,'skills/luca-core/references/execution.md',lambda s:s.replace('<!-- END task-dir-cleanup -->','',1)))
 
 # ── 身份登记 ──
 case('身份登记不可读',3,'身份登记不可用',lambda p:(p/'tools/sync-targets.json').write_text('{bad'))
@@ -302,6 +322,8 @@ def ob_empty(s):
     return '\n'.join(lines[:i]+lines[j:])+'\n'
 case('义务块重复',1,'义务块缺失或重复',lambda p:append(p,OB_SRC,'\n'+OB_HEAD+'\nx\n'))
 case('义务块为空',1,'义务块为空',lambda p:edit(p,OB_SRC,ob_empty))
+case('受派停查标题被删',1,'义务块缺失或重复',
+     lambda p:edit(p,'skills/luca-core/references/review.md',lambda s:s.replace('## 受派停查','## 受派停查已删',1)))
 
 # 产品入口下沉后，原产品边界仍须逐个负控；从守卫声明现读，不钉正文措辞。
 PRODUCT_PATHS={'skills/luca-agent/SKILL.md', 'skills/luca-agent/references/runtime-minis.md', 'skills/luca-work/references/cchp.md'}
