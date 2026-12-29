@@ -1,8 +1,9 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const reconcileRpc = defineRpc({
   name: "chinese-titles.reconcile",
+  permissions: ["daemon.manage"],
   input: z.object({}),
   output: z.object({
     ok: z.boolean(),
@@ -14,6 +15,7 @@ export const reconcileRpc = defineRpc({
 
 export const titleCatalogRpc = defineRpc({
   name: "chinese-titles.provider-catalog",
+  permissions: ["daemon.manage"],
   input: z.object({}),
   output: z.object({
     providers: z.array(z.object({
@@ -36,10 +38,12 @@ export const titleCatalogRpc = defineRpc({
 
 export const listWorkspaceSessionsRpc = defineRpc({
   name: "chinese-titles.workspace-sessions",
+  permissions: ["daemon.manage"],
   input: z.object({
     workspaceId: z.string().trim().min(1).max(200),
   }),
   output: z.object({
+    outcome: z.enum(["ok", "empty", "workspace_not_found", "read_failed", "permission_denied"]),
     sessions: z.array(z.object({
       id: z.string(),
       title: z.string().nullable(),
@@ -97,6 +101,7 @@ export type RegenerateResultPayload = z.output<typeof regenerateResultSchema>;
  */
 export const startRegenerationRpc = defineRpc({
   name: "chinese-titles.regenerate-start",
+  permissions: ["daemon.manage"],
   input: z.object({
     workspaceId: z.string().trim().min(1).max(200),
     /** The session the user picked; omitted only when the workspace has exactly one eligible session. */
@@ -123,6 +128,7 @@ export const startRegenerationRpc = defineRpc({
  */
 export const regenerationStatusRpc = defineRpc({
   name: "chinese-titles.regeneration-status",
+  permissions: ["daemon.manage"],
   input: z.object({
     jobId: z.string().trim().min(1).max(200).optional(),
     workspaceId: z.string().trim().min(1).max(200).optional(),
@@ -143,6 +149,7 @@ export const regenerationStatusRpc = defineRpc({
  */
 export const applyTitlePreviewRpc = defineRpc({
   name: "chinese-titles.apply-preview",
+  permissions: ["daemon.manage"],
   input: z.object({
     workspaceId: z.string().trim().min(1).max(200),
     agentId: z.string().trim().min(1).max(200),
@@ -153,4 +160,23 @@ export const applyTitlePreviewRpc = defineRpc({
     title: z.string().min(1).max(400),
   }),
   output: regenerateResultSchema,
+});
+
+/**
+ * Holds the caller-scoped Paseo client alive while the title panel is mounted.
+ * Paseo 0.23.0 disposes a caller-scoped client as soon as the RPC handler that
+ * opened it returns, so manual background jobs need a live subscription to
+ * keep using the caller's own identity, permissions and session scope.
+ */
+export const regenerationCallerSubscription = defineSubscription({
+  name: "chinese-titles.caller",
+  permissions: ["daemon.manage"],
+  input: z.object({
+    attempt: z.number().int().nonnegative().optional(),
+  }),
+  event: z.object({
+    ready: z.literal(true),
+    /** Echoes the input attempt so a late event cannot acknowledge a newer reconnect. */
+    attempt: z.number().int().nonnegative(),
+  }),
 });

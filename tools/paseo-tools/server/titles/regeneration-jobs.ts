@@ -12,18 +12,34 @@ export type RegenerationJobState =
 
 export type StartRegenerationOutcome =
   | { status: "started"; jobId: string }
-  | { status: "busy" };
+  | { status: "busy" }
+  | { status: "error"; reason: "permission_denied" | "workspace_not_found" | "session_not_found" | "read_failed" | "disabled" | "caller_unavailable" };
 
 export type RegenerationStatusOutcome =
   | { status: "running"; jobId: string }
   | { status: "done"; jobId: string; result: RegenerateResult }
   | { status: "unknown" };
 
+export interface RegenerationJobTarget {
+  workspaceId: string;
+  agentId?: string;
+  scope: "both" | "workspace" | "session";
+}
+
+export interface RegenerationCaller {
+  /** Opaque account + client-session binding; never shown in logs. */
+  key: string;
+  accountId?: string;
+  sessionId?: string;
+}
+
 interface JobRecord {
   jobId: string;
   /** The mutual-exclusion key: a workspace, or one selected session. */
   claimKey: string;
   workspaceId: string;
+  target: RegenerationJobTarget;
+  caller: RegenerationCaller;
   /** Filled in place by the run: the step reached and the selected session. */
   diagnostics: RegenerationDiagnostics;
   startedAt: number;
@@ -113,7 +129,13 @@ export class RegenerationJobs {
    * disposed (plugin reload or stop).
    */
   start(
-    input: { workspaceId: string; claimKey: string; diagnostics?: RegenerationDiagnostics },
+    input: {
+      workspaceId: string;
+      claimKey: string;
+      diagnostics?: RegenerationDiagnostics;
+      target?: RegenerationJobTarget;
+      caller?: RegenerationCaller;
+    },
     run: (isCancelled: () => boolean) => Promise<RegenerateResult>,
   ): StartRegenerationOutcome {
     this.prune();
@@ -122,6 +144,8 @@ export class RegenerationJobs {
       jobId: this.makeId(),
       claimKey: input.claimKey,
       workspaceId: input.workspaceId,
+      target: input.target ?? { workspaceId: input.workspaceId, scope: "workspace" },
+      caller: input.caller ?? { key: "" },
       diagnostics: input.diagnostics ?? {},
       startedAt: this.now(),
       finishedAt: null,
@@ -150,14 +174,37 @@ export class RegenerationJobs {
    * Reads a job by id, or the newest job of one workspace so a remounted panel
    * can reattach to work that is still running.
    */
-  status(input: { jobId?: string; workspaceId?: string }): RegenerationStatusOutcome {
+  status(input: {
+    jobId?: string;
+    workspaceId?: string;
+    caller?: RegenerationCaller;
+    workspaceIdFilter?: string;
+  }): RegenerationStatusOutcome {
     this.prune();
     const job = input.jobId
       ? this.jobs.get(input.jobId)
-      : this.newestForWorkspace(input.workspaceId ?? "");
+      : this.newestForWorkspace(input.workspaceId ?? "", input.caller);
     if (!job || job.cancelled) return { status: "unknown" };
+    // A job belongs to the caller that started it and to the target it named.
+    // A different caller, another client session or another workspace gets
+    // `unknown`, never the first caller's result.
+    if (input.caller && job.caller.key !== input.caller.key) return { status: "unknown" };
+    if (input.workspaceIdFilter && job.workspaceId !== input.workspaceIdFilter) return { status: "unknown" };
     if (!job.result) return { status: "running", jobId: job.jobId };
     return { status: "done", jobId: job.jobId, result: job.result };
+  }
+
+  callerOf(jobId: string): RegenerationCaller | null {
+    const job = this.jobs.get(jobId);
+    return job && !job.cancelled ? job.caller : null;
+  }
+
+  /** The target recorded for a job; lets the RPC verify it against live objects. */
+  targetOf(jobId: string, caller?: RegenerationCaller): RegenerationJobTarget | null {
+    const job = this.jobs.get(jobId);
+    if (!job || job.cancelled) return null;
+    if (caller && job.caller.key !== caller.key) return null;
+    return job.target;
   }
 
   /** Stops retaining state and makes every running job refuse its next write. */
@@ -167,10 +214,11 @@ export class RegenerationJobs {
     this.jobs.clear();
   }
 
-  private newestForWorkspace(workspaceId: string): JobRecord | null {
+  private newestForWorkspace(workspaceId: string, caller?: RegenerationCaller): JobRecord | null {
     let newest: JobRecord | null = null;
     for (const job of this.jobs.values()) {
       if (job.workspaceId !== workspaceId || job.cancelled) continue;
+      if (caller && job.caller.key !== caller.key) continue;
       if (!newest || job.startedAt >= newest.startedAt) newest = job;
     }
     return newest;

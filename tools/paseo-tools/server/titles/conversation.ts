@@ -43,6 +43,24 @@ const NAMING_PAGE_LIMIT = 100;
 const NAMING_MAX_PAGES = 10;
 const NAMING_MAX_ENTRIES = 400;
 
+/**
+ * Raised when the timeline read itself was rejected by the daemon's access
+ * control. A denial is neither an empty conversation nor a partial read, so it
+ * propagates to the caller instead of being swallowed as `null` or a partial
+ * success.
+ */
+export class TimelineAccessDeniedError extends Error {
+  readonly code = "access_denied";
+  constructor() {
+    super("timeline_access_denied");
+    this.name = "TimelineAccessDeniedError";
+  }
+}
+
+function isDeniedReadText(text: string): boolean {
+  return /access_denied|permission_denied|account_revoked|outside session scope|not permitted|permission denied/i.test(text);
+}
+
 export interface ReadConversationOptions {
   /** Absolute epoch milliseconds for the whole RPC; caps the scan window. */
   deadlineAt?: number;
@@ -152,15 +170,20 @@ export async function readSessionConversation(
         limit: PAGE_LIMIT,
         ...(cursor ? { cursor } : {}),
       });
-    } catch {
-      if (!isActive()) break;
+    } catch (error) {
+      if (!isActive()) return null;
+      const code = (error as { code?: unknown } | null)?.code;
+      const denied = code === "access_denied" || code === "permission_denied" ||
+        isDeniedReadText(error instanceof Error ? error.message : String(error ?? ""));
+      if (denied) throw new TimelineAccessDeniedError();
       // A failed first page is a read failure, not an empty conversation.
       if (pageIsFirst) return null;
       partial("read_error");
       break;
     }
-    if (!isActive()) break;
+    if (!isActive()) return null;
     if (result.error) {
+      if (isDeniedReadText(result.error)) throw new TimelineAccessDeniedError();
       if (pageIsFirst) return null;
       partial("read_error");
       break;

@@ -193,7 +193,7 @@ test("a conversation read failure is reported, not replaced by a fallback title"
     },
   });
   assert.deepEqual(await regenerateWorkspaceTitle(options), {
-    status: "skipped", reason: "conversation_unavailable", workspaceUpdated: false, sessionUpdated: false, agentId: "a1",
+    status: "error", reason: "read_failed", workspaceUpdated: false, sessionUpdated: false, agentId: "a1",
   });
   assert.equal(generated, 0);
   assert.deepEqual(state.writes, []);
@@ -1045,8 +1045,8 @@ test("an unexpected throw after a workspace write failure keeps the stage actual
       return paseo;
     },
   }));
-  assert.equal(line.reason, "internal_failed");
-  assert.equal(line.stage, "session_write", "where the run actually stopped");
+  assert.equal(line.reason, "workspace_write_failed", "the first write failure stays the reported reason");
+  assert.equal(line.stage, "workspace_write", "the deciding write stage stays with its reason");
   assert.equal(line.agentId, "a1");
   assert.equal("timeoutSource" in line, false);
 });
@@ -1418,4 +1418,324 @@ test("a session-only preview still writes the session when only the workspace ti
   assert.equal(result.sessionUpdated, true);
   assert.deepEqual(state.writes, []);
   assert.deepEqual(state.sessionWrites, ["修复登录问题"]);
+});
+
+
+test("R3: cancellation or restart during write authorization prevents both late writes", async () => {
+  for (const scope of ["both", "workspace", "session"]) {
+    const state = makeState();
+    state.agents = [makeAgent()];
+    let cancelled = false;
+    let checks = 0;
+    const result = await regenerateWorkspaceTitle(optionsFor(makePaseo(state), state, {
+      scope,
+      isAuthorized: async () => {
+        checks += 1;
+        if (checks === 2) {
+          // Suspend at the write authorization, then the engine is disposed.
+          await Promise.resolve();
+          cancelled = true;
+        }
+        return true;
+      },
+      isCancelled: () => cancelled,
+    }));
+    assert.equal(result.status, "error", scope);
+    assert.equal(result.reason, "cancelled", scope);
+    assert.deepEqual(state.writes, [], `${scope}: no workspace write`);
+    assert.deepEqual(state.sessionWrites, [], `${scope}: no session write`);
+  }
+});
+
+test("R3: authorization suspended during close/restart or budget exhaustion prevents late writes", async () => {
+  // #4 is the check immediately before the workspace write and #5 immediately
+  // before the session rename.
+  for (const crossing of [4, 5]) {
+    const state = makeState();
+    state.agents = [makeAgent()];
+    let clock = 1_000_000;
+    let checks = 0;
+    const result = await regenerateWorkspaceTitle(optionsFor(makePaseo(state), state, {
+      scope: "both",
+      now: () => clock,
+      deadlineAt: 1_020_000,
+      isAuthorized: async () => {
+        checks += 1;
+        if (checks === crossing) clock += 30_000;
+        return true;
+      },
+    }));
+    assert.equal(result.status, crossing === 4 ? "error" : "partial", String(crossing));
+    assert.equal(result.reason, "timeout", String(crossing));
+    if (crossing === 4) assert.deepEqual(state.writes, [], "workspace write skipped");
+    else assert.deepEqual(state.writes, ["修复登录问题"], "verified workspace write kept");
+    assert.deepEqual(state.sessionWrites, [], "session write skipped");
+  }
+  // Suspended authorization that returns true after the module was closed:
+  // the post-authorization cancellation re-check stops the write.
+  for (const crossing of [4, 5]) {
+    const state = makeState();
+    state.agents = [makeAgent()];
+    let cancelled = false;
+    let checks = 0;
+    const result = await regenerateWorkspaceTitle(optionsFor(makePaseo(state), state, {
+      scope: "both",
+      isAuthorized: async () => {
+        checks += 1;
+        if (checks === crossing) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          cancelled = true;
+        }
+        return true;
+      },
+      isCancelled: () => cancelled,
+    }));
+    assert.equal(result.reason, "cancelled", String(crossing));
+    if (crossing === 4) assert.deepEqual(state.writes, [], "no workspace write after cancel");
+    else assert.deepEqual(state.writes, ["修复登录问题"], "earlier verified workspace write kept");
+    assert.deepEqual(state.sessionWrites, [], "no session write after cancel");
+  }
+});
+
+test("R4: background read exceptions are read_failed, and a session refresh failure after workspace write is partial", async () => {
+  const makePaseoWith = (state, patch) => {
+    const base = makePaseo(state);
+    const originalWorkspaceRef = base.workspaces.ref;
+    const originalAgentRef = base.agents.ref;
+    return Object.assign({}, base, patch({ base, originalWorkspaceRef, originalAgentRef }));
+  };
+  const state1 = makeState();
+  state1.agents = [makeAgent()];
+  const initialThrow = await regenerateWorkspaceTitle(optionsFor(makePaseoWith(state1, ({ base, originalWorkspaceRef }) => ({
+    workspaces: { ref: (id) => ({ ...originalWorkspaceRef(id), refresh: async () => { throw new Error("range-secret"); } }) },
+  })), state1, { previewOnly: true }));
+  assert.equal(initialThrow.status, "error");
+  assert.equal(initialThrow.reason, "read_failed");
+  assert.equal(JSON.stringify(initialThrow).includes("range-secret"), false);
+
+  const state2 = makeState();
+  state2.agents = [makeAgent()];
+  let agentRefreshes = 0;
+  const sessionThrow = await regenerateWorkspaceTitle(optionsFor(makePaseoWith(state2, ({ base, originalAgentRef }) => ({
+    agents: { ref: (id) => ({ ...originalAgentRef(id), refresh: async () => { agentRefreshes += 1; if (agentRefreshes >= 2) throw new Error("session secret"); return { agent: { ...state2.agents[0] } }; } }) },
+  })), state2, { scope: "both" }));
+  assert.equal(sessionThrow.status, "partial", JSON.stringify(sessionThrow));
+  assert.equal(sessionThrow.reason, "session_read_failed");
+  assert.equal(sessionThrow.workspaceUpdated, true);
+  assert.equal(sessionThrow.sessionUpdated, false);
+  assert.deepEqual(state2.writes, ["修复登录问题"]);
+});
+
+test("R5: first authorization denial or throw releases the workspace claim so a retry works", async () => {
+  for (const mode of ["denied", "throw"]) {
+    const state = makeState();
+    state.agents = [makeAgent()];
+    const claims = new Set();
+    let first = true;
+    const options = optionsFor(makePaseo(state), state, {
+      claims,
+      scope: "workspace",
+      isAuthorized: async () => {
+        if (!first) return true;
+        first = false;
+        if (mode === "denied") return false;
+        throw new Error("authorization exploded");
+      },
+    });
+    const denied = await regenerateWorkspaceTitle(options);
+    assert.equal(denied.status, "error", mode);
+    assert.equal(denied.reason, mode === "denied" ? "permission_denied" : "internal_failed", mode);
+    assert.equal(claims.size, 0, `${mode}: claim released`);
+    const retry = await regenerateWorkspaceTitle(options);
+    assert.equal(retry.status, "done", mode);
+    assert.equal(claims.size, 0, `${mode}: retry releases claim`);
+  }
+});
+
+test("R7: generation keeps a manual workspace rename made during the final authorization wait", async () => {
+  const state = makeState();
+  state.agents = [makeAgent()];
+  let checks = 0;
+  const result = await regenerateWorkspaceTitle(optionsFor(makePaseo(state), state, {
+    scope: "workspace",
+    isAuthorized: async () => {
+      checks += 1;
+      if (checks === 4) {
+        state.workspace.title = "授权期间手动改的工作区";
+        return { ok: true, snapshot: { workspace: { ...state.workspace } } };
+      }
+      return true;
+    },
+  }));
+  assert.equal(result.status, "skipped", JSON.stringify(result));
+  assert.equal(result.reason, "manual_change");
+  assert.equal(result.workspaceUpdated, false);
+  assert.deepEqual(state.writes, []);
+  assert.equal(state.workspace.title, "授权期间手动改的工作区");
+});
+
+test("R7: generation keeps a manual session rename made during the final authorization wait", async () => {
+  const state = makeState();
+  state.agents = [makeAgent()];
+  let checks = 0;
+  const result = await regenerateWorkspaceTitle(optionsFor(makePaseo(state), state, {
+    scope: "session",
+    isAuthorized: async () => {
+      checks += 1;
+      if (checks === 4) {
+        state.agents[0].title = "授权期间手动改的会话";
+        return { ok: true, snapshot: { agent: { agent: { ...state.agents[0] } } } };
+      }
+      return true;
+    },
+  }));
+  assert.equal(result.status, "skipped", JSON.stringify(result));
+  assert.equal(result.reason, "session_manual_change");
+  assert.equal(result.sessionUpdated, false);
+  assert.deepEqual(state.sessionWrites, []);
+  assert.equal(state.agents[0].title, "授权期间手动改的会话");
+});
+
+test("R7: generation keeps its verified workspace write when the session changes during the session authorization wait", async () => {
+  const state = makeState();
+  state.agents = [makeAgent()];
+  let checks = 0;
+  const result = await regenerateWorkspaceTitle(optionsFor(makePaseo(state), state, {
+    scope: "both",
+    isAuthorized: async () => {
+      checks += 1;
+      if (checks === 5) {
+        state.agents[0].title = "授权期间手动改的会话";
+        return {
+          ok: true,
+          snapshot: {
+            workspace: { ...state.workspace },
+            agent: { agent: { ...state.agents[0] } },
+          },
+        };
+      }
+      return true;
+    },
+  }));
+  assert.equal(result.status, "partial", JSON.stringify(result));
+  assert.equal(result.reason, "session_manual_change");
+  assert.equal(result.workspaceUpdated, true);
+  assert.equal(result.sessionUpdated, false);
+  assert.deepEqual(state.writes, ["修复登录问题"]);
+  assert.deepEqual(state.sessionWrites, []);
+  assert.equal(state.workspace.title, "修复登录问题");
+  assert.equal(state.agents[0].title, "授权期间手动改的会话");
+});
+
+function previewForApply(scope) {
+  return {
+    workspaceId: "w1",
+    agentId: "a1",
+    scope,
+    workspaceOriginal: scope === "session" ? null : "Extend workspace usage plugin",
+    sessionOriginal: scope === "workspace" ? null : "Extend workspace usage plugin",
+    proposed: "修复登录问题",
+    maxChars: 40,
+  };
+}
+
+test("R7: explicit apply keeps a manual workspace rename made during the final authorization wait", async () => {
+  const state = makeState();
+  state.agents = [makeAgent()];
+  let checks = 0;
+  const result = await applyTitlePreview({
+    paseo: makePaseo(state),
+    settings: settingsSchema.parse({}),
+    preview: previewForApply("workspace"),
+    title: "修复登录问题",
+    claims: new Set(),
+    agentClaims: new Set(),
+    renameSession: async () => ({ ok: true }),
+    isAuthorized: async () => {
+      checks += 1;
+      if (checks === 2) {
+        state.workspace.title = "应用授权期间手动改的工作区";
+        return { ok: true, snapshot: { workspace: { ...state.workspace } } };
+      }
+      return true;
+    },
+  });
+  assert.equal(result.status, "skipped", JSON.stringify(result));
+  assert.equal(result.reason, "manual_change");
+  assert.equal(result.workspaceUpdated, false);
+  assert.deepEqual(state.writes, []);
+  assert.equal(state.workspace.title, "应用授权期间手动改的工作区");
+});
+
+test("R7: explicit apply keeps a manual session rename made during the final authorization wait", async () => {
+  const state = makeState();
+  state.agents = [makeAgent()];
+  let checks = 0;
+  const result = await applyTitlePreview({
+    paseo: makePaseo(state),
+    settings: settingsSchema.parse({}),
+    preview: previewForApply("session"),
+    title: "修复登录问题",
+    claims: new Set(),
+    agentClaims: new Set(),
+    renameSession: async (agentId, title) => {
+      state.sessionWrites.push(title);
+      state.agents.find((entry) => entry.id === agentId).title = title;
+      return { ok: true };
+    },
+    isAuthorized: async () => {
+      checks += 1;
+      if (checks === 2) {
+        state.agents[0].title = "应用授权期间手动改的会话";
+        return { ok: true, snapshot: { agent: { agent: { ...state.agents[0] } } } };
+      }
+      return true;
+    },
+  });
+  assert.equal(result.status, "skipped", JSON.stringify(result));
+  assert.equal(result.reason, "session_manual_change");
+  assert.equal(result.sessionUpdated, false);
+  assert.deepEqual(state.sessionWrites, []);
+  assert.equal(state.agents[0].title, "应用授权期间手动改的会话");
+});
+
+test("R7: explicit apply keeps its verified workspace write when the session changes during the session authorization wait", async () => {
+  const state = makeState();
+  state.agents = [makeAgent()];
+  let checks = 0;
+  const result = await applyTitlePreview({
+    paseo: makePaseo(state),
+    settings: settingsSchema.parse({}),
+    preview: previewForApply("both"),
+    title: "修复登录问题",
+    claims: new Set(),
+    agentClaims: new Set(),
+    renameSession: async (agentId, title) => {
+      state.sessionWrites.push(title);
+      state.agents.find((entry) => entry.id === agentId).title = title;
+      return { ok: true };
+    },
+    isAuthorized: async () => {
+      checks += 1;
+      if (checks === 3) {
+        state.agents[0].title = "应用授权期间手动改的会话";
+        return {
+          ok: true,
+          snapshot: {
+            workspace: { ...state.workspace },
+            agent: { agent: { ...state.agents[0] } },
+          },
+        };
+      }
+      return true;
+    },
+  });
+  assert.equal(result.status, "partial", JSON.stringify(result));
+  assert.equal(result.reason, "session_manual_change");
+  assert.equal(result.workspaceUpdated, true);
+  assert.equal(result.sessionUpdated, false);
+  assert.deepEqual(state.writes, ["修复登录问题"]);
+  assert.deepEqual(state.sessionWrites, []);
+  assert.equal(state.workspace.title, "修复登录问题");
+  assert.equal(state.agents[0].title, "应用授权期间手动改的会话");
 });
