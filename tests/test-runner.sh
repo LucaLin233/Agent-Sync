@@ -193,7 +193,7 @@ check('select：真实登记入口在 runner 内各执行一次',
 check('select：普通未映射正文只 smoke',P.select(['README.md'])==[['smoke']])
 check('select：插件源码只命中本插件',P.select(['tools/paseo-agent-setup/server/config.ts'])==[['smoke'],['case','test-paseo-agent-setup.sh']] and P.select(['tools/paseo-tools/client/web.ts'])==[['smoke'],['case','test-paseo-tools.sh']])
 check('select：共享插件入口辅助命中两个插件',P.select(['tests/paseo-plugin-entry.sh'])==[['smoke'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh']])
-check('select：插件 README、平台说明与运行端专题文档只 smoke',all(P.select([p])==[['smoke']] for p in ('tools/paseo-agent-setup/README.md','tools/paseo-tools/README.md','platforms/paseo/README.md','skills/luca-agent/references/runtime-host.md','skills/luca-agent/references/runtime-codex.md','skills/luca-agent/references/runtime-claude.md','skills/luca-agent/references/runtime-paseo.md')))
+check('select：插件 README、平台说明与未列入行为场景的运行端文档只 smoke',all(P.select([p])==[['smoke']] for p in ('tools/paseo-agent-setup/README.md','tools/paseo-tools/README.md','platforms/paseo/README.md','skills/luca-agent/references/runtime-claude.md')))
 check('select：目录适配器只命中 catalog，不误触 host',P.select(['platforms/paseo/codex-catalog/catalog-server.mjs'])==[['smoke'],['case','catalog-server.mjs']])
 check('select：根 prompt 只命中安装器',P.select(['prompt/OTHER.md'])==[['smoke'],['case','test-link-install.py']])
 check('select：DISPATCH 命中 Profile 渲染和安装器测试',P.select(['prompt/DISPATCH.md'])==[['smoke'],['case','test-link-install.py']])
@@ -212,6 +212,17 @@ check('select：环境预检工具或测试命中 preflight',
 check('select：归档备份预检工具或测试命中 backup-archive',
       P.select(['tools/check-backup-archive.py'])==[['smoke'],['case','test-check-backup-archive.py']]
       and P.select(['tests/test-check-backup-archive.py'])==[['smoke'],['case','test-check-backup-archive.py']])
+check('select：行为评测工具或场景命中 behavior',
+      P.select(['tools/eval-behavior.py'])==[['smoke'],['case','eval-behavior.py']]
+      and P.select(['tests/behavior-eval/scenarios.json'])==[['smoke'],['case','eval-behavior.py']])
+# scenarios.json 的 reads 直接依赖规则文件：逐路径核须命中 behavior（从场景现读，不抄清单）。
+import json as _json
+_scen=_json.loads((ROOT/'tests/behavior-eval/scenarios.json').read_text(encoding='utf-8'))
+_deps=sorted({v['path'] for v in _scen['reads'].values()})
+check('select：行为场景 reads 直接依赖的规则路径全部命中 behavior',
+      bool(_deps) and all(['case','eval-behavior.py'] in P.select([p]) for p in _deps),
+      str([(p,P.select([p])) for p in _deps if ['case','eval-behavior.py'] not in P.select([p])]))
+
 check('select：安装器与插件测试分别命中实际入口',
       P.select(['tools/link-install.py'])==[['smoke'],['case','test-link-install.py']]
       and P.select(['tools/paseo-agent-setup/test/plugin.test.mjs'])==[['smoke'],['case','test-paseo-agent-setup.sh']])
@@ -291,7 +302,7 @@ g('checkout','-q','-b','feat',C1);(R2/'skills/luca-core/references').mkdir(paren
 (R2/'skills/luca-core/references/review.md').write_text('f\n');C3=cm('c3')
 g('checkout','-q','main');g('merge','-q','--no-ff','-m','m','feat');MM=g('rev-parse','HEAD')
 r=ci('pull_request',BASE_SHA=C2,HEAD_SHA=C3,MERGE_SHA=MM)
-check('CI：PR 测 B→M，base 前进不算 PR 变化',r.returncode==0 and plan(r)=='[["smoke"], ["group", "identity"]]' and 'identity' in (R2/'selected.json').read_text(),r.stdout[-300:]+r.stderr[-300:])
+check('CI：PR 测 B→M，base 前进不算 PR 变化',r.returncode==0 and plan(r)=='[["smoke"], ["case", "eval-behavior.py"], ["group", "identity"]]' and 'identity' in (R2/'selected.json').read_text(),r.stdout[-300:]+r.stderr[-300:])
 g('checkout','-q','-b','feat2',C1);(R2/'tools').mkdir(exist_ok=True);(R2/'tools/minis-verify.py').write_text('v\n');cm('d1')
 (R2/'skills/luca-agent/references').mkdir(parents=True,exist_ok=True);(R2/'skills/luca-agent/references/minis.md').write_text('m\n');D2=cm('d2')
 r=ci('push',BEFORE_SHA=C1,AFTER_SHA=D2)

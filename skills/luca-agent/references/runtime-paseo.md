@@ -11,7 +11,7 @@
 <!-- BEGIN paseo-dispatch -->
 ## 派发通道
 
-先按 `luca-core` 核分工、授权与独审资格，完整读 `references/runtime-paseo.md`〔分支 paseo-startup〕及 `references/runtime-paseo.md`〔分支 paseo-evidence〕。仅总控调度派发，子会话不转派。用目标 daemon 可核的真实父子关系确认来源。权限与指令来源无法核实就停派。审批按该 daemon 原请求处理，不采信转述。跨宿主逐项核 serverId 支持，不用本机结果代替。
+先按 `luca-core` 核分工、授权与独审资格，完整读 `references/runtime-paseo.md`〔分支 paseo-startup〕及 同文件〔分支 paseo-evidence〕。仅总控调度派发，子会话不转派。用目标 daemon 可核的真实父子关系确认来源。权限与指令来源无法核实就停派。审批按该 daemon 原请求处理，不采信转述。跨宿主逐项核 serverId 支持，不用本机结果代替。
 
 1. 从父活线程 provider 取 codex- 或 claude- 后的网关，按网关加连字符与 dispatch、implement 或 review 在 list_profiles 唯一匹配 ID。显示名分别用总控调度、任务执行、独立审查。核 list_providers 父子均启用可用，同网关，跨网关仅限用户明确指定且材料与接收范围均获准。不得按显示名或 notes 兜底。
 2. 按实际目录、默认值和继承核目标模型、思考档、模式、沙箱、审批和选项。跨 provider 显式传已核默认模式，官方无模式才省略。无法核清或权限扩大就停。Claude 角色另读 `references/runtime-claude.md`〔分支 claude-install〕及其运行端前置。核授权工作区与版本，候选保持唯一写者。定位或创建工作区读 `references/runtime-paseo.md`〔分支 paseo-workspace〕，预计大上下文读 `references/runtime-paseo.md`〔分支 paseo-long〕。

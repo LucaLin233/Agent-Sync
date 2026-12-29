@@ -20,6 +20,7 @@
 #   Paseo 环境预检工具或测试 → preflight
 #   归档备份预检工具或测试 → backup-archive
 #   结构守卫或边登记 → gate
+#   行为评测判定器、场景及所依赖规则 → behavior
 #   正文契约测试与实现直测 → body
 #   Surge 包内文件、登记或包态测试 → surge 包态
 #   Surge 脚本或脚本测试 → surge 脚本
@@ -82,6 +83,7 @@ test-paseo-agent-setup.sh|plugin-agent-setup|sh tests/test-paseo-agent-setup.sh|
 plugin-deps.py|plugin-deps|python3 -B tests/plugin-deps.py --self-test|0
 test-paseo-tools.sh|plugin-tools|sh tests/test-paseo-tools.sh|0
 catalog-server.mjs|catalog|node --test platforms/paseo/codex-catalog/test/*.test.mjs|0
+eval-behavior.py|behavior|python3 -B tools/eval-behavior.py --self-test|1
 '
 
 mode=${1:-smoke}
