@@ -1207,28 +1207,27 @@ test("disposing while the first naming-material read is blocked issues no tail r
 });
 
 
-/** Adds a second session in the same workspace whose timeline resets. */
-function addLaterResetSession(paseo, state, laterAgent, laterTimeline) {
+/** Adds later sessions in the same workspace; the first keeps the original fixture shape. */
+function addLaterResetSession(paseo, state, laterAgent, laterTimeline, extraSessions = []) {
+  const sessions = [{ agent: laterAgent, timeline: laterTimeline }, ...extraSessions];
   const originalRef = paseo.agents.ref;
   paseo.agents.list = async () => ({
-    entries: [
-      { agent: { ...state.agent } },
-      { agent: { ...laterAgent } },
-    ],
+    entries: [{ agent: { ...state.agent } }, ...sessions.map(({ agent }) => ({ agent }))],
     pageInfo: { hasMore: false },
   });
   paseo.agents.ref = (id) => {
-    if (id !== laterAgent.id) return originalRef(id);
+    const session = sessions.find((entry) => entry.agent.id === id);
+    if (!session) return originalRef(id);
     return {
-      refresh: async () => ({ agent: { ...laterAgent } }),
-      timeline: laterTimeline,
+      refresh: async () => ({ agent: { ...session.agent } }),
+      timeline: session.timeline,
     };
   };
 }
 
-function laterSessionAgent() {
+function laterSessionAgent(id = "a2", lastUserMessageAt = "2026-11-24T00:01:00.000Z") {
   return {
-    id: "a2",
+    id,
     workspaceId: "w1",
     title: "后续会话",
     background: false,
@@ -1236,36 +1235,39 @@ function laterSessionAgent() {
     labels: {},
     metadata: {},
     archivedAt: null,
-    lastUserMessageAt: "2026-11-24T00:01:00.000Z",
-    createdAt: "2026-11-24T00:01:00.000Z",
-    updatedAt: "2026-11-24T00:01:00.000Z",
+    lastUserMessageAt,
+    createdAt: lastUserMessageAt,
+    updatedAt: lastUserMessageAt,
   };
 }
 
-function resetTimeline() {
+function resetTimeline({ question = "新会话首条", at = "2026-11-24T00:01:00.000Z", reset = true, fail = false } = {}) {
   return {
-    refetch: async () => ({
-      direction: "after",
-      projection: "projected",
-      hasOlder: false,
-      hasNewer: false,
-      startCursor: { epoch: "e1", seq: 1 },
-      endCursor: { epoch: "e1", seq: 1 },
-      entries: [{
-        provider: "codex",
-        item: { type: "user_message", text: "新会话首条", turnId: "t2" },
-        turnId: "t2",
-        timestamp: "2026-11-24T00:01:00.000Z",
-        seqStart: 1,
-        seqEnd: 1,
-        sourceSeqRanges: [],
-        collapsed: [],
-      }],
-      reset: true,
-      staleCursor: true,
-      gap: false,
-      error: null,
-    }),
+    refetch: async () => {
+      if (fail) throw new Error("synthetic timeline failure");
+      return {
+        direction: "after",
+        projection: "projected",
+        hasOlder: false,
+        hasNewer: false,
+        startCursor: { epoch: "e1", seq: 1 },
+        endCursor: { epoch: "e1", seq: 1 },
+        entries: [{
+          provider: "codex",
+          item: { type: "user_message", text: question, turnId: "t2" },
+          turnId: "t2",
+          timestamp: at,
+          seqStart: 1,
+          seqEnd: 1,
+          sourceSeqRanges: [],
+          collapsed: [],
+        }],
+        reset,
+        staleCursor: reset,
+        gap: false,
+        error: null,
+      };
+    },
   };
 }
 
@@ -1583,5 +1585,100 @@ test("session selection reads all agent pages", async () => {
       { includeBackground: true, page: { limit: 200 } },
       { includeBackground: true, page: { limit: 200, cursor: "ac1" } },
     ]);
+  });
+});
+
+
+const CURRENT_PROMPT = { text: FIRST_PROMPT, turnId: "t1", at: "2026-11-24T00:00:00.000Z" };
+
+async function pendingHarness(root) {
+  const result = await harness(root, {
+    seedState: { workspaces: { w1: { status: "pending", at: "2026-11-24T00:00:00.000Z" } } },
+  });
+  const { state } = result;
+  state.workspace.title = FIRST_PROMPT;
+  state.agent.title = FIRST_PROMPT;
+  state.turns = [{ id: "t1", question: FIRST_PROMPT, answer: "Codex 客户端与 daemon 之间保持 WebSocket 长连接。" }];
+  state.modelAnswers = ["排查工作区连接方式"];
+  return result;
+}
+
+function readableTimeline(question, at) {
+  return resetTimeline({ reset: false, question, at });
+}
+
+test("a rejected candidate timeline is skipped and the earliest remaining task names the workspace", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await pendingHarness(root);
+    state.workspace.title = "最早的真实首任务";
+    state.modelAnswers = ["最早的真实首任务"];
+    addLaterResetSession(paseo, state,
+      laterSessionAgent("a2", "2026-11-24T00:02:00.000Z"), resetTimeline({ fail: true }),
+      [{ agent: laterSessionAgent("a3", "2026-11-23T23:59:00.000Z"), timeline: readableTimeline("最早的真实首任务", "2026-11-23T23:59:00.000Z") }]);
+
+    await engine.onTurnBefore("a1", "t1", paseo);
+
+    assert.equal(state.modelPrompts.length, 1, "workspace naming runs after a candidate read rejects");
+    assert.deepEqual(state.workspaceWrites, ["工作区 · 最早的真实首任务"], "the earliest readable candidate won");
+  });
+});
+
+test("normal candidate reads keep ordering and a list failure is not swallowed", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await pendingHarness(root);
+    state.workspace.title = "最早的真实首任务";
+    state.modelAnswers = ["最早的真实首任务"];
+    addLaterResetSession(paseo, state,
+      laterSessionAgent("a2", "2026-11-24T00:02:00.000Z"), readableTimeline("较晚的真实首任务", "2026-11-24T00:02:00.000Z"),
+      [{ agent: laterSessionAgent("a3", "2026-11-23T23:59:00.000Z"), timeline: readableTimeline("最早的真实首任务", "2026-11-23T23:59:00.000Z") }]);
+
+    await engine.onTurnBefore("a1", "t1", paseo);
+    assert.deepEqual(state.workspaceWrites, ["工作区 · 最早的真实首任务"]);
+
+    paseo.agents.list = async () => { throw new Error("synthetic list failure"); };
+    await assert.rejects(engine.pickWorkspaceFirstTask(paseo, "w1", "a1", CURRENT_PROMPT), /synthetic list failure/);
+  });
+});
+
+test("when every other candidate read rejects the current session still names and no-candidate stays null", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await pendingHarness(root);
+    addLaterResetSession(paseo, state,
+      laterSessionAgent("a2", "2026-11-24T00:02:00.000Z"), resetTimeline({ fail: true }),
+      [{ agent: laterSessionAgent("a3", "2026-11-24T00:03:00.000Z"), timeline: resetTimeline({ fail: true }) }]);
+
+    await engine.onTurnBefore("a1", "t1", paseo);
+    assert.equal(state.modelPrompts.length, 1, "the current session still names the workspace");
+    assert.deepEqual(state.workspaceWrites, ["排查工作区连接方式"]);
+
+    paseo.agents.list = async () => ({
+      entries: [
+        { agent: laterSessionAgent("a2", "2026-11-24T00:02:00.000Z") },
+        { agent: laterSessionAgent("a3", "2026-11-24T00:03:00.000Z") },
+      ],
+      pageInfo: { hasMore: false },
+    });
+    assert.equal(await engine.pickWorkspaceFirstTask(paseo, "w1", "a1", CURRENT_PROMPT), null);
+  });
+});
+
+test("disposing during a rejected candidate read stops before the next real candidate", async () => {
+  await withSandbox(async (root) => {
+    const { engine, state, paseo } = await pendingHarness(root);
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let successorReads = 0;
+    const successor = readableTimeline("后继候选", "2026-11-24T00:03:00.000Z");
+    addLaterResetSession(paseo, state,
+      laterSessionAgent("a2", "2026-11-24T00:02:00.000Z"),
+      { refetch: async () => { entered.resolve(); await release.promise; throw new Error("failure after dispose"); } },
+      [{ agent: laterSessionAgent("a3", "2026-11-24T00:03:00.000Z"), timeline: { refetch: async (...args) => { successorReads += 1; return successor.refetch(...args); } } }]);
+
+    const pending = engine.pickWorkspaceFirstTask(paseo, "w1", "a1", CURRENT_PROMPT);
+    await entered.promise;
+    await engine.dispose();
+    release.resolve();
+    assert.equal(await pending, null);
+    assert.equal(successorReads, 0, "the real successor candidate is not read after dispose");
   });
 });

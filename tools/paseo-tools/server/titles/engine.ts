@@ -1601,7 +1601,7 @@ export class ChineseTitlesEngine {
         continue;
       }
       if (!candidate.lastUserMessageAt) continue;
-      const first = await this.readFirstPrompt(paseo, candidate.id);
+      const first = await this.readFirstPrompt(paseo, candidate.id).catch(() => null);
       // A switch-off stops the scan; an unreadable candidate (for example a
       // reset timeline) is skipped so it cannot hide the real first task.
       if (this.disposed) return null;
