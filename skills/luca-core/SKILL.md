@@ -19,7 +19,7 @@ description: 专业任务的授权、安全、执行与恢复。按动作加载�
 同轮可并取已知的必读分支。
 已知路径直接按名取段，勿列目录或检索标记。按文件换括号内名单。
 ```sh
-awk '/^<!-- BEGIN (delegation|assignment) -->$/{p=1} p; /^<!-- END /{p=0}' references/review.md
+awk '/^<!--[ ]BEGIN (delegation|assignment) -->$/{p=1} p; /^<!--[ ]END /{p=0}' references/review.md
 ```
 按完整分支名选段，核起止唯一、正文齐全，勿整读分支文件。无凭据 Git 也属辅助进程，启动前完整读 `references/execution.md`〔分支 test-production〕。
 
