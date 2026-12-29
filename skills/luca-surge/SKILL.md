@@ -30,9 +30,9 @@ description: Surge 配置、模块、脚本、网络诊断、Controller 与 HTTP
 
 ## 5. CLI
 
-本桥为 scripts/surge_cli.py。涉及传输、认证或 --check 先完整读 `references/command-reference.md`〔分支 controller-cli〕。使用本包的 CLI、HTTP API 或 policy-descriptor 助手，或判读、整理、分享其输出前，完整读 `references/command-reference.md`〔分支 output-safety〕。优先 --raw，输出已由客户端脱敏。
+本桥为 scripts/surge_cli.py。涉及传输、认证或 --check 先完整读 `references/command-reference.md`〔分支 controller-cli〕。使用本包的 CLI、HTTP API 或 policy-descriptor 助手，或判读、整理、分享其输出前，完整读 同文件〔分支 output-safety〕。优先 --raw，输出已由客户端脱敏。
 
-判断命令方案、选择命令、查语法、key-path 或响应字段时，先完整读 `references/command-reference.md`〔分支 command-reference〕，再按目录完整读命中分支。路由、DNS、临时规则及清理、多帧、性能、Tailscale 或 WireGuard 读 `references/command-reference.md`〔分支 diagnostics〕。CoreDevice/RSD、RemotePairing 或同机回环另读 `references/command-reference.md`〔分支 diagnostics-coredevice〕及前置。Mac 插件开发或配置读 `references/plugin-authoring.md`。
+判断命令方案、选择命令、查语法、key-path 或响应字段时，先完整读 `references/command-reference.md`〔分支 command-reference〕，再按目录完整读命中分支。路由、DNS、临时规则及清理、多帧、性能、Tailscale 或 WireGuard 读 同文件〔分支 diagnostics〕。CoreDevice/RSD、RemotePairing 或同机回环另读 同文件〔分支 diagnostics-coredevice〕及前置。Mac 插件开发或配置读 `references/plugin-authoring.md`。
 
 ## 6. HTTP API
 

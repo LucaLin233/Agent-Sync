@@ -7,6 +7,8 @@ import json
 import os
 import re
 import sys
+from collections import namedtuple
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,248 +18,274 @@ RESOURCE_RE = re.compile(r'`((?:luca-[a-z0-9-]+/)?references/[A-Za-z0-9_./-]+)`'
 CROSS_RESOURCE_RE = re.compile(r'luca-[a-z0-9-]+/references/[A-Za-z0-9_./-]+\Z')
 REGISTRY = 'tools/sync-targets.json'
 HOST_ENDS = ('codex','paseo')
-# 「必须加载」的入口义务：正文只写动词，被改成条件加载时无法自证，故保留原有必需加载行。
-REQUIRED_LOADS = (('subagents/minis-general-fallback.md', 'luca-core'),
-                  ('prompt/DISPATCH.md', 'luca-core'),
-                  ('prompt/DISPATCH.md', 'luca-agent'),
-                  ('subagents/IMPLEMENT.md', 'luca-core'),
-                  ('subagents/REVIEW.md', 'luca-core'),
-                  ('skills/luca-core/SKILL.md', 'luca-agent'),
-                  ('skills/luca-core/SKILL.md', 'luca-work'),
-                  ('skills/luca-core/SKILL.md', 'luca-surge'),
-                  ('skills/luca-core/SKILL.md', 'references/review.md'),
-                  ('skills/luca-core/references/execution.md', 'luca-core'),
-                  ('skills/luca-core/references/code-review.md', 'luca-work'),
-                  ('skills/luca-core/references/review.md', 'luca-agent'),
-                  ('skills/luca-work/SKILL.md', 'luca-core'),
-                  ('skills/luca-work/SKILL.md', 'luca-agent'),
-                  ('skills/luca-surge/SKILL.md', 'luca-core'),
-                  ('skills/luca-agent/SKILL.md', 'luca-core'))
-# 必读入口：分支触发、端判定与合用指针按原句片段核对，漏掉、改为可选或
-# 改写判定时报必需加载降级；措辞有意改动时同步更新这里。
-REQUIRED_READS = (
-    ('skills/luca-core/SKILL.md',
-     '专业任务或操作前完整读本入口。行动、建议或判断前按实际动作取并集，范围变化重判。跨包先完整加载对应技能入口'),
-    ('skills/luca-core/SKILL.md',
-     '操作、方案或判断前完整读 `references/execution.md`〔分支 execution〕和 `references/execution.md`〔分支 safety〕'),
-    ('skills/luca-core/SKILL.md',
-     '规划、派发、执行或验收写入、清理及间接落盘前，另完整读 `references/execution.md`〔分支 writing-safety〕'),
-    ('skills/luca-core/SKILL.md',
-     '任务专用目录处置、清理或仓库收尾清理读 `references/execution.md`〔分支 task-dir-cleanup〕，普通只读查询免读。'),
-    ('skills/luca-core/SKILL.md',
-     '执行任何仓库命令（包括只读）前另完整读 `references/execution.md`〔分支 repo-command〕，普通无仓库查询不读。'),
-    ('skills/luca-core/SKILL.md',
-     '涉及运行端机制、环境准入、文件编辑、实际派发、受派、正式审查、规则制稿、写入或访问本地环境、配置、服务、私有数据前，先完整加载 `luca-agent` 的入口和当前端资源。'),
-    ('skills/luca-core/SKILL.md',
-     '运行端、平台管理、画板、记忆，以及规则、技能、提示词或角色的编写、审查、同步与发布前，先完整加载 `luca-agent` 入口。'),
-    ('skills/luca-core/SKILL.md',
-     '分批推进、交接、压缩后或中断恢复前完整读 `references/handoff.md`'),
-    ('skills/luca-core/SKILL.md',
-     '归属不清、派发、受派或正式独立判断前先完整读取 `references/review.md`〔分支 delegation〕'),
-    ('skills/luca-core/SKILL.md',
-     '受派方另完整读取 `references/review.md`〔分支 assignment〕'),
-    ('skills/luca-core/SKILL.md',
-     '负责人在组织或跟进实际派发前另完整读取 `references/review.md`〔分支 delegation-lead〕，仅判定任务归属不因此加载负责人分支'),
-    ('skills/luca-core/SKILL.md',
-     '普通任务自验。高风险任务、用户或领域明确要求独审的任务、重要规则行为变化（包括授权、安全、派发、加载、恢复）必须独审'),
-    ('skills/luca-core/SKILL.md',
-     '触发独审或正式审查时完整读 `references/review.md`〔分支 review〕'),
-    ('skills/luca-core/SKILL.md',
-     '写 Git 提交前另完整读取 `references/review.md`〔分支 git-signing〕'),
-    ('skills/luca-core/SKILL.md',
-     '编码、写作、翻译、i18n、WordPress、Linux、Shell、网络、运维、部署、执行环境、GitHub、CI 和 CCHP，先完整加载 `luca-work`。仅借 Shell 作固定只读查询不触发 Shell 专题。批量替换、跨机、共享或同步路径的覆盖与删除先完整加载 `luca-work`，按 `luca-work/references/service-runtime.md`〔分支 remote-files-backup〕核挂载、同步方向、删除传播和恢复'),
-    ('skills/luca-core/SKILL.md',
-     'Surge 任务先完整加载 `luca-surge`，涉及脚本或运维合读 `luca-work`'),
-    ('skills/luca-core/SKILL.md',
-     '检索前或外部事实缺证影响结论时，完整读 `references/retrieval.md`'),
-    ('skills/luca-core/references/execution.md',
-     'CCHP 一次性 `--secret-out` 先完整加载 `luca-work`，按 `luca-work/references/cchp.md`〔分支 cchp-common〕〈安全与认证〉核认证规则。'),
-    ('skills/luca-core/references/execution.md',
-     '涉及页面布局、视觉层级或主要交互时，先完整读取 `references/execution.md`〔分支 page〕。'),
-    ('skills/luca-core/references/review.md',
-     '规则任务先完整加载 `luca-agent`。代码审查完整读 `references/code-review.md`，仅核 CI 读其〈代码双轴与 CI〉'),
-    ('skills/luca-core/references/review.md',
-     '负责人先完整读取 `references/review.md`〔分支 delegation〕。'),
-    ('skills/luca-core/references/review.md',
-     '计轮、进展与停路按〔分支 delegation〕〈受派停查〉'),
-    ('skills/luca-core/references/code-review.md',
-     '先读 `references/review.md`〔分支 review〕，按 `luca-work` 入口加载代码与相关领域规则。'),
-    ('skills/luca-agent/SKILL.md',
-     '先完整加载 `luca-core`。以下按实际动作合读，管理目标与当前运行端分开核实。'),
-    ('skills/luca-agent/SKILL.md',
-     'Minis App 启动且当次可用 App 注入的会话目录或 minis-*、apple-* 通道，读 `references/runtime-minis.md`'),
-    ('skills/luca-agent/SKILL.md',
-     '配置、运行时和编辑另读 `references/minis.md`〔分支 minis〕'),
-    ('skills/luca-agent/SKILL.md',
-     '宿主读 `references/runtime-host.md`〔分支 host〕，Codex CLI 加 `references/runtime-codex.md`〔分支 codex〕，Claude Code 加 `references/runtime-claude.md`〔分支 claude〕'),
-    ('skills/luca-agent/SKILL.md',
-     '安装、迁移、技能发现或加载核验另读对应 `references/runtime-codex.md`〔分支 codex-install〕或 `references/runtime-claude.md`〔分支 claude-install〕'),
-    ('skills/luca-agent/SKILL.md',
-     'Paseo 安装、迁移、角色来源、私人追加或鉴权读 `references/runtime-paseo.md`〔分支 paseo-startup〕'),
-    ('skills/luca-agent/SKILL.md',
-     '派发、跟进、审批和角色验收读 `references/runtime-paseo.md`〔分支 paseo-dispatch〕'),
-    ('skills/luca-agent/SKILL.md',
-     '主会话恢复读 `references/runtime-paseo.md`〔分支 paseo-resume〕'),
-    ('skills/luca-agent/SKILL.md',
-     '管理查询、配置、工作区操作及画板交付或迭代读 `references/runtime-paseo.md`〔分支 paseo-operations〕，观测台另读 `references/runtime-paseo.md`〔分支 paseo-observatory〕'),
-    ('skills/luca-agent/SKILL.md',
-     '记忆操作、用户要求记住或因纠正、故障、可复用发现需查用经验时读 `references/memory-common.md`〔分支 memory-common〕'),
-    ('skills/luca-agent/SKILL.md',
-     '改写、巡检或同步受管提示词、角色、技能和包内资源，维护规则仓库或其测试时读 `references/sync.md`〔分支 sync〕，再按动作补齐分支'),
-    ('skills/luca-agent/references/sync.md',
-     '私人正文、字段值、副本及私有定位不得进仓库、稿件、报告、派单、日志或公开记录'),
-    ('skills/luca-agent/references/sync.md',
-     '规则增改、退役、恢复、仓库副本、同步、巡检及发布前读 `references/sync.md`〔分支 sync-workflow〕。宿主安装、部署、私人追加与相应核验或规划另读 `references/sync.md`〔分支 sync-host〕。'),
-    ('skills/luca-agent/references/sync.md',
-     '改写提示词、规则、描述或包内文字读 `references/agent-document-writing.md`〔分支 agent-document-writing〕。新建或调整技能结构、触发、行为或校验另读 `references/agent-document-writing.md`〔分支 skill-authoring〕。'),
-    ('skills/luca-agent/references/sync.md',
-     '编写、退休或分层登记仓库测试，裁定预算或选择验收环境读 `references/test-authoring.md`。'),
-    ('skills/luca-agent/references/sync.md',
-     '先读 `references/sync.md`〔分支 sync〕与 `references/sync.md`〔分支 sync-workflow〕，按入口加载宿主和所有涉及的运行端安装分支。涉及经验目录另读 `references/runtime-host.md`〔分支 host-memory〕。'),
-    ('skills/luca-agent/references/sync.md',
-     'Paseo 逐网关用 tools/link-install.py 的 --render-paseo-profile-prompts 取声明、两个 LF 和完整原文'),
-    ('skills/luca-agent/references/memory-common.md',
-     'Minis 先读 `references/minis-memory.md`〔分支 minis-memory〕，宿主经验日志先读 `references/runtime-host.md`〔分支 host-memory〕，规划与审查同样适用。'),
-    ('skills/luca-agent/references/memory-common.md',
-     '写入、整理、更正、固化及其规划审查，或遇日志约 100 KiB、注入截断和容量判断，另读 `references/memory-common.md`〔分支 maintenance〕。'),
-    ('skills/luca-agent/references/memory-common.md',
-     '整理、更正、固化及其规划审查、整理更正后下次写入、日志约 100 KiB 或注入截断，另读 `references/memory-common.md`〔分支 correction〕。'),
-    ('skills/luca-agent/references/minis.md',
-     '配置、助理、技能登记和会话归组读 `references/minis.md`〔分支 minis-configuration〕。编辑、工具异常或运行时行为读 `references/minis.md`〔分支 minis-runtime〕，卸载、会话回读、文件定位、挂载和交接加 `references/minis.md`〔分支 minis-runtime-context〕，设备能力、原生查询、进程、调度和排障加 `references/minis.md`〔分支 minis-runtime-device〕。'),
-    ('skills/luca-agent/references/minis-memory.md',
-     '写入和回读先读 `references/minis.md`〔分支 minis〕与 `references/minis.md`〔分支 minis-runtime〕。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '跨父轮按已加载的 `luca-core/references/review.md`〔分支 delegation-lead〕约定首检、复查与降级'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '首检、复查、结束父轮前与降级按已加载的 `luca-core/references/review.md`〔分支 delegation-lead〕'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '先按 `luca-core` 核分工、授权与独审资格，完整读 `references/runtime-paseo.md`〔分支 paseo-startup〕及 `references/runtime-paseo.md`〔分支 paseo-evidence〕。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     'Claude 角色另读 `references/runtime-claude.md`〔分支 claude-install〕及其运行端前置。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '定位或创建工作区读 `references/runtime-paseo.md`〔分支 paseo-workspace〕，预计大上下文读 `references/runtime-paseo.md`〔分支 paseo-long〕。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     'SDK 选择、创建、验收或恢复另读 `references/runtime-paseo.md`〔分支 paseo-sdk〕。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '拟同步等待先读 `references/runtime-paseo.md`〔分支 paseo-wait〕。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '需安排检查读 `references/runtime-paseo.md`〔分支 paseo-heartbeat〕。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '追问、断流或投递不明读 `references/runtime-paseo.md`〔分支 paseo-follow〕。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '读取 SDK 会话状态或活动、用 SDK 等待或取证时，合读 `references/runtime-paseo.md`〔分支 paseo-dispatch〕。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '先读 `references/runtime-paseo.md`〔分支 paseo-evidence〕并核本机入口与认证。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '从 `luca-core` 恢复，完整读 `references/runtime-paseo.md`〔分支 paseo-evidence〕，子任务另走派发分支。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '先读 `references/runtime-paseo.md`〔分支 paseo-operations〕。'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '升级当前 daemon 先经 `luca-work` 核环境、Node、Relay 和恢复'),
-    ('skills/luca-agent/references/runtime-paseo.md',
-     '认证和会话查询先读 `references/runtime-paseo.md`〔分支 paseo-evidence〕。'),
-    ('skills/luca-agent/references/runtime-host.md',
-     '经验操作走本技能记忆入口。官方默认提示词与私人追加的接收范围及维护规则见 `references/sync.md`〔分支 sync-host〕。'),
-    ('skills/luca-work/SKILL.md',
-     '先完整加载 `luca-core`，按动作完整读下列资源，跨项合读。'),
-    ('skills/luca-work/SKILL.md',
-     '翻译、润色、改写、文章或 SEO 读 `references/prose.md`〔分支 prose〕。文字、软件 i18n 和文章核对均读 `references/prose.md`〔分支 fidelity〕。WordPress 读写发布读 `references/prose.md`〔分支 wordpress〕'),
-    ('skills/luca-work/SKILL.md',
-     '编写、修复、重构或审查代码（含脚本）读 `references/coding.md`〔分支 coding〕。软件本地化含 RTL、回退读 `references/coding.md`〔分支 i18n〕'),
-    ('skills/luca-work/SKILL.md',
-     'GitHub 仓库变更、提交、推送、远端对象、CI 或凭据读 `references/github.md`。'),
-    ('skills/luca-work/SKILL.md',
-     'Linux、Shell、服务、网络、容器及测试隔离读 `references/service-runtime.md`〔分支 service-runtime〕。变更、升级、回滚、Compose 或网络暴露含方案判断另完整读 `references/service-runtime.md`〔分支 service-change〕。远端落盘、备份、恢复、清理，以及批量替换、跨机、共享或同步路径的覆盖与删除读 `references/service-runtime.md`〔分支 remote-files-backup〕，SSH 或非登录命令定位读 `references/service-runtime.md`〔分支 ssh〕。'),
-    ('skills/luca-work/SKILL.md',
-     '执行选址、脚本运行、测试、沙箱及测速先完整加载 `luca-agent`，按当前端执行环境的触发条件，选址读 `references/execution-environment.md`〔分支 execution-environment〕，选定沙箱再读同文件〔分支 onlyboxes〕，CFST 读 `references/cfst.md`。Surge 另加载 `luca-surge`。'),
-    ('skills/luca-work/SKILL.md',
-     '仅查 CCHP 公开资料或离线帮助读 `references/cchp.md`〈现查资料〉。涉及实例、建议、判断副作用或其他操作先完整读取 `references/cchp.md`〔分支 cchp-common〕及指定分节。'),
-    ('skills/luca-work/references/cchp.md',
-     '其余 CCHP 任务先完整读 `references/cchp.md`〈CLI 与规范取证〉，再完整核读其中指定的官方技能入口和命中资源。'),
-    ('skills/luca-work/references/cchp.md',
-     '先完整读 `references/cchp.md`〈现查资料〉。实例操作须核对应的 CLI 和服务端契约'),
-    ('skills/luca-work/references/service-runtime.md',
-     '先完整读 `references/service-runtime.md`〔分支 service-runtime〕。'),
-    ('skills/luca-work/references/service-runtime.md',
-     'CCHP 按 `references/cchp.md`〔分支 cchp-common〕及〈部署与升级〉。'),
-    ('skills/luca-work/references/service-runtime.md',
-     '从 `luca-agent` 入口核当前端远端工作目录。'),
-    ('skills/luca-work/references/service-runtime.md',
-     '从 `luca-agent` 入口核当前端连接清单'),
-    ('skills/luca-work/references/cfst.md',
-     '从 `luca-agent` 入口核 Minis 当前执行环境及网络路径。'),
-    ('skills/luca-work/references/cfst.md',
-     '先完整加载 `luca-surge`，预检引擎、VPN 与 Suspend。'),
-    ('skills/luca-work/references/execution-environment.md',
-     '从 `luca-agent` 入口读当前端执行环境'),
-    ('skills/luca-work/references/execution-environment.md',
-     '选定沙箱后完整读 `references/execution-environment.md`〔分支 onlyboxes〕。'),
-    ('skills/luca-work/references/execution-environment.md',
-     '先完整读 `references/execution-environment.md`〔分支 execution-environment〕。'),
-    ('skills/luca-surge/SKILL.md',
-     '先完整加载 `luca-core`。默认 iOS。'),
-    ('skills/luca-surge/SKILL.md',
-     '判断命令方案、选择命令、查语法、key-path 或响应字段时，先完整读 `references/command-reference.md`〔分支 command-reference〕'),
-    ('skills/luca-surge/SKILL.md',
-     '使用本包的 CLI、HTTP API 或 policy-descriptor 助手，或判读、整理、分享其输出前，完整读 `references/command-reference.md`〔分支 output-safety〕'),
-    ('skills/luca-surge/SKILL.md',
-     '依赖 Surge 联网、代理、DNS、脚本或 API 时，先完整读 `references/command-reference.md`〔分支 engine-check〕并预检。'),
-    ('skills/luca-surge/SKILL.md',
-     '配置核对、设计、修改、验证或模块推送前，完整读 `references/command-reference.md`〔分支 profile-config〕'),
-    ('skills/luca-surge/SKILL.md',
-     '纯文档和本桥离线帮助不连接实例，不跑 `version`。本桥本地帮助先按 §5 读命令参考和输出安全'),
-    ('skills/luca-surge/SKILL.md',
-     '判断在线操作方案、观测或变更（CLI、HTTP API 或脚本）之前，完整读 `references/command-reference.md`〔分支 platform-compatibility〕'),
-    ('skills/luca-surge/SKILL.md',
-     '分节读取、编辑、恢复或相关方案判断之前，完整读 `references/http-api.md`〔分支 http-sections〕及其共同前置'),
-    ('skills/luca-surge/SKILL.md',
-     '本技能包运行资料维护、安装、验收、取源、追新、打包、投递或恢复前，完整读 `references/SOURCE.md`〈共同前置〉及〈来源与许可范围〉'),
-    ('skills/luca-surge/SKILL.md',
-     '涉及传输、认证或 --check 先完整读 `references/command-reference.md`〔分支 controller-cli〕'),
-    ('skills/luca-surge/SKILL.md',
-     'Controller 不可用、需 /v1/*、Metrics 或描述符助手时，先完整读 `references/http-api.md`〔分支 http-api〕及命中分支'),
-    ('skills/luca-surge/SKILL.md',
-     '路由、DNS、临时规则及清理、多帧、性能、Tailscale 或 WireGuard 读 `references/command-reference.md`〔分支 diagnostics〕'),
-    ('skills/luca-surge/SKILL.md',
-     'CoreDevice/RSD、RemotePairing 或同机回环另读 `references/command-reference.md`〔分支 diagnostics-coredevice〕及前置'),
-    ('skills/luca-surge/SKILL.md',
-     'Mac 插件开发或配置读 `references/plugin-authoring.md`'),
-    ('skills/luca-surge/SKILL.md',
-     '版本或语义敏感时读 `references/official-sources.md`，缺证停该项'),
-    ('skills/luca-surge/references/SOURCE.md',
-     '取源、构包或部署前从 `luca-core` 入口完整读取安全和同步分支，落盘另读写入安全。'),
-    ('skills/luca-surge/references/SOURCE.md',
-     '时效事实按 `references/official-sources.md` 核。'),
-    ('skills/luca-surge/references/SOURCE.md',
-     '部署限已合并且独审通过版本。从 `luca-core` 入口读同步流程'),
-    ('skills/luca-surge/references/http-api.md',
-     '分节读取、编辑、恢复或方案判断先完整读 `references/http-api.md`〔分支 http-sections〕。测未配置节点、使用描述符助手或查询 Metrics 前，另完整读 `references/http-api.md`〔分支 http-probes〕。'),
-    ('skills/luca-surge/references/http-api.md',
-     '先完整读 `references/http-api.md`〔分支 http-api〕。'),
-    ('skills/luca-surge/references/http-api.md',
-     '先完整读 `references/http-api.md`〔分支 http-api〕及 `references/command-reference.md`〔分支 platform-compatibility〕'),
-    ('skills/luca-surge/references/command-reference.md',
-     '连接、认证、编码先完整读 `references/command-reference.md`〔分支 controller-cli〕'),
-    ('skills/luca-surge/references/command-reference.md',
-     '路由、DNS、临时规则、性能或隧道先完整读 `references/command-reference.md`〔分支 diagnostics〕'),
-    ('skills/luca-surge/references/command-reference.md',
-     '分节读取、编辑、恢复先完整读 `references/http-api.md`〔分支 http-api〕 和 `references/http-api.md`〔分支 http-sections〕'),
-    ('skills/luca-surge/references/command-reference.md',
-     '修改捕获会话参数前另完整读 `references/command-reference.md`〔分支 command-inspection〕'),
-    ('skills/luca-surge/references/command-reference.md',
-     '推前先完整加载 `luca-work` 并按 GitHub 入口核凭据管道窄例外。'),
-    ('skills/luca-surge/references/command-reference.md',
-     '分节读取和安全写入按 `references/http-api.md`〔分支 http-api〕 和 `references/http-api.md`〔分支 http-sections〕。'),
-    ('skills/luca-surge/references/command-reference.md',
-     'CoreDevice/RSD、RemotePairing 或同机回环另完整读 `references/command-reference.md`〔分支 diagnostics-coredevice〕。'),
-    ('skills/luca-surge/references/command-reference.md',
-     '先完整读取 `references/command-reference.md`〔分支 diagnostics〕。'),
-    ('prompt/DISPATCH.md',
-     '专业任务、操作或经验评估前，先完整加载 `luca-core`'),
-    ('prompt/DISPATCH.md',
-     '评估前必须完整加载 `luca-agent`'))
-# 合并资源的分支指针：`references/x.md`〔分支 y〕或 [文字](x.md#branch-y)；目标须有锚点及 BEGIN/END 定界。
+# 路由按源分支、触发动作、目标、义务与例外分列。| 分隔独立必需项。
+# actions 在目标前，after 在目标后，exceptions 仅用于相邻句约束。
+
+
+def terms(value):
+    return tuple(value.split('|')) if value else ()
+
+
+class Route(namedtuple('RouteBase', 'src kind target branch triggers section actions obligation exceptions in_branch after heading')):
+    """保留原有位置字段。提及型最后一项是紧邻技能名的支配词。"""
+    __slots__ = ()
+
+    def __new__(cls, src, kind, target, branch, actions='', *, section=None, obligation=None,
+                in_branch=None, after='', exceptions='', heading=None):
+        if obligation is None:
+            obligation = 'complete' if kind in ('load', 'load-own') else 'read'
+        return super().__new__(cls, src, kind, target, branch, terms(actions), section,
+                               terms(actions), obligation, terms(exceptions), in_branch, terms(after), heading)
+
+
+CORE_ENTRY = 'skills/luca-core/SKILL.md'
+EXECUTION = 'skills/luca-core/references/execution.md'
+REVIEW = 'skills/luca-core/references/review.md'
+SERVICE_RUNTIME = 'skills/luca-work/references/service-runtime.md'
+CCHP = 'skills/luca-work/references/cchp.md'
+CODE_REVIEW = 'skills/luca-core/references/code-review.md'
+AGENT_ENTRY = 'skills/luca-agent/SKILL.md'
+MINIS = 'skills/luca-agent/references/minis.md'
+RUNTIME_HOST = 'skills/luca-agent/references/runtime-host.md'
+RUNTIME_CLAUDE = 'skills/luca-agent/references/runtime-claude.md'
+RUNTIME_PASEO = 'skills/luca-agent/references/runtime-paseo.md'
+MEMORY_COMMON = 'skills/luca-agent/references/memory-common.md'
+SYNC = 'skills/luca-agent/references/sync.md'
+MINIS_MEMORY = 'skills/luca-agent/references/minis-memory.md'
+WORK_ENTRY = 'skills/luca-work/SKILL.md'
+PROSE = 'skills/luca-work/references/prose.md'
+EXECUTION_ENVIRONMENT = 'skills/luca-work/references/execution-environment.md'
+CFST = 'skills/luca-work/references/cfst.md'
+SURGE_ENTRY = 'skills/luca-surge/SKILL.md'
+COMMAND_REFERENCE = 'skills/luca-surge/references/command-reference.md'
+HTTP_API = 'skills/luca-surge/references/http-api.md'
+SOURCE = 'skills/luca-surge/references/SOURCE.md'
+
+REQUIRED_ROUTES = (
+    # skills/luca-core/SKILL.md
+    Route(CORE_ENTRY, 'text', '', None, '专业任务|操作前|完整读本入口'),
+    Route(CORE_ENTRY, 'branch', EXECUTION, 'execution', '操作|方案|判断前', obligation='complete', exceptions='仅据给定材料|无工具取数|操作建议|写入|正式判断|可免两支'),
+    Route(CORE_ENTRY, 'branch', EXECUTION, 'safety', '操作|方案|判断前', obligation='complete'),
+    Route(CORE_ENTRY, 'branch', EXECUTION, 'writing-safety', '规划|派发|执行|验收|写入|清理|间接落盘前', obligation='complete'),
+    Route(CORE_ENTRY, 'branch', EXECUTION, 'task-dir-cleanup', '任务专用目录处置|清理|仓库收尾清理', after='普通只读查询免读'),
+    Route(CORE_ENTRY, 'branch', EXECUTION, 'repo-command', '执行|任何仓库命令|包括只读', obligation='complete', exceptions='普通无仓库查询不读'),
+    Route(CORE_ENTRY, 'load', 'luca-agent', None, '运行端机制|环境准入|文件编辑|实际派发|受派|正式审查|规则制稿|写入|访问本地环境|配置|服务|私有数据', after='入口|当前端资源'),
+    Route(CORE_ENTRY, 'load-own', 'luca-agent', None, '运行端|平台管理|画板|记忆|规则|技能|提示词|角色|编写|审查|同步|发布', after='入口'),
+    Route(CORE_ENTRY, 'text', '', None, '固定路径只读|公开无秘密|版本文档|仅据官方公开资料答疑|无其他触发|免读当前端'),
+    Route(CORE_ENTRY, 'file', 'skills/luca-core/references/handoff.md', None, '分批推进|交接|压缩后|中断恢复', obligation='complete'),
+    Route(CORE_ENTRY, 'branch', REVIEW, 'delegation', '归属不清|派发|受派|正式独立判断', obligation='complete'),
+    Route(CORE_ENTRY, 'branch', REVIEW, 'delegation', '制稿前', obligation='complete'),
+    Route(CORE_ENTRY, 'text', '', None, '受管规则|角色提示词|技能正文|仅由总控调度|独立审查角色制稿'),
+    Route(CORE_ENTRY, 'text', '', None, '任务执行|不得起草|改意'),
+    Route(CORE_ENTRY, 'text', '', None, '上述受管内容|由总控定稿|只按定稿落地'),
+    Route(CORE_ENTRY, 'branch', REVIEW, 'assignment', '受派方'),
+    Route(CORE_ENTRY, 'branch', REVIEW, 'delegation-lead', '负责人|组织|跟进|实际派发', after='仅判定归属|不加载负责人分支'),
+    Route(CORE_ENTRY, 'text', '', None, '普通任务自验'),
+    Route(CORE_ENTRY, 'branch', REVIEW, 'review', '触发独审|正式审查', obligation='complete'),
+    Route(CORE_ENTRY, 'branch', REVIEW, 'git-signing', '写 Git 提交', obligation='complete'),
+    Route(CORE_ENTRY, 'load', 'luca-work', None, '编码|写作|翻译|i18n|WordPress|Linux|Shell|网络|运维|部署|执行环境|GitHub|CI|CCHP', exceptions='仅借 Shell 固定只读|不触发 Shell 专题'),
+    Route(CORE_ENTRY, 'branch', SERVICE_RUNTIME, 'remote-files-backup', '批量替换|跨机|共享|同步路径|覆盖|删除', obligation='bare', after='核挂载|同步方向|删除传播|恢复'),
+    Route(CORE_ENTRY, 'load', 'luca-surge', None, 'Surge 任务'),
+    Route(CORE_ENTRY, 'mention', 'luca-work', None, '脚本|运维|合读', exceptions='Surge 任务'),
+    Route(CORE_ENTRY, 'file', 'skills/luca-core/references/retrieval.md', None, '检索前|外部事实缺证|影响结论'),
+    Route(CORE_ENTRY, 'text', '', None, '行动|建议|判断前|按动作取并集|范围变化重判'),
+    Route(CORE_ENTRY, 'text', '', None, '高风险|用户|领域要求独审|重要规则行为变化|授权|安全|派发|加载|恢复|必须独审|风险存疑按高风险'),
+    Route(CORE_ENTRY, 'text', '', None, '跨包|先完整加载入口|读命中资源'),
+    Route(CORE_ENTRY, 'load', 'luca-work', None, '批量替换|跨机|共享|同步路径|覆盖|删除'),
+    Route(CORE_ENTRY, 'text', '', None, '普通派发|仅自动存会话|投递记录|按派发规则|副作用不明仍读'),
+    # skills/luca-core/references/execution.md
+    Route(EXECUTION, 'load', 'luca-core', None, '', in_branch='execution'),
+    Route(EXECUTION, 'branch', EXECUTION, 'planning', '拟增机制|计划取舍|批复|暂停|冲突|范围变化|查进度|扩项|引入长期维护|偏离生产预案', in_branch='execution'),
+    Route(EXECUTION, 'branch', EXECUTION, 'execution-async', '异步|超时|中断|无回包|重试|进度询问', in_branch='execution'),
+    Route(EXECUTION, 'branch', EXECUTION, 'upstream-rules', '整件跟随上游|精选改写', in_branch='execution'),
+    Route(EXECUTION, 'branch', EXECUTION, 'repo-create', '首次登记|克隆|新候选基线', in_branch='repo-command'),
+    Route(EXECUTION, 'branch', EXECUTION, 'page', '页面布局|视觉层级|主要交互', in_branch='execution'),
+    Route(EXECUTION, 'load', 'luca-work', None, 'CCHP|一次性|--secret-out', in_branch='secret-exceptions'),
+    Route(EXECUTION, 'branch', CCHP, 'cchp-common', 'CCHP|一次性|--secret-out', section='安全与认证', obligation='bare', in_branch='secret-exceptions', after='核认证规则'),
+    Route(EXECUTION, 'branch', EXECUTION, 'secret-exceptions', '授权|可信认证链|落盘例外', in_branch='safety', exceptions='秘密只用获准'),
+    Route(EXECUTION, 'branch', EXECUTION, 'data-projection', '初读新环境|主机|配置|库表|诊断导出|声明对象与字段', obligation='bare', in_branch='safety', after='投影'),
+    Route(EXECUTION, 'branch', EXECUTION, 'evidence-cost', '引入工具链|运行时|单次下载 ≥50 MB|预计构建 ≥5 分钟|高占用 ≥10 分钟|引用关键数字', obligation='complete', in_branch='safety'),
+    Route(EXECUTION, 'branch', EXECUTION, 'test-production', '测试|无凭据辅助进程|隔离判断|生产取证', obligation='complete', in_branch='safety'),
+    Route(EXECUTION, 'text', '', None, '连续两轮无新证据改变判断|即停该路', in_branch='execution'),
+    Route(EXECUTION, 'text', '', None, '命令|包装层|禁回显跟踪', in_branch='secret-exceptions'),
+    Route(EXECUTION, 'text', '', None, '确认完成|明确取消|才移除', in_branch='execution-async'),
+    # skills/luca-core/references/review.md
+    Route(REVIEW, 'load', 'luca-agent', None, '规则任务', in_branch='review'),
+    Route(REVIEW, 'file', CODE_REVIEW, None, '代码审查', obligation='complete', in_branch='review'),
+    Route(REVIEW, 'branch', REVIEW, 'delegation', '负责人', obligation='complete', in_branch='delegation-lead'),
+    Route(REVIEW, 'branch', REVIEW, 'delegation', '', section='受派停查', obligation='bare', in_branch='delegation-lead', after='计轮|不重置'),
+    Route(REVIEW, 'text', '', None, '除受管制稿外|整单交任务执行', in_branch='delegation'),
+    Route(REVIEW, 'text', '', None, '受管规则|角色提示词|技能正文|由总控定稿', in_branch='delegation'),
+    Route(REVIEW, 'text', '', None, '任务执行可取证|指出问题|按定稿实施并自验|不得起草|自行改意|缺稿|歧义交回总控', in_branch='delegation'),
+    Route(REVIEW, 'text', '', None, '参与制稿者|不得独审同版', in_branch='delegation'),
+    Route(REVIEW, 'text', '', None, '简单稿|总控起草', in_branch='delegation'),
+    Route(REVIEW, 'text', '', None, '复杂稿|优先派独立审查角色起草', in_branch='delegation'),
+    Route(REVIEW, 'text', '', None, '普通文章|翻译|代码|技术文档|仍可交任务执行', in_branch='delegation'),
+    Route(REVIEW, 'text', '', None, '给执行者的任务须清晰明了|写清目标|权限|步骤|验收|停止条件', in_branch='delegation-lead'),
+    Route(REVIEW, 'text', '', None, '重大问题|需新决定|同一问题连续两轮无进展|由总控直接指导|请审查者指导|明确恢复条件|下一步', in_branch='delegation-lead'),
+    Route(REVIEW, 'text', '', None, '实质制稿|改变设计|边界者|不得独审同版', in_branch='delegation-lead'),
+    Route(REVIEW, 'text', '', None, '授权内|改法明确|易恢复|且不改变定稿与验收条件|小问题自行解决并回归|原授权内规定的重试照办', in_branch='assignment'),
+    Route(REVIEW, 'text', '', None, '重大问题|需新决定|同一问题连续两轮无进展|停相关路径|向总控回报证据|影响|在途|已写状态|最小缺口|恢复建议|按总控指导核实恢复条件后再续', in_branch='assignment'),
+    Route(REVIEW, 'text', '', None, '审批走原请求|受派不转派', in_branch='assignment'),
+    Route(REVIEW, 'text', '', None, '跨助理|内联必要授权与证据', in_branch='delegation-lead'),
+    Route(REVIEW, 'text', '', None, '必需入口缺失|错派|越界|范围膨胀|停依赖项并回报', in_branch='assignment'),
+    Route(REVIEW, 'file', CODE_REVIEW, None, '代码审查', section='代码双轴与 CI', obligation='complete', in_branch='review'),
+    # skills/luca-core/references/code-review.md
+    Route(CODE_REVIEW, 'branch', REVIEW, 'review', ''),
+    Route(CODE_REVIEW, 'mention', 'luca-work', None, '按', after='入口加载|代码|相关领域规则'),
+    Route(CODE_REVIEW, 'load', 'luca-work', None, '', after='GitHub|CI'),
+    # skills/luca-agent/SKILL.md
+    Route(AGENT_ENTRY, 'load', 'luca-core', None, '', exceptions='按动作合读分支|管理目标|当前运行端分开核实'),
+    Route(AGENT_ENTRY, 'file', 'skills/luca-agent/references/runtime-minis.md', None, 'Minis App|启动|当次可用|App 注入|会话目录|minis-*|apple-*|通道'),
+    Route(AGENT_ENTRY, 'branch', MINIS, 'minis', '配置|运行时|编辑'),
+    Route(AGENT_ENTRY, 'branch', RUNTIME_HOST, 'host', '宿主'),
+    Route(AGENT_ENTRY, 'branch', 'skills/luca-agent/references/runtime-codex.md', 'codex', 'Codex CLI', obligation='bare'),
+    Route(AGENT_ENTRY, 'branch', RUNTIME_CLAUDE, 'claude', 'Claude Code', obligation='bare'),
+    Route(AGENT_ENTRY, 'branch', 'skills/luca-agent/references/runtime-codex.md', 'codex-install', '安装|迁移|技能发现|加载核验'),
+    Route(AGENT_ENTRY, 'branch', RUNTIME_CLAUDE, 'claude-install', '安装|迁移|技能发现|加载核验'),
+    Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-startup', 'Paseo|安装|迁移|角色来源|私人追加|鉴权'),
+    Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-dispatch', '派发|跟进|审批|角色验收'),
+    Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-resume', '主会话恢复'),
+    Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-operations', '管理查询|配置|工作区操作|画板交付|迭代'),
+    Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-observatory', '观测台'),
+    Route(AGENT_ENTRY, 'branch', MEMORY_COMMON, 'memory-common', '记忆操作|用户要求记住|纠正|故障|可复用发现|需查用经验'),
+    Route(AGENT_ENTRY, 'branch', SYNC, 'sync', '改写|巡检|同步受管|提示词|角色|技能|包内资源|维护规则仓库|测试', after='再按动作补齐分支'),
+    # skills/luca-agent/references/sync.md
+    Route(SYNC, 'text', '', None, '私人正文|字段值|副本|私有定位|不得进仓库|稿件|报告|派单|日志|公开记录', in_branch='sync'),
+    Route(SYNC, 'branch', REVIEW, 'delegation', '复杂工作|除受管制稿外|交任务执行|制稿分工', obligation='bare', in_branch='sync-workflow'),
+    Route(SYNC, 'branch', SYNC, 'sync-workflow', '规则增改|退役|恢复|仓库副本|同步|巡检|发布', in_branch='sync'),
+    Route(SYNC, 'branch', SYNC, 'sync-host', '宿主安装|部署|私人追加|核验|规划', in_branch='sync'),
+    Route(SYNC, 'branch', 'skills/luca-agent/references/agent-document-writing.md', 'agent-document-writing', '改写提示词|规则|描述|包内文字', in_branch='sync'),
+    Route(SYNC, 'branch', 'skills/luca-agent/references/agent-document-writing.md', 'skill-authoring', '新建|调整技能结构|触发|行为|校验', in_branch='sync'),
+    Route(SYNC, 'file', 'skills/luca-agent/references/test-authoring.md', None, '编写|退休|分层登记仓库测试|裁定预算|选择验收环境', in_branch='sync'),
+    Route(SYNC, 'branch', SYNC, 'sync', '', in_branch='sync-host', after='按入口加载宿主|所有涉及的运行端安装分支'),
+    Route(SYNC, 'branch', SYNC, 'sync-workflow', '', in_branch='sync-host'),
+    Route(SYNC, 'branch', RUNTIME_HOST, 'host-memory', '经验目录', in_branch='sync-host'),
+    Route(SYNC, 'text', '', None, 'Paseo|逐网关|tools/link-install.py|--render-paseo-profile-prompts|取声明|两个 LF|完整原文', in_branch='sync-host'),
+    # skills/luca-agent/references/memory-common.md
+    Route(MEMORY_COMMON, 'branch', MINIS_MEMORY, 'minis-memory', 'Minis', in_branch='memory-common'),
+    Route(MEMORY_COMMON, 'branch', RUNTIME_HOST, 'host-memory', '宿主经验日志', in_branch='memory-common', after='规划与审查同样适用'),
+    Route(MEMORY_COMMON, 'branch', MEMORY_COMMON, 'maintenance', '写入|整理|更正|固化|规划审查|日志约 100 KiB|注入截断|容量判断', in_branch='memory-common'),
+    Route(MEMORY_COMMON, 'branch', MEMORY_COMMON, 'correction', '整理|更正|固化|规划审查|整理更正后下次写入|日志约 100 KiB|注入截断', in_branch='maintenance'),
+    # skills/luca-agent/references/minis.md
+    Route(MINIS, 'branch', MINIS, 'minis-configuration', '配置|助理|技能登记|会话归组', in_branch='minis'),
+    Route(MINIS, 'branch', MINIS, 'minis-runtime', '编辑|工具异常|运行时行为', in_branch='minis'),
+    Route(MINIS, 'branch', MINIS, 'minis-runtime-context', '卸载|会话回读|文件定位|挂载|交接', obligation='bare', in_branch='minis'),
+    Route(MINIS, 'branch', MINIS, 'minis-runtime-device', '设备能力|原生查询|进程|调度|排障', obligation='bare', in_branch='minis'),
+    # skills/luca-agent/references/minis-memory.md
+    Route(MINIS_MEMORY, 'branch', MINIS, 'minis', '写入|回读', in_branch='minis-memory-injection'),
+    Route(MINIS_MEMORY, 'branch', MINIS, 'minis-runtime', '写入|回读', in_branch='minis-memory-injection'),
+    # skills/luca-agent/references/runtime-paseo.md
+    Route(RUNTIME_PASEO, 'branch', REVIEW, 'delegation-lead', '跨父轮', obligation='loaded', in_branch='paseo-dispatch', after='约定首检|复查|降级'),
+    Route(RUNTIME_PASEO, 'branch', REVIEW, 'delegation-lead', '首检|复查|结束父轮前|降级', obligation='loaded', in_branch='paseo-heartbeat'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-startup', '核分工|授权|独审资格', obligation='complete', in_branch='paseo-dispatch'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-evidence', '核分工|授权|独审资格', obligation='complete', in_branch='paseo-dispatch'),
+    Route(RUNTIME_PASEO, 'mention', 'luca-core', None, '先按', in_branch='paseo-dispatch', after='核分工|授权|独审资格'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_CLAUDE, 'claude-install', 'Claude 角色', in_branch='paseo-dispatch', after='运行端前置'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-workspace', '定位|创建工作区', in_branch='paseo-dispatch'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-long', '预计大上下文', in_branch='paseo-dispatch'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-sdk', 'SDK|选择|创建|验收|恢复', in_branch='paseo-dispatch'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-wait', '拟同步等待', in_branch='paseo-dispatch'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-heartbeat', '安排检查', in_branch='paseo-dispatch'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-follow', '追问|断流|投递不明', in_branch='paseo-dispatch'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-dispatch', '读取 SDK 会话状态|活动|用 SDK 等待|取证', in_branch='paseo-evidence'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-evidence', '', in_branch='paseo-wait', after='核本机入口|认证'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-evidence', '从 `luca-core` 恢复', obligation='complete', in_branch='paseo-resume', after='子任务另走派发分支'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-operations', '', in_branch='paseo-workspace', exceptions='聊天留在原项目'),
+    Route(RUNTIME_PASEO, 'mention', 'luca-work', None, '升级当前 daemon|先经', in_branch='paseo-operations', after='核环境|Node|Relay|和恢复'),
+    Route(RUNTIME_PASEO, 'branch', RUNTIME_PASEO, 'paseo-evidence', '认证|会话查询', in_branch='paseo-operations'),
+    # skills/luca-agent/references/runtime-host.md
+    Route(RUNTIME_HOST, 'branch', SYNC, 'sync-host', '官方默认提示词|私人追加|接收范围|维护规则', obligation='bare', in_branch='host', exceptions='经验操作走本技能记忆入口'),
+    # skills/luca-work/SKILL.md
+    Route(WORK_ENTRY, 'load', 'luca-core', None, '', after='按动作完整读分支|跨项合读'),
+    Route(WORK_ENTRY, 'branch', PROSE, 'prose', '翻译|润色|改写|文章|SEO'),
+    Route(WORK_ENTRY, 'branch', PROSE, 'fidelity', '文字|软件 i18n|文章核对'),
+    Route(WORK_ENTRY, 'branch', PROSE, 'wordpress', 'WordPress|读写发布', after='涉文章并读 prose'),
+    Route(WORK_ENTRY, 'branch', 'skills/luca-work/references/coding.md', 'coding', '编写|修复|重构|审查代码|含脚本', exceptions='只查 CI|跑脚本|核配置引用|不触发 coding'),
+    Route(WORK_ENTRY, 'branch', 'skills/luca-work/references/coding.md', 'i18n', '软件本地化|RTL|回退'),
+    Route(WORK_ENTRY, 'file', 'skills/luca-work/references/github.md', None, 'GitHub|仓库变更|提交|推送|远端对象|CI|凭据'),
+    Route(WORK_ENTRY, 'branch', SERVICE_RUNTIME, 'service-runtime', 'Linux|Shell|服务|网络|容器|测试隔离', exceptions='仅借 Shell 固定只读不触发'),
+    Route(WORK_ENTRY, 'branch', SERVICE_RUNTIME, 'service-change', '变更|升级|回滚|Compose|网络暴露|含方案判断'),
+    Route(WORK_ENTRY, 'branch', SERVICE_RUNTIME, 'remote-files-backup', '远端落盘|备份|恢复|清理|批量替换|跨机|共享|同步路径|覆盖|删除'),
+    Route(WORK_ENTRY, 'branch', SERVICE_RUNTIME, 'ssh', 'SSH|非登录命令定位'),
+    Route(WORK_ENTRY, 'load', 'luca-agent', None, '执行选址|脚本运行|测试|沙箱|测速', exceptions='按当前端执行环境触发'),
+    Route(WORK_ENTRY, 'branch', EXECUTION_ENVIRONMENT, 'execution-environment', '当前端执行环境|选址'),
+    Route(WORK_ENTRY, 'branch', EXECUTION_ENVIRONMENT, 'onlyboxes', '选定沙箱'),
+    Route(WORK_ENTRY, 'file', CFST, None, 'CFST'),
+    Route(WORK_ENTRY, 'mention', 'luca-surge', None, 'Surge|另加载'),
+    Route(WORK_ENTRY, 'file', CCHP, None, '仅查 CCHP|公开资料|离线帮助', section='现查资料'),
+    Route(WORK_ENTRY, 'branch', CCHP, 'cchp-common', '涉及实例|建议|判断副作用|其他操作', obligation='complete', after='及指定分节'),
+    # skills/luca-work/references/cchp.md
+    Route(CCHP, 'file', CCHP, None, '其余 CCHP 任务', section='CLI 与规范取证', obligation='complete', after='完整核读|官方技能入口|命中资源'),
+    Route(CCHP, 'file', CCHP, None, '', section='现查资料', obligation='complete', in_branch='cchp-common', exceptions='实例操作须核对应的 CLI 和服务端契约'),
+    # skills/luca-work/references/service-runtime.md
+    Route(SERVICE_RUNTIME, 'branch', SERVICE_RUNTIME, 'service-runtime', '', obligation='complete', in_branch='service-change'),
+    Route(SERVICE_RUNTIME, 'branch', CCHP, 'cchp-common', 'CCHP', section='部署与升级', obligation='bare', in_branch='service-change'),
+    Route(SERVICE_RUNTIME, 'mention', 'luca-agent', None, '从', in_branch='remote-files-backup', after='入口核当前端|远端工作目录'),
+    Route(SERVICE_RUNTIME, 'mention', 'luca-agent', None, '从', in_branch='ssh', after='入口核当前端|连接清单'),
+    # skills/luca-work/references/cfst.md
+    Route(CFST, 'mention', 'luca-agent', None, '从', after='入口核 Minis|当前执行环境|网络路径'),
+    Route(CFST, 'load', 'luca-surge', None, '', after='预检引擎|VPN|Suspend'),
+    # skills/luca-work/references/execution-environment.md
+    Route(EXECUTION_ENVIRONMENT, 'mention', 'luca-agent', None, '从', in_branch='execution-environment', after='入口读|当前端执行环境'),
+    Route(EXECUTION_ENVIRONMENT, 'branch', EXECUTION_ENVIRONMENT, 'onlyboxes', '选定沙箱', obligation='complete', in_branch='execution-environment'),
+    Route(EXECUTION_ENVIRONMENT, 'branch', EXECUTION_ENVIRONMENT, 'execution-environment', '', obligation='complete', in_branch='onlyboxes'),
+    # skills/luca-surge/SKILL.md
+    Route(SURGE_ENTRY, 'load', 'luca-core', None, '', exceptions='默认 iOS'),
+    Route(SURGE_ENTRY, 'branch', COMMAND_REFERENCE, 'command-reference', '判断命令方案|选择命令|查语法|key-path|响应字段', obligation='complete', after='按目录完整读命中分支'),
+    Route(SURGE_ENTRY, 'branch', COMMAND_REFERENCE, 'output-safety', '使用本包的 CLI|HTTP API|policy-descriptor|助手|判读|整理|分享|输出前', obligation='complete'),
+    Route(SURGE_ENTRY, 'branch', COMMAND_REFERENCE, 'engine-check', '依赖 Surge 联网|代理|DNS|脚本|API', obligation='complete', after='并预检', heading='实例预检与异常'),
+    Route(SURGE_ENTRY, 'branch', COMMAND_REFERENCE, 'profile-config', '配置核对|设计|修改|验证|模块推送', obligation='complete'),
+    Route(SURGE_ENTRY, 'text', '', None, '纯文档|本桥离线帮助|不连接实例|不跑 `version`'),
+    Route(SURGE_ENTRY, 'branch', COMMAND_REFERENCE, 'platform-compatibility', '判断在线操作方案|观测|变更|CLI|HTTP API|脚本', obligation='complete', after='以该分支为门槛|未知或不满足不执行', heading='平台与协议门槛'),
+    Route(SURGE_ENTRY, 'branch', HTTP_API, 'http-sections', '分节读取|编辑|恢复|相关方案判断', obligation='complete', after='及其共同前置'),
+    Route(SURGE_ENTRY, 'file', SOURCE, None, '本技能包运行资料维护|安装|验收|取源|追新|打包|投递|恢复', section='共同前置|来源与许可范围', obligation='complete'),
+    Route(SURGE_ENTRY, 'branch', COMMAND_REFERENCE, 'controller-cli', '涉及传输|认证|--check', obligation='complete'),
+    Route(SURGE_ENTRY, 'branch', HTTP_API, 'http-api', 'Controller 不可用|需 /v1/*|Metrics|描述符助手', obligation='complete', after='及命中分支'),
+    Route(SURGE_ENTRY, 'branch', COMMAND_REFERENCE, 'diagnostics', '路由|DNS|临时规则|清理|多帧|性能|Tailscale|WireGuard'),
+    Route(SURGE_ENTRY, 'branch', COMMAND_REFERENCE, 'diagnostics-coredevice', 'CoreDevice|RSD|RemotePairing|同机回环', after='及前置'),
+    Route(SURGE_ENTRY, 'file', 'skills/luca-surge/references/plugin-authoring.md', None, 'Mac 插件开发|配置'),
+    Route(SURGE_ENTRY, 'file', 'skills/luca-surge/references/official-sources.md', None, '版本|语义敏感', after='缺证停该项'),
+    Route(SURGE_ENTRY, 'text', '', None, '本桥本地帮助|先按 §5|读命令参考|输出安全|纯帮助形式'),
+    Route(SURGE_ENTRY, 'mention', 'luca-work', None, '脚本编写|修复|审查|运维|另加载'),
+    # skills/luca-surge/references/SOURCE.md
+    Route(SOURCE, 'mention', 'luca-core', None, '取源|构包|部署前|从', after='入口完整读取|安全|同步分支|落盘另读写入安全'),
+    Route(SOURCE, 'file', 'skills/luca-surge/references/official-sources.md', None, '时效事实', obligation='bare'),
+    Route(SOURCE, 'mention', 'luca-core', None, '从', after='入口读同步流程', exceptions='部署限已合并且独审通过版本'),
+    # skills/luca-surge/references/http-api.md
+    Route(HTTP_API, 'branch', HTTP_API, 'http-sections', '分节读取|编辑|恢复|方案判断', obligation='complete', in_branch='http-api'),
+    Route(HTTP_API, 'branch', HTTP_API, 'http-probes', '测未配置节点|使用描述符助手|查询 Metrics', obligation='complete', in_branch='http-api'),
+    Route(HTTP_API, 'branch', HTTP_API, 'http-api', '', obligation='complete', in_branch='http-probes'),
+    Route(HTTP_API, 'branch', HTTP_API, 'http-api', '', obligation='complete', in_branch='http-sections', after='分别核 HTTP|Controller 条件'),
+    Route(HTTP_API, 'branch', COMMAND_REFERENCE, 'platform-compatibility', '', obligation='complete', in_branch='http-sections', after='分别核 HTTP|Controller 条件'),
+    # skills/luca-surge/references/command-reference.md
+    Route(COMMAND_REFERENCE, 'branch', COMMAND_REFERENCE, 'controller-cli', '连接|认证|编码', obligation='complete', in_branch='command-reference'),
+    Route(COMMAND_REFERENCE, 'branch', COMMAND_REFERENCE, 'diagnostics', '路由|DNS|临时规则|性能|隧道', obligation='complete', in_branch='command-network'),
+    Route(COMMAND_REFERENCE, 'branch', HTTP_API, 'http-api', '分节读取|编辑|恢复', obligation='complete', in_branch='command-mutation'),
+    Route(COMMAND_REFERENCE, 'branch', HTTP_API, 'http-sections', '分节读取|编辑|恢复', obligation='complete', in_branch='command-mutation'),
+    Route(COMMAND_REFERENCE, 'branch', COMMAND_REFERENCE, 'command-inspection', '修改捕获会话参数', obligation='complete', in_branch='command-environment'),
+    Route(COMMAND_REFERENCE, 'load', 'luca-work', None, '推前', in_branch='profile-config', after='GitHub|核凭据管道窄例外'),
+    Route(COMMAND_REFERENCE, 'branch', HTTP_API, 'http-api', '分节读取|安全写入', obligation='bare', in_branch='platform-compatibility'),
+    Route(COMMAND_REFERENCE, 'branch', HTTP_API, 'http-sections', '分节读取|安全写入', obligation='bare', in_branch='platform-compatibility'),
+    Route(COMMAND_REFERENCE, 'branch', COMMAND_REFERENCE, 'diagnostics-coredevice', 'CoreDevice|RSD|RemotePairing|同机回环', obligation='complete', in_branch='diagnostics'),
+    Route(COMMAND_REFERENCE, 'branch', COMMAND_REFERENCE, 'diagnostics', '', obligation='complete', in_branch='diagnostics-coredevice'),
+    # prompt/DISPATCH.md
+    Route('prompt/DISPATCH.md', 'load', 'luca-core', None, '专业任务|操作|经验评估前'),
+    Route('prompt/DISPATCH.md', 'load', 'luca-agent', None, '评估前'),
+    # subagents/IMPLEMENT.md
+    Route('subagents/IMPLEMENT.md', 'load', 'luca-core', None, ''),
+    # subagents/REVIEW.md
+    Route('subagents/REVIEW.md', 'load', 'luca-core', None, ''),
+    # subagents/minis-general-fallback.md
+    Route('subagents/minis-general-fallback.md', 'load', 'luca-core', None, ''),
+)
+# 兼容导出：仅必需加载条目。
+REQUIRED_LOADS = tuple((route[0], route[2]) for route in REQUIRED_ROUTES if route[1] == 'load')
+
+# 合并资源的分支指针：`references/x.md`〔分支 y〕、同行 `同文件〔分支 y〕` 或 [文字](x.md#branch-y)；
+# 同文件只指向本行最近显式资源路径（换行、跨包或换文件后重置），目标须有锚点及 BEGIN/END 定界。
 BRANCH_PTR_RE = re.compile(r'`?((?:luca-[a-z0-9-]+/)?references/[A-Za-z0-9_./-]+\.md)`?〔分支 ([A-Za-z0-9_-]+)〕')
+PATH_PTR_RE = re.compile(r'`((?:luca-[a-z0-9-]+/)?references/[A-Za-z0-9_./-]+\.md)`(?:〔分支 ([A-Za-z0-9_-]+)〕)?(?:〈([^〉]+)〉)?')
 BRANCH_LINK_RE = re.compile(r'\]\(([A-Za-z0-9_.-]+\.md)#branch-([A-Za-z0-9_-]+)\)')
 # Whole official files are not runtime resources; plugin-authoring.md is now self-authored.
 RETIRED_RESOURCES = ('skills/luca-surge/references/upstream-SKILL.md',
@@ -300,23 +328,175 @@ OBLIGATIONS = (
     ('skills/luca-core/references/review.md', '## 受派：执行与回传'),
     ('skills/luca-core/references/review.md', '## 受派停查'),
     ('skills/luca-core/references/review.md', '## Git 提交署名'),
-    ('skills/luca-work/SKILL.md', '## 分支'),
-    ('skills/luca-work/SKILL.md', '## 资源与触发'),
+    ('skills/luca-work/SKILL.md', '## 内容'),
+    ('skills/luca-work/SKILL.md', '## 运行与资源'),
     ('skills/luca-agent/references/minis.md', '## 配置接口'),
     ('skills/luca-agent/references/minis.md', '## 上下文与目录'),
     ('skills/luca-core/SKILL.md', '## 执行闭环'),
     ('skills/luca-core/SKILL.md', '## 路由'),
     ('skills/luca-core/SKILL.md', '## 子代理角色与派发'),
     ('skills/luca-core/references/execution.md', '## 执行闭环'),
+    ('skills/luca-core/references/execution.md', '## 计划与范围'),
+    ('skills/luca-core/references/execution.md', '## 异步、重试与进度'),
+    ('skills/luca-core/references/execution.md', '## 秘密授权与落盘例外'),
+    ('skills/luca-core/references/execution.md', '## 数据投影'),
+    ('skills/luca-core/references/execution.md', '## 测试、辅助进程与生产取证'),
     ('skills/luca-core/references/execution.md', '## 授权与安全'),
     ('skills/luca-core/references/execution.md', '## 写入、临时产物与清理'),
     ('skills/luca-core/references/execution.md', '## 任务专用目录清理'),
     ('skills/luca-core/references/execution.md', '## 仓库命令前'),
+    ('skills/luca-core/references/execution.md', '## 首次登记与新候选'),
+    ('skills/luca-core/references/execution.md', '## 代价与数字'),
     ('skills/luca-agent/references/sync.md', '## 资源与触发'),
     ('skills/luca-agent/references/sync.md', '## 风险分级'),
     ('skills/luca-agent/references/sync.md', '## 同步顺序'),
     ('skills/luca-agent/references/memory-common.md', '## 检索与采用'),
     ('skills/luca-agent/references/memory-common.md', '## 写入与核验'))
+
+# 义务强度：同一分句内在目标之前，最后一个读/加载动词须匹配声明的义务类型；可选、按需、
+# 条件、按/见/加等弱化措辞或强词覆盖否定/按需完整读/不读均为降级，裸“按/见/加”不算通用强读。
+WEAK = re.compile(r'(?:无需|无须|不需要|不要求|不必|非必|不再|禁止|不应|不得|免于|可选择|可以|可选|按需|条件|视情况|视需|建议|择机|可不|可|不|免|未)'
+                  r'\s*(?:先|另|必须|一律|再|仅|已)?\s*(?:完整)?(?:加载|读取?|阅读|合读|按|见|加)')
+VERB = re.compile(r'(先完整加载|必须完整加载|另加载|先加载|完整加载|完整读取?|已加载|先读|另读|合读|读取?|加载|按|见|加)(?:的)?\s*$')
+
+
+def _resource_rel(path, src):
+    return 'skills/' + path if CROSS_RESOURCE_RE.fullmatch(path) else skill_root(src) + '/' + path
+
+
+@lru_cache(maxsize=4096)
+def normalize_same_file(line, src):
+    """只沿用本行最近的显式路径，保留其原始包前缀。"""
+    last = None
+
+    def expand(m):
+        nonlocal last
+        if m[1]:
+            last = m[1]
+            return m[0]
+        return last or m[0]
+
+    return re.sub(r'(`(?:luca-[a-z0-9-]+/)?references/[A-Za-z0-9_./-]+\.md`)|同文件(?=〔分支 )',
+                  expand, line)
+
+
+def branch_body(body, name):
+    if not name:
+        return body
+    begin, end = '<!-- BEGIN %s -->' % name, '<!-- END %s -->' % name
+    if body.count(begin) != 1 or body.count(end) != 1 or body.index(begin) >= body.index(end):
+        return ''
+    return body.split(begin)[1].split(end)[0]
+
+
+def title(body, name):
+    return body.splitlines().count('## ' + name) == 1
+
+
+def contains(text, words):
+    """同一动作列表中的重复词须分别出现，不能借用目标名。"""
+    start = 0
+    for word in words:
+        pos = text.find(word, start)
+        if pos < 0:
+            return False
+        start = pos + len(word)
+    return True
+
+
+# 相邻目标由「及、和、与、或」共用前一读取动词。其余指针隔开动作域。
+POINTER = re.compile(r'`(?:(?:luca-[a-z0-9-]+/)?references/[\w./-]+\.md|luca-[a-z0-9-]+)`'
+                     r'(?:〔分支 [\w-]+〕)?|〔分支 [\w-]+〕')
+
+
+def pointers(seg, r):
+    for m in POINTER.finditer(seg):
+        raw = m[0]
+        if r.kind in ('load', 'load-own', 'mention'):
+            if raw == '`' + r.target + '`':
+                yield m
+        elif raw.startswith('〔'):
+            if r.src == r.target and raw == '〔分支 %s〕' % r.branch:
+                yield m
+        else:
+            ptr = PATH_PTR_RE.fullmatch(raw)
+            if ptr and _resource_rel(ptr[1], r.src) == r.target and ptr[2] == r.branch:
+                yield m
+
+
+def prefix_before(seg, pos):
+    prefix = seg[:pos]
+    for prev in reversed(list(POINTER.finditer(prefix))):
+        if prefix[prev.end():].strip() in ('和', '及', '与', '或'):
+            prefix = prefix[:prev.start()]
+        else:
+            # 目标前已经出现其他资源且非共用动词时，从上一个资源之后另起。
+            if 'references/' in prev[0] or prev[0].startswith('〔'):
+                prefix = prefix[prev.end():]
+            break
+    return prefix.rstrip()
+
+
+def obligation_ok(prefix, r):
+    if WEAK.search(prefix):
+        return False
+    if r.kind == 'mention':
+        return prefix.endswith(r.actions[-1])
+    verb = VERB.search(prefix)
+    if not verb:
+        return False
+    word = verb[1]
+    if r.kind in ('load', 'load-own'):
+        return word in ('先完整加载', '必须完整加载')
+    if r.obligation == 'loaded':
+        return word == '已加载'
+    if r.obligation == 'complete':
+        return word in ('完整读', '完整读取', '先完整加载', '必须完整加载')
+    return r.obligation == 'bare' or word not in ('按', '见', '加', '已加载')
+
+
+def section_ok(suffix, r, target_body):
+    if r.heading and not title(branch_body(target_body, r.branch), r.heading):
+        return False
+    if not r.section:
+        return True
+    sections = terms(r.section)
+    if not all(title(target_body, s) for s in sections):
+        return False
+    # 「仅核 CI 读其」与前面的整文件读取共用路径。
+    marker = '及'.join('〈' + s + '〉' for s in sections)
+    if r.section == '代码双轴与 CI':
+        return suffix.startswith('，仅核 CI 读其' + marker)
+    if suffix.startswith(marker):
+        return all(title(branch_body(target_body, r.branch), s) for s in sections)
+    return suffix.startswith('及' + marker)
+
+
+@lru_cache(maxsize=1024)
+def segments(body, src, branch):
+    return tuple((line, seg) for raw in branch_body(body, branch).splitlines()
+                 if raw.strip() for line in [normalize_same_file(raw, src)]
+                 for seg in re.split('[；。]', line) if seg)
+
+
+def route_ok(body, route, target_body=None):
+    r = route
+    for line, seg in segments(body, r.src, r.in_branch):
+        if not contains(seg, r.actions) or not contains(line, r.exceptions):
+            continue
+        if r.kind == 'text':
+            return True
+        for m in pointers(seg, r):
+            prefix = prefix_before(seg, m.start())
+            suffix = seg[m.end():]
+            if not contains(prefix, r.actions) or not contains(suffix, r.after):
+                continue
+            if r.kind == 'load-own' and '当前端资源' in seg:
+                continue
+            if obligation_ok(prefix, r) and section_ok(suffix, r, target_body or ''):
+                return True
+    return False
+
 
 class Guard:
     def __init__(self, root):
@@ -421,7 +601,6 @@ class Guard:
     def edges(self, bodies, reg):
         """加载边、资源边与包内文件全部从正文和资源登记现读，不再有独立边登记表。"""
         load_count = resource_count = 0
-        path_required_missing = 0
         for src,body in bodies.items():
             for m in LOAD_RE.finditer(body):
                 load_count += 1
@@ -435,21 +614,16 @@ class Guard:
                 self.resource(src,target)
                 if reg is not None and rel not in reg.get(rel.split('/')[1], ()):
                     self.problem('资源未登记')
-            for target,skill in REQUIRED_LOADS:
-                if target!=src: continue
-                if '/' in skill:
-                    # 路径形态的必需读取本身就依赖资源路径：一条资源路径都没核到时它必然缺失，
-                    # 与「0 条资源路径被核对」同源，归入不完整而不是结构错误。
-                    if not re.search(r'(?:先完整读取|必须完整读取)\s*`'+re.escape(skill)+r'`', body):
-                        path_required_missing += 1
-                elif not any(m[2]==skill and m[1] in REQUIRED_VERBS for m in LOAD_RE.finditer(body)):
-                    self.problem('必需加载降级')
-        # 必读片段都带资源路径，缺失与路径形态的必需读取同样计入，资源路径为空时归入不完整。
-        path_required_missing += sum(fragment not in bodies.get(src,'') for src,fragment in REQUIRED_READS)
+        # 结构化路由：触发词与精确加载/分支目标须共存于同一规则行，防删词、降级或串分支。
+        for route in REQUIRED_ROUTES:
+            src = route[0]
+            body = bodies.get(src, '')
+            if not body:
+                self.problem('路由源缺失'); continue
+            if not route_ok(body, route, bodies.get(route[2])):
+                self.problem('必需加载降级', incomplete=not resource_count)
         if not load_count: self.problem("0 条加载语句被核对", incomplete=True)
         if not resource_count: self.problem("0 条资源路径被核对", incomplete=True)
-        else:
-            for _ in range(path_required_missing): self.problem('必需加载降级')
         for name,res in (reg or {}).items():
             pkg=self.root/'skills'/name
             for dp,dirs,files in os.walk(pkg,followlinks=False):
@@ -586,9 +760,11 @@ class Guard:
 
     def branches(self,bodies):
         for src,body in bodies.items():
+            # 同文件指针先按同行最近显式路径正规化，再核锚点、唯一 BEGIN/END 与成对顺序。
+            norm_body='\n'.join(normalize_same_file(line,src) for line in body.splitlines())
             targets=[('skills/'+f if CROSS_RESOURCE_RE.fullmatch(f) else skill_root(src)+'/'+f,b)
-                     for f,b in BRANCH_PTR_RE.findall(body)]
-            targets+=[(str(Path(src).parent/f),b) for f,b in BRANCH_LINK_RE.findall(body)]
+                     for f,b in BRANCH_PTR_RE.findall(norm_body)]
+            targets+=[(str(Path(src).parent/f),b) for f,b in BRANCH_LINK_RE.findall(norm_body)]
             for rel,name in targets:
                 text=bodies.get(rel,'')
                 span='<!-- BEGIN %s -->'%name, '<!-- END %s -->'%name
