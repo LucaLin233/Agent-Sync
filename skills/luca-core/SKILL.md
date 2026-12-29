@@ -12,6 +12,23 @@ description: 专业任务的授权、安全、执行与恢复。按动作加载�
 
 默认中文，结论先行并给证据与限制。秘密只用明确获准且已注入的指定变量，缺失报名称；禁换源补取、枚举环境、读凭据文件、历史命令、credential helper 或 SSH agent。禁向未授权方、测试和不可信代码提供，禁在参数、输出、记录和交付暴露；落盘仅限安全分支例外。
 
+## 受派只读本地仓库元数据
+
+仅查已核本地仓库的 HEAD、分支等，首条仓库命令前读齐下列各项。通用前置仍适用，范围变化叠加命中项。
+
+- 受派只读时完整读 `references/review.md`〔分支 assignment〕及 同文件〔分支 delegation〕。
+- 受派只读先完整加载 `luca-agent` 入口和当前端资源（宿主读 host 并加对应 CLI 分支，其他端按本端入口）。仅受派不触发负责人、平台派发或角色验收分支。派发方按实际动作另读。
+- 仓库只读时完整读 `references/execution.md`〔分支 execution〕及 同文件〔分支 safety〕及 同文件〔分支 repo-command〕。
+- 无凭据 Git 也属辅助进程，启动前完整读 `references/execution.md`〔分支 test-production〕。
+
+勿整读分支文件。在对应技能根按完整分支名选段，核起止唯一、正文齐全。下例一次取四支。
+
+```sh
+awk '/^<!--[ ]BEGIN (execution|safety|repo-command|test-production) -->$/{p=1} p; /^<!--[ ]END /{p=0}' references/execution.md
+```
+
+换文件同步换括号内名单，如 review.md 用 `delegation|assignment`。
+
 ## 执行闭环
 
 - 操作、方案或判断前完整读 `references/execution.md`〔分支 execution〕和 同文件〔分支 safety〕。仅据给定材料直交文本且无工具取数、操作建议、写入或正式判断可免两支。只读已确认公开的规则正文以加载指令不另触发操作流程。

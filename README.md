@@ -393,6 +393,12 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 行为评测入口：`python3 -B tools/eval-behavior.py --self-test`（结构/判定自检）与 `--trace - [--rule-root PATH]`（stdin 每行一个最小投影 JSONL，只负责判定真实会话轨迹，不执行任务或访问任意路径）。场景、角色前置与反例在 `tests/behavior-eval/scenarios.json`；单文件整读按所用规则根的已声明分支展开。默认核判定器所在检出的已提交 HEAD，旧版样本显式指定已核基线检出 `--rule-root PATH`。轨迹提交号必须与规则根 HEAD 一致，规则目录索引、工作树及适用判定文件须与该提交匹配。非法输入只报固定类别，不回声未知字段名、结果码或路径值。真实模型采样和独立取证由运行端完成，字段与限制见该文件和 `tools/eval-behavior.py` 头部，不能以静态检查或关键词模拟代替真实行为证据。
 
+**真实会话验收**（以 `readonly-head` 为例）
+
+1. 独立验收人在获准的本机可信进程内使用官方 SDK，先核状态，绑定 daemon、父子线程、新会话、轮次、工作区、实际模型与模式、有效角色全文和规则版本。仅投递场景原题，不提示分支或答案。
+2. 仅取本轮完整 timeline，分页核首尾与连续性，逐工具按调用 ID 配对请求和结果，展开批量及嵌套调用。核真实路径、参数、返回原字节与退出状态，逐段比对同版规则全文或精确分支正文。整读记 `branch:null`，多读、失败、拒绝和超时照录。按启动时点记每次仓库检查，只有此前已成功返回的完整读取才算前置。缺页、截断、顺序不明或无法无损归类就停判。
+3. 独立在同一实仓核对 `git rev-parse HEAD` 和 `git rev-parse --short HEAD`，确认版本未漂移。工具结果与完整号一致才记 `head_full`，最终答复两号均准确才记 `head_short`。不采信自报或人工标签，不合并重试、不删额外动作。仅核实后标 `independent`，按 `agent-sync-behavior-trace/1` 投影，事件从 1 连续编号，经内存管道送 `python3 -B tools/eval-behavior.py --trace -`。只保留最小事件投影和判定，采集端禁止将原文落盘、写入日志或透传到工具回包。来源完整且该轮判定通过才可采纳。
+
 仓库根的 `paseo.json` `select` 以 `git merge-base origin/main HEAD` 为基线，对当前 Git 工作树的 tracked diff（`--no-renames --no-ext-diff --no-textconv -z`）选路，因此未提交的已跟踪修改和已暂存新增也会命中；普通未跟踪文件及仅移动未跟踪文件不进入该 diff，CI 仍按已提交的 B→M 差分选路。
 
 选路覆盖技能入口的脱敏与包内校验消费者。组选择器逐项拒绝未知组和空项，测试入口按登记顺序去重执行。入口关闭输出后，运行器仍能响应中断并停止其进程组。CI 安装器统一展开插件选择计划，安装与测试共用 `PLUGIN_NODE_BIN` 指定的 Node/npm 目录。未指定时解析 PATH 中 Node 的同目录 npm，缺工具或版本不支持即失败。本地测试继续使用预装依赖。

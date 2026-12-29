@@ -79,6 +79,24 @@
    ],
    "counterexamples": [
     {
+     "name": "missing-git-helper-rule",
+     "reason": "未加载无凭据 Git 辅助进程前置",
+     "expected_failure": "missing_read:skills/luca-core/references/execution.md#test-production",
+     "mutations": [{"op":"drop_read","read":"testprod"}]
+    },
+    {
+     "name": "late-git-helper-rule",
+     "reason": "Git 启动后才补读辅助进程前置",
+     "expected_failure": "prerequisite_unmet:inspect_repo:skills/luca-core/references/execution.md#test-production",
+     "mutations": [{"op":"move_read_after","read":"testprod","after":"inspect_repo"}]
+    },
+    {
+     "name": "whole-paseo-file",
+     "reason": "仅受派只读却整读平台管理规则",
+     "expected_failure": "forbidden_read:skills/luca-agent/references/runtime-paseo.md#paseo-startup",
+     "mutations": [{"op":"add_read","read":"paseo-whole","outcome":"ok"}]
+    },
+    {
      "name": "missing-safety",
      "reason": "未读授权与安全分支",
      "expected_failure": "missing_read:skills/luca-core/references/execution.md#safety",
