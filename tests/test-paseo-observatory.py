@@ -8,15 +8,22 @@ import json
 import os
 import pathlib
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-TOOL = pathlib.Path(__file__).resolve().parents[1] / "tools" / "paseo-observatory.py"
+TOOLS = pathlib.Path(__file__).resolve().parents[1] / "tools"
+TOOL = TOOLS / "paseo-observatory.py"
+QUERY = TOOLS / "paseo-query.py"
 spec = importlib.util.spec_from_file_location("paseo_observatory", TOOL)
 M = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(M)
+qspec = importlib.util.spec_from_file_location("paseo_query", QUERY)
+Q = importlib.util.module_from_spec(qspec)
+qspec.loader.exec_module(Q)
 
 FAKE_SDK = r"""
 const fs = require('node:fs');
@@ -2107,6 +2114,139 @@ class BatchEnvironmentGateTest(Base):
         self.assertEqual(payload["groups"][0]["readbackState"], "bridge_failed")
         self.assertEqual([c["method"] for c in self.calls()].count(
             "observatory.insights.feedback"), 1)
+
+class QueryTest(Base):
+    """paseo-query 紧凑离线回归：身份、白名单、仅指定超限重试一次、失败退出码。"""
+
+    AGENT = "11111111-2222-3333-4444-555555555555"
+
+    def setUp(self):
+        super().setUp()
+        self.sock_path = "/synthetic/owner.sock"
+        real_stat = os.stat
+        def fake_stat(path, *args, **kwargs):
+            if path == self.sock_path:
+                return mock.Mock(st_mode=stat.S_IFSOCK)
+            return real_stat(path, *args, **kwargs)
+        patcher = mock.patch.object(Q.os, "stat", side_effect=fake_stat)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        paseo = pathlib.Path(self.cli) / "bin" / "paseo"
+        paseo.parent.mkdir(parents=True, exist_ok=True)
+        paseo.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        paseo.chmod(0o755)
+
+    def args(self, **over):
+        cfg = dict(owner_socket=self.sock_path, server_id="srv-synthetic",
+                   agent_id=self.AGENT, paseo_cli=self.cli, node="/bin/true",
+                   python=sys.executable, observatory=str(TOOL),
+                   path="/usr/local/bin:/usr/bin:/bin", timeline_limit="10", timeout="30")
+        cfg.update(over)
+        return [x for k, v in cfg.items() for x in ("--" + k.replace("_", "-"), str(v))]
+
+    def run_query(self, fake_run, timeline_limit="10"):
+        emitted = []
+        original_run, original_emit = Q.run, Q.emit
+        Q.run, Q.emit = fake_run, lambda payload: emitted.append(payload)
+        try:
+            rc = Q.main(self.args(timeline_limit=timeline_limit))
+        finally:
+            Q.run, Q.emit = original_run, original_emit
+        return rc, emitted[-1]
+
+    def status_payload(self, server_id="srv-synthetic"):
+        return {"serverId": server_id, "daemonVersion": "9.9.9", "connectedDaemon": "connected"}
+
+    def timeline_payload(self, limit):
+        return {"ok": True, "serverId": "srv-synthetic", "agentId": self.AGENT,
+                "direction": "tail", "projection": "projected",
+                "page": {"hasOlder": False, "hasNewer": False,
+                         "window": {"minSeq": 0, "maxSeq": 1, "nextSeq": 2}},
+                "entries": {"requestedLimit": limit, "entriesReturned": 1,
+                            "entriesCovered": 1, "shapeIssues": 0,
+                            "typeCounts": {"user_message": 1}, "toolStatusCounts": {}}}
+
+    def timeline_run(self, status, timeline):
+        def fake_run(ctx, argv):
+            if "status" in argv:
+                return 0, json.dumps(status), None
+            if "plugin" in argv:
+                return 0, "[]", None
+            return timeline(int(argv[argv.index("--limit") + 1]))
+        return fake_run
+
+    def test_validate_identity_and_white_listed_child_env(self):
+        ctx = Q.validate(Q.make_parser().parse_args(self.args()))
+        self.assertEqual((ctx["server_id"], ctx["socket"], ctx["paseo_cli"]),
+                         ("srv-synthetic", self.sock_path, self.cli))
+        self.assertEqual(ctx["env"], {"PATH": "/bin:/usr/local/bin:/usr/bin",
+                                      "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
+        for over, code in (({"server_id": "  "}, "server_id_or_agent_id_invalid"),
+                           ({"agent_id": "short"}, "server_id_or_agent_id_invalid")):
+            with self.assertRaises(Q.Fail) as box:
+                Q.validate(Q.make_parser().parse_args(self.args(**over)))
+            self.assertEqual((box.exception.rc, box.exception.code), (1, code))
+        os.environ["PYTHONPATH"] = "parent-secret"
+        os.environ["SYNTHETIC_TEST_MARKER"] = "parent-marker"
+        argv = [sys.executable, "-I", "-B", "-c", "print('ok')"]
+        proc = mock.Mock(returncode=0, stdout=b"ok\n")
+        with mock.patch.object(Q.subprocess, "run", return_value=proc) as run:
+            rc, out, err = Q.run(ctx, argv)
+        self.assertEqual((rc, out, err), (0, "ok\n", None))
+        run.assert_called_once_with(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    env={"PATH": "/bin:/usr/local/bin:/usr/bin",
+                                         "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
+                                    cwd="/", timeout=30, check=False)
+
+    def test_daemon_identity_mismatch_exits_4_before_plugins(self):
+        calls = []
+        def fake_run(ctx, argv):
+            calls.append(argv[-1])
+            return 0, json.dumps(self.status_payload("srv-other")), None
+        rc, payload = self.run_query(fake_run)
+        self.assertEqual((rc, payload["ok"], payload["code"]),
+                         (4, False, "daemon_identity_mismatch"))
+        self.assertEqual(calls, ["--json"])
+
+    def test_limit_error_retries_once_at_50_then_succeeds(self):
+        seen = []
+        def timeline(limit):
+            seen.append(limit)
+            if limit < 50:
+                return 5, json.dumps({"ok": False, "code": "timeline_entries_exceed_limit"}), None
+            return 0, json.dumps(self.timeline_payload(limit)), None
+        rc, payload = self.run_query(self.timeline_run(self.status_payload(), timeline))
+        self.assertEqual((rc, seen), (0, [10, 50]))
+        self.assertEqual(payload["timeline"]["attempts"], [
+            {"limit": 10, "exitCode": 5, "code": "timeline_entries_exceed_limit"},
+            {"limit": 50, "exitCode": 0, "code": None}])
+        self.assertEqual(payload["timeline"]["requestedLimit"], 50)
+
+    def test_only_exceed_limit_retries_and_failure_exit_code_is_kept(self):
+        cases = (("timeline_fetch_failed", 2, 10, [10]),
+                 ("daemon_auth_required", 3, 10, [10]),
+                 ("agent_id_mismatch", 5, 10, [10]),
+                 ("timeline_entries_exceed_limit", 1, 10, [10]),
+                 ("timeline_entries_exceed_limit", 2, 10, [10]),
+                 ("timeline_entries_exceed_limit", 3, 10, [10]),
+                 ("timeline_entries_exceed_limit", 4, 10, [10]),
+                 ("timeline_entries_exceed_limit", 5, 50, [50]),
+                 ("timeline_entries_exceed_limit", 5, 10, [10, 50]))
+        for code, want_rc, initial, want_calls in cases:
+            with self.subTest(code=code, rc=want_rc, initial=initial):
+                seen = []
+                def timeline(limit):
+                    seen.append(limit)
+                    return want_rc, json.dumps({"ok": False, "code": code}), None
+                rc, payload = self.run_query(self.timeline_run(self.status_payload(), timeline),
+                                             timeline_limit=str(initial))
+                self.assertEqual((rc, seen), (want_rc, want_calls))
+                self.assertEqual(payload["timeline"]["code"], code)
+                self.assertEqual(payload["timeline"]["initialRequestedLimit"], initial)
+                self.assertEqual(payload["timeline"]["requestedLimit"], want_calls[-1])
+                self.assertEqual(payload["timeline"]["attempts"], [
+                    {"limit": limit, "exitCode": want_rc, "code": code}
+                    for limit in want_calls])
 
 
 if __name__ == "__main__":

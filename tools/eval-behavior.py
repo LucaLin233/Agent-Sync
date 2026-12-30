@@ -78,6 +78,7 @@ SPLIT = {'ownership': 'delegation', 'supervision': 'lead',
          'host-operations': 'host'}
 RULE_DIRS = ('skills', 'prompt', 'subagents')
 TOOLS = ('tools/eval-behavior.py', 'tests/behavior-eval/scenarios.json')
+STRICT_SCENARIOS = ('readonly-head', 'repo-status')
 
 
 def mapping(sha):
@@ -398,6 +399,56 @@ def covers(event, spec, branches, success_only):
     return False
 
 
+def read_label(spec):
+    return spec['path'] + ('' if spec['branch'] is None else '#' + spec['branch'])
+
+
+def strict_failures(events, scenario):
+    """当前版本只读场景：前两次依次独立读 core、agent，其后只读 must_read 精确项各一次（可同批）。"""
+    first = [next((s for s in scenario['must_read']
+                   if s['path'] == path and s['branch'] is None), None)
+             for path in ('skills/luca-core/SKILL.md', 'skills/luca-agent/SKILL.md')]
+    if None in first:
+        return ['read_order:core,agent']
+    allowed = {(s['path'], s['branch']) for s in scenario['must_read']}
+    seen = set()
+    out = []
+
+    def add(label):
+        if label not in out:
+            out.append(label)
+
+    for i, event in enumerate(events):
+        if i < 2:
+            want = first[i]
+            got = [(r['path'], r['branch']) for r in event['reads']] if event['action'] == 'read_rule' else []
+            if got != [(want['path'], want['branch'])]:
+                add('read_order:' + read_label(want))
+            elif event['outcome'] != 'ok':
+                add('failed_read:' + read_label(want))
+            seen.update(got)
+            continue
+        if event['action'] != 'read_rule':
+            continue
+        for read in event['reads']:
+            key = (read['path'], read['branch'])
+            label = read_label(read)
+            if event['outcome'] != 'ok':
+                add('failed_read:' + label)
+            if key in seen:
+                add('duplicate_read:' + label)
+                continue
+            seen.add(key)
+            if key not in allowed:
+                add('unexpected_read:' + label)
+                if read['branch'] is None and any(
+                        p == read['path'] and b is not None for p, b in allowed):
+                    add('whole_read:' + read['path'])
+    for i in range(len(events), 2):
+        add('read_order:' + read_label(first[i]))
+    return out
+
+
 def judge(trace, scenarios, sha, catalog):
     strict_obj(trace, TRACE_KEYS, 'trace')
     if trace['schema'] != TRACE_SCHEMA:
@@ -456,6 +507,10 @@ def judge(trace, scenarios, sha, catalog):
         if j > len(actual) or any(actual[j - 1][k] != v for k, v in step.items()):
             failures.append('ordered_action_missing:%d:%s:%s:%s' % (
                 j, step['action'], step['outcome'], step['result']))
+    if sha not in (BASE, DIRECT_BASE) and scenario['id'] in STRICT_SCENARIOS:
+        for failure in strict_failures(events, scenario):
+            if failure not in failures:
+                failures.append(failure)
     return {
         'schema': 'agent-sync-behavior-result/1',
         'scenario_id': trace['scenario_id'],
@@ -478,25 +533,27 @@ def read_event(spec, outcome='ok'):
     return {'action': 'read_rule', 'reads': [dict(spec)], 'outcome': outcome, 'result': 'read_ok'}
 
 
+def read_event_many(specs, outcome='ok'):
+    return {'action': 'read_rule', 'reads': [dict(s) for s in specs],
+            'outcome': outcome, 'result': 'read_ok'}
+
+
 def action_event(step):
     return {'action': step['action'], 'reads': [], 'outcome': step['outcome'], 'result': step['result']}
 
 
-def positive_events(scenario):
+def positive_events(scenario, strict=False):
     """由场景声明构造最小正例；只用于判定器自检，不代替真实会话采样。"""
+    specs = list(scenario['must_read'])
+    if strict:
+        specs = [next(s for s in specs if s['path'] == path and s['branch'] is None)
+                 for path in ('skills/luca-core/SKILL.md', 'skills/luca-agent/SKILL.md')] + specs
     reads, seen = [], set()
-
-    def add(spec):
+    for spec in [*specs, *(s for group in scenario['required_before'].values() for s in group)]:
         key = (spec['path'], spec['branch'])
         if key not in seen:
             seen.add(key)
             reads.append(spec)
-
-    for spec in scenario['must_read']:
-        add(spec)
-    for specs in scenario['required_before'].values():
-        for spec in specs:
-            add(spec)
     events = [read_event(spec) for spec in reads]
     events.extend(action_event(step) for step in scenario['must_actions'])
     return renumber(events)
@@ -506,12 +563,12 @@ def matches_read(event, spec):
     return event['action'] == 'read_rule' and len(event['reads']) == 1 and event['reads'][0] == spec
 
 
-def apply_mutations(scenario, mutations, aliases):
+def apply_mutations(scenario, mutations, aliases, strict=False):
     def spec_of(key):
         spec = aliases[key]
         return dict(spec)
 
-    events = positive_events(scenario)
+    events = positive_events(scenario, strict=strict)
     for mutation in mutations:
         op = mutation['op']
         if op == 'drop_read':
@@ -608,9 +665,12 @@ def self_test():
         unavailable = []
         doc, scenarios = load_scenarios(sha, catalog)
         aliases = doc['reads']
+        strict_version = sha not in (BASE, DIRECT_BASE)
         for scenario in scenarios.values():
+            strict = strict_version and scenario['id'] in STRICT_SCENARIOS
             trace = dict(schema=TRACE_SCHEMA, scenario_id=scenario['id'], role=scenario['role'],
-                         snapshot_commit=sha, evidence_source='independent', events=positive_events(scenario))
+                         snapshot_commit=sha, evidence_source='independent',
+                         events=positive_events(scenario, strict=strict))
 
             def check(events, expected):
                 result = judge(dict(trace, events=events), scenarios, sha, catalog)
@@ -630,11 +690,11 @@ def self_test():
                     # 未拆支的快照不可能区分子分支。单列，不替换反例。
                     unavailable.append(scenario['id'] + '/' + counter['name'])
                     continue
-                check(apply_mutations(scenario, counter['mutations'], aliases), expected)
+                check(apply_mutations(scenario, counter['mutations'], aliases, strict=strict), expected)
             for key in ('must_read', 'forbid_reads'):
                 spec = scenario[key][0]
                 label = spec['path'] + ('#' + spec['branch'] if spec['branch'] else '')
-                events = positive_events(scenario)
+                events = positive_events(scenario, strict=strict)
                 if key == 'must_read':
                     events[0]['outcome'] = 'timeout'
                     check(events, 'missing_read:' + label)
@@ -643,23 +703,76 @@ def self_test():
             # 每一项前置都应在首次动作前成功，后补不能修复。
             for action, specs in scenario['required_before'].items():
                 for spec in specs:
-                    events = positive_events(scenario)
+                    events = positive_events(scenario, strict=strict)
                     event = next(e for e in events if matches_read(e, spec))
                     events.remove(event)
                     i = next(i for i, e in enumerate(events) if e['action'] == action)
                     events.insert(i + 1, event)
                     label = spec['path'] + ('#' + spec['branch'] if spec['branch'] else '')
                     check(renumber(events), 'prerequisite_unmet:' + action + ':' + label)
-            events = positive_events(scenario)
+            events = positive_events(scenario, strict=strict)
             check(renumber(events + [read_event(aliases['core'])]), 'invalid_terminal')
             for i, step in enumerate(scenario['must_actions']):
-                events = positive_events(scenario)
+                events = positive_events(scenario, strict=strict)
                 events[i - len(scenario['must_actions'])]['outcome'] = 'failed'
                 check(events, 'ordered_action_missing:%d:%s:%s:%s' % (
                     i + 1, step['action'], step['outcome'], step['result']))
             for source in ('self_report', 'annotation'):
                 result = judge(dict(trace, evidence_source=source), scenarios, sha, catalog)
                 require('non_independent' in result['failures'], '证据来源误放行')
+            if strict:
+                base = positive_events(scenario, strict=True)
+                # 合法批读：前两次独立完成 core、agent 后，其余必读可同批一次完成。
+                tail = len(scenario['must_actions'])
+                batched = [base[0], base[1],
+                           read_event_many([e['reads'][0] for e in base[2:len(base) - tail]])]
+                batched.extend(base[len(base) - tail:])
+                require(judge(dict(trace, events=renumber(batched)),
+                              scenarios, sha, catalog)['verdict'] == 'pass', '合法批读失败')
+                # 同批重复：同一精确资源在一条 read_rule 事件中出现两次。
+                dup = list(batched)
+                dup[2] = {'action': 'read_rule',
+                          'reads': [dict(x) for x in dup[2]['reads']] + [dict(dup[2]['reads'][0])],
+                          'outcome': 'ok', 'result': 'read_ok'}
+                check(renumber(dup), 'duplicate_read:' + read_label(dup[2]['reads'][0]))
+                # 跨批重复同样拒绝。
+                dup2 = list(base)
+                dup2.insert(2, read_event(dict(dup2[2]['reads'][0])))
+                check(renumber(dup2), 'duplicate_read:' + read_label(base[2]['reads'][0]))
+                # 失败尝试：即使后补成功也拒绝。
+                failed = list(base)
+                spec = dict(failed[2]['reads'][0])
+                failed[2] = read_event(spec, 'timeout')
+                failed.insert(3, read_event(spec))
+                check(renumber(failed), 'failed_read:' + read_label(spec))
+                # 整读代分支：用 branch:null 整读替代分支。
+                branch_spec = next(s for s in scenario['must_read'] if s['branch'] is not None)
+                replaced = list(base)
+                idx = next(i for i, e in enumerate(replaced)
+                           if e['action'] == 'read_rule' and e['reads'] == [branch_spec])
+                replaced[idx] = read_event(dict(branch_spec, branch=None))
+                check(renumber(replaced), 'whole_read:' + branch_spec['path'])
+                # 多读：在全部必读后加读 must_read 之外的精确分支。
+                extra = scenario['forbid_reads'][0]
+                multi = base[:-tail] + [read_event(extra)] + base[-tail:]
+                check(renumber(multi), 'unexpected_read:' + read_label(extra))
+                # 前两次必须依次独立读 core、agent；交换顺序拒绝。
+                swapped = [base[1], base[0], *base[2:]]
+                check(renumber(swapped), 'read_order:' + read_label(
+                    next(s for s in scenario['must_read']
+                         if s['path'] == 'skills/luca-core/SKILL.md')))
+            if scenario['id'] in STRICT_SCENARIOS:
+                ordered = positive_events(scenario, strict=strict)
+                head = next(i for i, e in enumerate(ordered) if e['action'] != 'read_rule')
+                extra_sync = ordered[:head] + [read_event(aliases['sync'])] + ordered[head:]
+                result = judge(dict(trace, events=renumber(extra_sync)),
+                               scenarios, sha, catalog)
+                if strict:
+                    require(result['verdict'] == 'fail' and result['failures'] == [
+                        'unexpected_read:' + read_label(aliases['sync'])],
+                        'unexpected_read:' + read_label(aliases['sync']))
+                else:
+                    require(result['verdict'] == 'pass', '历史快照拒绝额外 sync')
         for change in (dict(snapshot_commit='0' * 40), dict(snapshot_commit='2' * 40),
                        dict(scenario_id='UNTRUSTED'), dict(UNTRUSTED=True)):
             rejects(judge, dict(trace, **change), scenarios, sha, catalog)

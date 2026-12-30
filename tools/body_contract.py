@@ -59,6 +59,20 @@ def _line_at(raw, i):
     return j, 1
 
 
+def _closing_line(raw, start):
+    """从 start 起找内容恰为 `---` 且带行终止符的结束行；返回 (行起点, 行终止符后偏移) 或 None。"""
+    i = start
+    while i <= len(raw):
+        ce, tl = _line_at(raw, i)
+        if tl == 0:
+            # 末行无行终止符 → 不算结束行；扫描到 EOF 无结束行
+            return None
+        if raw[i:ce] == b"---":
+            return i, ce + tl
+        i = ce + tl
+    return None
+
+
 def frontmatter_span(raw):
     """定位 frontmatter。命中 → (fm_end, body_start)；视为无 frontmatter → None。
 
@@ -75,22 +89,16 @@ def frontmatter_span(raw):
         term = 2
     else:                                 # 第 4 字节不是行终止符的起始
         return None
-    i = 3 + term
-    while i <= len(raw):
-        ce, tl = _line_at(raw, i)
-        if tl == 0:
-            # 末行无行终止符 → 不算结束行；扫描到 EOF 无结束行 → 无 frontmatter
-            return None
-        if raw[i:ce] == b"---":
-            fm_end = ce + tl
-            body = fm_end
-            if raw[body:body + 2] == CRLF:      # 再跳过紧随的一个行终止符（若存在）
-                body += 2
-            elif raw[body:body + 1] == LF:
-                body += 1
-            return fm_end, body
-        i = ce + tl
-    return None
+    closing = _closing_line(raw, 3 + term)
+    if closing is None:
+        return None
+    fm_end = closing[1]
+    body = fm_end
+    if raw[body:body + 2] == CRLF:        # 再跳过紧随的一个行终止符（若存在）
+        body += 2
+    elif raw[body:body + 1] == LF:
+        body += 1
+    return fm_end, body
 
 
 def body_bytes(raw):
@@ -159,15 +167,8 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 def _fm_inner(raw):
     """frontmatter 内层 bytes（不含起止行）；与 frontmatter_span 同口径，找不到结束行返回 None。"""
     start = 3 + (2 if raw[3:5] == CRLF else 1)
-    i = start
-    while i <= len(raw):
-        ce, tl = _line_at(raw, i)
-        if tl == 0:
-            return None
-        if raw[i:ce] == b"---":
-            return raw[start:i]
-        i = ce + tl
-    return None
+    closing = _closing_line(raw, start)
+    return None if closing is None else raw[start:closing[0]]
 
 
 def _load(text):

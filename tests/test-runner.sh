@@ -195,10 +195,11 @@ check('select：插件源码只命中本插件',P.select(['tools/paseo-agent-set
 check('select：共享插件入口辅助命中两个插件',P.select(['tests/paseo-plugin-entry.sh'])==[['smoke'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh']])
 check('select：插件 README、平台说明只 smoke',all(P.select([p])==[['smoke']] for p in ('tools/paseo-agent-setup/README.md','tools/paseo-tools/README.md','platforms/paseo/README.md')))
 check('select：读取器五个输入触发 gate',all(['group','gate'] in P.select(['skills/'+path]) for path in ('luca-core/references/review.md','luca-core/references/execution.md','luca-agent/references/runtime-host.md','luca-agent/references/runtime-codex.md','luca-agent/references/runtime-claude.md')))
+check('select：luca-core 与 luca-agent 入口变更均触发 gate',P.select(['skills/luca-core/SKILL.md'])==[['smoke'],['group','gate'],['case','eval-behavior.py'],['case','sync-all.sh']] and P.select(['skills/luca-agent/SKILL.md'])==[['smoke'],['group','gate'],['case','eval-behavior.py'],['case','test-redact.py'],['case','sync-all.sh']],str((P.select(['skills/luca-core/SKILL.md']),P.select(['skills/luca-agent/SKILL.md']))))
 check('select：目录适配器只命中 catalog，不误触 host',P.select(['platforms/paseo/codex-catalog/catalog-server.mjs'])==[['smoke'],['case','catalog-server.mjs']])
 check('select：根 prompt 只命中安装器',P.select(['prompt/OTHER.md'])==[['smoke'],['case','test-link-install.py']])
 check('select：DISPATCH 命中 Profile 渲染和安装器测试',P.select(['prompt/DISPATCH.md'])==[['smoke'],['case','test-link-install.py']])
-check('select：prompt 下所有文件仍命中安装器整目录复制',P.select(['prompt/DISPATCH.md'])==[['smoke'],['case','test-link-install.py']])
+check('select：prompt 嵌套新路径仍命中安装器整目录复制',P.select(['prompt/nested/new.md'])==[['smoke'],['case','test-link-install.py']])
 check('select：luca-work 入口变化命中 privacy',['case','test-redact.py'] in P.select(['skills/luca-work/SKILL.md']))
 check('select：目标登记变化命中 sync-all 包内校验',['case','sync-all.sh'] in P.select(['tools/sync-targets.json']))
 entries=sorted(str(p.relative_to(ROOT)) for p in (ROOT/'skills').glob('*/SKILL.md'))
@@ -210,6 +211,9 @@ check('select：实现变更保留正文直测并加 Minis 验收，测试改动
 check('select：环境预检工具或测试命中 preflight',
       P.select(['tools/paseo-env-preflight.py'])==[['smoke'],['case','test-paseo-env-preflight.py']]
       and P.select(['tests/test-paseo-env-preflight.py'])==[['smoke'],['case','test-paseo-env-preflight.py']])
+check('select：query 工具变更只补命中观测台测试',
+      P.select(['tools/paseo-query.py'])==[['smoke'],['case','test-paseo-observatory.py']]
+      and P.select(['tools/paseo-observatory.py'])==[['smoke'],['case','test-paseo-observatory.py']])
 check('select：归档备份预检工具或测试命中 backup-archive',
       P.select(['tools/check-backup-archive.py'])==[['smoke'],['case','test-check-backup-archive.py']]
       and P.select(['tests/test-check-backup-archive.py'])==[['smoke'],['case','test-check-backup-archive.py']])
@@ -231,7 +235,8 @@ check('select：混合修改取并集且各入口一次',P.select(['prompt/DISPA
 check('select：依赖安装器同时命中自检与两个插件消费者',P.select(['tests/plugin-deps.py'])==[['smoke'],['case','plugin-deps.py'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh']])
 check('select：runner/workflow 入口覆盖 plugin-deps 与两个插件',P.select(['tests/run-tests.sh'])==[['full'],['case','test-link-install.py'],['case','plugin-deps.py'],['group','auth'],['group','identity'],['group','minis-verify'],['group','cchp'],['case','test-paseo-observatory.py'],['case','test-paseo-env-preflight.py'],['case','test-check-backup-archive.py'],['case','catalog-server.mjs'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh'],['case','sync-all.sh'],['case','test-runner.sh']])
 check('select：已映射 .md 照表不作后缀豁免',all(x in P.select([p]) for p,x in (('skills/luca-agent/references/sync.md',['case','test-redact.py']),('skills/luca-agent/references/minis.md',['case','test-redact.py']),('skills/luca-surge/SKILL.md',['case','test-surge-package.py']))))
-check('select：退役的 lh 专项删除 diff 仍可选路且都落到 full',all(P.select([p])==[['full']] for p in ('tests/test-lh-collect.py','tests/test-lh-deploy.py','tests/test-lh-verify.py')),str([P.select([p]) for p in ('tests/test-lh-collect.py','tests/test-lh-deploy.py','tests/test-lh-verify.py')]))
+RETIRED=('tests/test-deploy-skill.py','tests/test-pack-skill-zip.py','tests/test-lh-collect.py','tests/test-lh-deploy.py','tests/test-lh-verify.py')
+check('select：退役专项删除 diff 仍可选路且都落到 full',all(P.select([p])==[['full']] for p in RETIRED),str([(p,P.select([p])) for p in RETIRED]))
 try:P.select(['tests/nope.py']);ok=False
 except ValueError:ok=True
 check('select：未知 tests 路径拒绝',ok)

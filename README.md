@@ -165,6 +165,8 @@ python3 -B tools/paseo-query.py \
 
 退出码：`0` 成功、`1` 输入不合法、`2` 环境/工具/超时（含时间线读取或桥接失败，例如 `timeline_fetch_failed`）、`3` 认证、`4` daemon `serverId` 身份不符（含时间线回包）、`5` 结构异常、时间线 `agentId` 不符、方向/投影/页长不符或其他查询失败。只读边界：只调用官方 CLI 的 `status --json`、`plugin ls --json` 与观测台桥的 `timeline summary`，不写反馈、不改配置、不读保存态、凭据、日志或完整会话历史；现场查询须按当次授权选择 daemon 和 agent。
 
+离线回归与观测台共用 `tests/test-paseo-observatory.py`：`sh tests/run-tests.sh case test-paseo-observatory.py` 覆盖 paseo-query 的身份不符、子进程白名单、仅指定超限重试一次及失败退出码；不触现场。
+
 ## Minis 三角色
 
 两个专业角色的适用场景统一维护在 `tools/sync-targets.json` 的子代理对象 `description`。Paseo 两个网关的同角色 `notes` 与它逐字一致。Minis 以已登记 `instructions` 的助理 ID 定位，先核实实际描述字段、长度限制及可恢复原值。字段不符或现场另有文案时暂停该项并确认取舍。内置 General 不参与，模型及思考档不随正文或描述同步。
@@ -389,9 +391,9 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 ## 测试与历史
 
-用法、选路及白名单环境见 `tests/run-tests.sh` 头部与实现；准入和成本见 `skills/luca-agent/references/test-authoring.md`。结构守卫退出码见 `tools/check-rules.py` 头部；测试将任何非零记为失败，`sync-all.sh` 只阻断 rc=1/3。结构通过不代替行为审查。
+用法、白名单环境及 runner 实现见 `tests/run-tests.sh`；选路表在 `tests/test_paths.py`，`sh tests/run-tests.sh render-paths` 输出逐行用例说明。准入和成本见 `skills/luca-agent/references/test-authoring.md`。结构守卫退出码见 `tools/check-rules.py` 头部；测试将任何非零记为失败，`sync-all.sh` 只阻断 rc=1/3。结构通过不代替行为审查。
 
-行为评测入口：`python3 -B tools/eval-behavior.py --self-test`（结构/判定自检）与 `--trace - [--rule-root PATH]`（stdin 每行一个最小投影 JSONL，只负责判定真实会话轨迹，不执行任务或访问任意路径）。场景、角色前置与反例在 `tests/behavior-eval/scenarios.json`；单文件整读按所用规则根的已声明分支展开。默认核判定器所在检出的已提交 HEAD，旧版样本显式指定已核基线检出 `--rule-root PATH`。轨迹提交号必须与规则根 HEAD 一致，规则目录索引、工作树及适用判定文件须与该提交匹配。非法输入只报固定类别，不回声未知字段名、结果码或路径值。真实模型采样和独立取证由运行端完成，字段与限制见该文件和 `tools/eval-behavior.py` 头部，不能以静态检查或关键词模拟代替真实行为证据。
+行为评测入口：`python3 -B tools/eval-behavior.py --self-test`（结构/判定自检）与 `--trace - [--rule-root PATH]`（stdin 每行一个最小投影 JSONL，只负责判定真实会话轨迹，不执行任务或访问任意路径）。场景、角色前置与反例在 `tests/behavior-eval/scenarios.json`；单文件整读按所用规则根的已声明分支展开。当前候选 HEAD（非登记历史快照）的 `readonly-head`、`repo-status` 额外严格判定：前两次事件须依次独立成功完整读 core、agent，其后只接受 `must_read` 其余精确资源各一次（可同批），拒绝重复、失败尝试、多读与整读代分支；历史快照保留原判定语义。默认核判定器所在检出的已提交 HEAD，旧版样本显式指定已核基线检出 `--rule-root PATH`。轨迹提交号必须与规则根 HEAD 一致，规则目录索引、工作树及适用判定文件须与该提交匹配。非法输入只报固定类别，不回声未知字段名、结果码或路径值。真实模型采样和独立取证由运行端完成，字段与限制见该文件和 `tools/eval-behavior.py` 头部，不能以静态检查或关键词模拟代替真实行为证据；判定器只核最小事件投影，不能证明投影来源完整，`--self-test` 用构造正例/负控自验规则，不等于真实会话验收。
 
 **按分支读取规则**
 

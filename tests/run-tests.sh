@@ -11,46 +11,7 @@
 # INT/TERM 清理后以 130/143 退出（SIGKILL 无法保证清理，不能报完成）。
 # 子进程环境不继承调用方：由本脚本内唯一构造点重建白名单（不复制 os.environ 再删）；
 # 调用方须先用 env -i 起最小白名单，这里只用其已核的 PATH，TMPDIR 默认 /tmp。
-# 变更路径→必跑套件（机器表 tests/test_paths.py；本块与 render-paths 输出须一致）：
-# >>> PATHS_RULES
-#   宿主安装器、目标登记与入口配置 → host
-#   固定认证读取 → auth
-#   CCHP 会话复用工具或自检 → cchp
-#   观测台窄入口工具或测试 → observatory
-#   Paseo 环境预检工具或测试 → preflight
-#   归档备份预检工具或测试 → backup-archive
-#   结构守卫或边登记 → gate
-#   行为评测判定器、场景及所依赖规则 → behavior
-#   正文契约测试与实现直测 → body
-#   Surge 包内文件、登记或包态测试 → surge 包态
-#   Surge 脚本或脚本测试 → surge 脚本
-#   脱敏实现、读取模板与 luca-work 入口 → privacy
-#   署名机械检查器、其测试与署名规则 → identity
-#   Minis 本端验收工具或工具测试 → minis-verify
-#   目录适配器源码、配置样例、说明或测试 → catalog
-#   插件依赖安装器及其自检 → plugin-deps
-#   插件依赖安装器 → 插件（agent-setup）消费者
-#   插件依赖安装器 → 插件（tools）消费者
-#   运行器、选路表或 CI 测试 workflow → plugin-deps 消费者
-#   统一会话装配插件源码、清单或测试 → 插件（agent-setup）
-#   Paseo 工具箱插件源码、清单或测试 → 插件（tools）
-#   正文契约变更 → Minis 验收消费者
-#   对象登记变更 → Minis 验收消费者
-#   运行器、选路表或 CI 测试 workflow → auth 消费者
-#   运行器、选路表或 CI 测试 workflow → identity 消费者
-#   运行器、选路表或 CI 测试 workflow → minis-verify 消费者
-#   运行器、选路表或 CI 测试 workflow → cchp 消费者
-#   运行器、选路表或 CI 测试 workflow → observatory 消费者
-#   运行器、选路表或 CI 测试 workflow → preflight 消费者
-#   运行器、选路表或 CI 测试 workflow → backup-archive 消费者
-#   运行器、选路表或 CI 测试 workflow → catalog 消费者
-#   运行器、选路表或 CI 测试 workflow → 插件（agent-setup）消费者
-#   运行器、选路表或 CI 测试 workflow → 插件（tools）消费者
-#   运行器、信号与本地选路回归 → runner
-#   按需包内校验（结构守卫＋技能包校验）、技能入口与运行器变更 → 包内校验
-#   运行器、选路表或 CI 测试 workflow → runner 消费者
-#   运行器与聚合入口 → full
-# <<<
+# 变更路径→必跑套件见 tests/test_paths.py；`sh tests/run-tests.sh render-paths` 输出逐行用例说明。
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 cd "$ROOT" || exit 1
