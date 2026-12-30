@@ -673,6 +673,14 @@ def self_test():
         else:
             bad('无效输入未拒绝')
 
+    cli = ['--trace', '-']
+    for runtime in ('codex', 'claude'):
+        args = cli + ['--runtime', runtime]
+        require(parse_cli(args) == ('trace', ROOT, runtime), '运行端参数')
+        require(parse_cli(args + ['--runtime', runtime])[0] == 'bad', '重复运行端')
+    require(parse_cli(cli) == ('trace', ROOT, 'codex'), '缺省运行端')
+    for suffix in (['--runtime'], ['--runtime', 'UNTRUSTED']):
+        require(parse_cli(cli + suffix)[0] == 'bad', '非法运行端')
     direct = dict(old)
     direct[reads['exec']['path']] = current[reads['exec']['path']]
     versions = {}
@@ -693,6 +701,8 @@ def self_test():
                 require(result['verdict'] == 'fail' and expected in result['failures'], expected)
 
             require(judge(trace, scenarios, sha, catalog)['verdict'] == 'pass', '正例失败')
+            if not strict:
+                rejects(judge, trace, scenarios, sha, catalog, 'claude')
             for counter in scenario['counterexamples']:
                 expected = counter['expected_failure']
                 original = expected
