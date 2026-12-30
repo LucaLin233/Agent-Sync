@@ -10,7 +10,10 @@ description: 运行端与角色通道、Paseo 和 Minis 管理、跨任务记忆
 
 仅查 HEAD、分支、状态不查目录、平台或远端。其他动作及未核对象按需叠加。仅受派不触发负责人、平台派发或角色验收分支。派发方按实际动作另读。
 
-两入口读完，禁先查标记，同轮可并取已知的必读分支。仅同根已核可信包（本次有证据确认两包及脚本同版本、来源可信且未变）在共同父目录不继承环境用 `env -i PATH=/usr/bin:/bin python3 -I -B luca-core/scripts/read-rules.py repo-codex`（Claude Code 换 repo-claude），一次取下列六支及 host、对应 CLI。其他端、异根、版本不一致或未核、无工具或脚本未核，直接人工按原文等效选段。两法均勿探源码，按完整分支名选段，核起止唯一、正文齐全，勿整读分支文件。
+两入口读完，禁先查标记，同轮可并取已知的必读分支。两法均勿探源码，按完整分支名选段，核起止唯一、正文齐全，勿整读分支文件。
+
+- 同根已核可信包（本次有证据确认两包及脚本同版本、来源可信且未变）直接在共同父目录不继承环境用 `env -i PATH=/usr/bin:/bin python3 -I -B luca-core/scripts/read-rules.py repo-codex`（Claude Code 换 repo-claude）。成功即已取齐下列六支及 host、对应 CLI。
+- 其他端、异根、版本不一致或未核、无工具或脚本未核，人工按原文等效选段。
 
 受派只读首条仓库命令前完整读 `luca-core/references/review.md`〔分支 delegation〕及 同文件〔分支 assignment〕。
 受派仓库只读首条仓库命令前完整读 `luca-core/references/execution.md`〔分支 execution〕及 同文件〔分支 safety〕及 同文件〔分支 repo-command〕。无凭据 Git 也属辅助进程，启动前完整读 同文件〔分支 test-production〕。
