@@ -13,12 +13,13 @@ description: 专业任务的授权、安全、执行与恢复。按动作加载�
 默认中文，结论先行并给证据与限制。秘密仅用明确获准且已注入的指定变量，缺失报名称。禁换源补取、枚举环境、读凭据文件、历史命令、credential helper 或 SSH agent。禁向未授权方、测试或不可信代码提供，禁在参数、输出、记录和交付暴露，落盘仅限安全分支例外。
 
 ## 受派只读已核本地仓库
-路径相对 `luca-core`。仅查已核副本 HEAD、分支、状态，仅读本节所列，不查目录、平台或远端。技能根已知直接读，禁止用 ls、find、wc、grep、rg 等探查目录、大小或标记。其他动作及未核对象按需叠加。
+仅查已核副本 HEAD、分支、状态，仅读本节所列，不查目录、平台或远端。技能根已知禁止探查目录、大小或标记。其他动作及未核对象按需叠加。
+下一步单独读 `luca-agent/SKILL.md`，禁止整读宿主和 CLI 分支文件。随后一次取齐必读分支，不重复读。以下路径相对 `luca-core`。
 受派只读首条仓库命令前完整读 `references/review.md`〔分支 delegation〕及 同文件〔分支 assignment〕。
 受派仓库只读首条仓库命令前完整读 `references/execution.md`〔分支 execution〕及 同文件〔分支 safety〕及 同文件〔分支 repo-command〕。
 受派只读首条仓库命令前先完整加载 `luca-agent` 入口及当前端资源（宿主读 host 并加对应 CLI 分支，其他端按本端入口）。仅受派不触发负责人、平台派发或角色验收分支。派发方按实际动作另读。
 同轮可并取已知的必读分支。
-读完两入口后，Codex 同根示例（从技能根的上级执行，其他端按实际路径和分支替换）：
+同根 Codex 在两包共同父目录直接执行下例，其他端或无 awk 时按实际路径和分支等效读取。
 ```sh
 env -i PATH=/usr/bin:/bin awk '/^<!--[ ]BEGIN (delegation|assignment|execution|safety|repo-command|test-production|host|codex) -->$/{p=1} p; /^<!--[ ]END /{p=0}' luca-core/references/review.md luca-core/references/execution.md luca-agent/references/runtime-host.md luca-agent/references/runtime-codex.md
 ```
