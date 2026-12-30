@@ -562,8 +562,13 @@ check('清理：无法确证停止时 rc=2、保留根并披露，不冒称完�
       code==2 and left() and '本轮进程组' in out and 'cleanup 完成' not in out,
       'rc=%d left=%s\n%s'%(code,left(),out[-400:]))
 # 本地预合并走合并树中的实际工作流。base 独有内容不计入 PR，检查器只取 base。
-def local_ci(base, head, *extra):
-    return subprocess.run([sys.executable,'-IB',str(ROOT/'tools/local-ci.py'),
+def local_ci(base, head, *extra, retain=False):
+    cmd=[sys.executable,'-IB']
+    if retain:
+        # 仅会保留故障现场的夹具在自有目录内调用 main，随夹具统一清理。
+        cmd+=['-c','import runpy,sys; parent=sys.argv.pop(1); entry=sys.argv.pop(1); '
+              'sys.exit(runpy.run_path(entry)["main"](temp_parent=parent))',str(TMP)]
+    return subprocess.run([*cmd,str(ROOT/'tools/local-ci.py'),
                            '--base',base,'--head',head,*extra],cwd=R2,env=dict(G,TMPDIR=str(TMP)),
                           capture_output=True,text=True,timeout=30)
 
@@ -583,6 +588,9 @@ head=cm('head changes checker')
 state=lambda: (g('rev-parse','HEAD'),g('status','--porcelain'),g('write-tree'),g('count-objects'))
 before=state()
 r=local_ci(base,head)
+check('本地 CI：调用环境不能重定向临时根',
+      r.returncode==0 and r.stdout.startswith('本地临时根 /tmp/local-ci-')
+      and not list(TMP.glob('local-ci-*')),r.stderr[-250:])
 check('本地 CI：独立预合并、base 署名、受测树选路、源仓不变',
       r.returncode==0 and 'checked-base' in r.stdout and 'auth' not in plan(r)
       and 'identity' in plan(r) and state()==before, r.stdout[-350:]+r.stderr[-250:])
@@ -606,12 +614,12 @@ for tool,body in [('node','echo 26.0.0'), ('npm','case "$*" in "ci --offline --c
 (R2/'tests/plugin-deps.py').write_text(
     'import os,subprocess,sys\nsys.exit(subprocess.call([os.environ["PLUGIN_NODE_BIN"]+"/npm","ci"]))\n')
 plugin=cm('offline install probe')
-r=local_ci(base,plugin,'--node-bin',str(bindir),'--npm-cache',str(cache))
+r=local_ci(base,plugin,'--node-bin',str(bindir),'--npm-cache',str(cache),retain=True)
 check('本地 CI：npm 离线安装失败必须阻断',r.returncode==2 and 'rc=7' in r.stderr,r.stderr[-250:])
 (R2/'tests/plugin-deps.py').write_text('pass\n')
 (R2/'tests/run-tests.sh').write_text('echo nested-stop-unknown\nexit 2\n')
 nested=cm('simulated nested runner cannot verify teardown')
-r=local_ci(base,nested)
+r=local_ci(base,nested,retain=True)
 kept=[p for p in TMP.glob('local-ci-*') if str(p) in r.stderr]
 check('本地 CI：嵌套入口无法确认停止时保留并报告外层仓库',
       r.returncode==2 and 'nested-stop-unknown' in r.stdout and len(kept)==1

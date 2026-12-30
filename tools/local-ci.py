@@ -144,7 +144,7 @@ def run(args, root):
             'rev-parse', '--is-shallow-repository', cwd=source) != 'false':
         raise ValueError('请从完整本地仓库根运行')
     base, head = args.base, args.head
-    git('init', '-q', str(repo), cwd=root)
+    git('init', '-q', 'repo', cwd=root)
     git('fetch', '-q', '--no-tags', str(source), base, head)
     for rev in (base, head):
         if git('cat-file', '-t', rev) != 'commit':
@@ -168,7 +168,7 @@ def run(args, root):
     step(['bash', '-e', '-o', 'pipefail', '-c', selected(repo)], cwd=repo, env=env, nested=True)
 
 
-def main():
+def main(*, temp_parent='/tmp'):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', required=True, type=sha)
     parser.add_argument('--head', required=True, type=sha)
@@ -180,7 +180,8 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, interrupt)
     try:
-        tmp = tempfile.mkdtemp(prefix='local-ci-', dir=os.environ.get('TMPDIR', '/tmp'))
+        # CLI 不允许调用环境重定向仓库、可执行包装器或清理根。
+        tmp = tempfile.mkdtemp(prefix='local-ci-', dir=temp_parent)
         initial = os.lstat(tmp)
         print(f'本地临时根 {tmp}', flush=True)
         retain = False
