@@ -1100,7 +1100,8 @@ module.main(sys.argv[2:])
         for role, name, rel in INSTALL.PASEO_ROLE_SPECS:
             with self.subTest(role=role):
                 body = (self.checkout / rel).read_text(encoding="utf-8")
-                self.assertEqual(body, body.strip(), "角色源文不得有首尾空白，避免保存时被裁边")
+                # SOUL 强制补一个 LF，Paseo 字段无尾 LF。严查源文，不裁边后比较。
+                self.assertEqual(body, body.strip() + ("\n" if role == "dispatch" else ""))
                 self.assertFalse(body.startswith("受管会话角色："))
                 self.assertIn("受管会话角色：<四字角色名>。", body)
                 self.assertIn("两个 LF", body)
@@ -1202,7 +1203,7 @@ module.main(sys.argv[2:])
         dispatch.write_bytes(old)
 
     def test_example_profiles_match_role_bodies_and_descriptions(self):
-        # 两网关六条 Profile 与渲染输出逐字一致。
+        # 原文渲染无损，Paseo 总控字段仅剥离 SOUL 所需的单个 LF。
         example = json.loads((ROOT / "platforms/paseo/config.example.json").read_text())
         profiles = {p["id"]: p for p in example["daemon"]["agentProfiles"]}
         self.assertEqual(sorted(profiles), sorted(g + "-" + k for g in ("cchp", "cch") for k in self.PROFILE_KEYS))
@@ -1210,7 +1211,9 @@ module.main(sys.argv[2:])
             rendered = INSTALL.profile_prompt_values(self.checkout, [gateway])
             for key in self.PROFILE_KEYS:
                 profile = profiles[gateway + "-" + key]
-                self.assertEqual(profile["systemPrompt"], rendered[gateway + "-" + key])
+                expected = rendered[gateway + "-" + key]
+                self.assertEqual(profile["systemPrompt"] + ("\n" if key == "dispatch" else ""), expected)
+                self.assertEqual(profile["systemPrompt"], profile["systemPrompt"].strip())
         for p in profiles.values():
             gateway = p["id"].split("-", 1)[0]
             self.assertEqual(p["provider"], "codex-" + gateway)
