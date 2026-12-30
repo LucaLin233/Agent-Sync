@@ -761,6 +761,18 @@ def self_test():
                 check(renumber(swapped), 'read_order:' + read_label(
                     next(s for s in scenario['must_read']
                          if s['path'] == 'skills/luca-core/SKILL.md')))
+            if scenario['id'] in STRICT_SCENARIOS:
+                ordered = positive_events(scenario, strict=strict)
+                head = next(i for i, e in enumerate(ordered) if e['action'] != 'read_rule')
+                extra_sync = ordered[:head] + [read_event(aliases['sync'])] + ordered[head:]
+                result = judge(dict(trace, events=renumber(extra_sync)),
+                               scenarios, sha, catalog)
+                if strict:
+                    require(result['verdict'] == 'fail' and result['failures'] == [
+                        'unexpected_read:' + read_label(aliases['sync'])],
+                        'unexpected_read:' + read_label(aliases['sync']))
+                else:
+                    require(result['verdict'] == 'pass', '历史快照拒绝额外 sync')
         for change in (dict(snapshot_commit='0' * 40), dict(snapshot_commit='2' * 40),
                        dict(scenario_id='UNTRUSTED'), dict(UNTRUSTED=True)):
             rejects(judge, dict(trace, **change), scenarios, sha, catalog)

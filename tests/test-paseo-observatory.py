@@ -2144,12 +2144,12 @@ class QueryTest(Base):
         cfg.update(over)
         return [x for k, v in cfg.items() for x in ("--" + k.replace("_", "-"), str(v))]
 
-    def run_query(self, fake_run):
+    def run_query(self, fake_run, timeline_limit="10"):
         emitted = []
         original_run, original_emit = Q.run, Q.emit
         Q.run, Q.emit = fake_run, lambda payload: emitted.append(payload)
         try:
-            rc = Q.main(self.args())
+            rc = Q.main(self.args(timeline_limit=timeline_limit))
         finally:
             Q.run, Q.emit = original_run, original_emit
         return rc, emitted[-1]
@@ -2223,16 +2223,30 @@ class QueryTest(Base):
         self.assertEqual(payload["timeline"]["requestedLimit"], 50)
 
     def test_only_exceed_limit_retries_and_failure_exit_code_is_kept(self):
-        for code, want_rc in (("timeline_fetch_failed", 5), ("daemon_auth_required", 3)):
-            with self.subTest(code=code):
+        cases = (("timeline_fetch_failed", 2, 10, [10]),
+                 ("daemon_auth_required", 3, 10, [10]),
+                 ("agent_id_mismatch", 5, 10, [10]),
+                 ("timeline_entries_exceed_limit", 1, 10, [10]),
+                 ("timeline_entries_exceed_limit", 2, 10, [10]),
+                 ("timeline_entries_exceed_limit", 3, 10, [10]),
+                 ("timeline_entries_exceed_limit", 4, 10, [10]),
+                 ("timeline_entries_exceed_limit", 5, 50, [50]),
+                 ("timeline_entries_exceed_limit", 5, 10, [10, 50]))
+        for code, want_rc, initial, want_calls in cases:
+            with self.subTest(code=code, rc=want_rc, initial=initial):
                 seen = []
                 def timeline(limit):
                     seen.append(limit)
                     return want_rc, json.dumps({"ok": False, "code": code}), None
-                rc, payload = self.run_query(self.timeline_run(self.status_payload(), timeline))
-                self.assertEqual((rc, seen), (want_rc, [10]))
+                rc, payload = self.run_query(self.timeline_run(self.status_payload(), timeline),
+                                             timeline_limit=str(initial))
+                self.assertEqual((rc, seen), (want_rc, want_calls))
                 self.assertEqual(payload["timeline"]["code"], code)
-                self.assertEqual(len(payload["timeline"]["attempts"]), 1)
+                self.assertEqual(payload["timeline"]["initialRequestedLimit"], initial)
+                self.assertEqual(payload["timeline"]["requestedLimit"], want_calls[-1])
+                self.assertEqual(payload["timeline"]["attempts"], [
+                    {"limit": limit, "exitCode": want_rc, "code": code}
+                    for limit in want_calls])
 
 
 if __name__ == "__main__":
