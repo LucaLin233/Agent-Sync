@@ -2,7 +2,7 @@
 
 本地 git 改内容，远端对象、认证辅助和状态回读按当前 gh 帮助。改 Agent-Sync 前从 `luca-core` 入口读同步流程。合并、关闭、删除、分支保护、触发流水线须用户明确要求。固定 PR 元数据可按仓库 README 用当前端已审副本 tools/auth-call.py 的 pr-meta，另核 CI 与签名。
 
-默认按仓库限定 GH_TOKEN。细粒度令牌读私库遇 404，同轮说明核路径和权限、提供获准检出等选择。仅确认无法覆盖且账号级令牌适用时，才另获单次授权显式注入 GH_TOKEN_CLASSIC，禁止自动回退。轮换或撤销前逐端核引用含设备、平台和 CI，确认无消费者。
+默认按仓库限定 GH_TOKEN。细粒度令牌读私库遇 404，同轮说明核路径和权限、提供获准检出等选择。仅确认无法覆盖且账号级令牌适用时，才按明确的单次授权（可预先给出）使用已注入的 GH_TOKEN_CLASSIC，禁止自动回退。轮换或撤销前逐端核引用含设备、平台和 CI，确认无消费者。
 
 私有 Git 只允许一次性管道。先核用户授权、非空 GH_TOKEN、可信 gh、获准 github.com 仓库的 HTTPS origin。单条命令先清空 helper 和目标生效的 extraHeader，关交互及 askpass，再仅用 `gh auth git-credential`，GH_CONFIG_DIR 指向自建空临时目录，用后立即清理。空目录不隔离系统 keyring，不能确认排除保存态、既有 helper 和 keyring 就停。禁止 login、setup-git、改全局配置、调试和令牌进入 argv。
 
