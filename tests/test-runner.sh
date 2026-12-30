@@ -569,7 +569,7 @@ def local_ci(base, head, *extra, retain=False):
         cmd+=['-c','import runpy,sys; parent=sys.argv.pop(1); entry=sys.argv.pop(1); '
               'sys.exit(runpy.run_path(entry)["main"](temp_parent=parent))',str(TMP)]
     return subprocess.run([*cmd,str(ROOT/'tools/local-ci.py'),
-                           '--base',base,'--head',head,*extra],cwd=R2,env=dict(G,TMPDIR=str(TMP)),
+                           '--base',base,'--head='+head,*extra],cwd=R2,env=dict(G,TMPDIR=str(TMP)),
                           capture_output=True,text=True,timeout=30)
 
 (R2/'.github/workflows').mkdir(parents=True)
@@ -598,6 +598,15 @@ r=local_ci(head,base)
 check('本地 CI：基线署名拒绝阻断后续测试',r.returncode==19 and 'selector ' not in r.stdout)
 r=local_ci(base,'0'*40)
 check('本地 CI：拒绝全零端点',r.returncode==2)
+for endpoint in ('HEAD',head[:8],head+'\n'+base,'--help','A'*40):
+    r=local_ci(base,endpoint)
+    check('本地 CI：拒绝非完整小写提交号 '+repr(endpoint[:8]),
+          r.returncode==2 and '需要非零完整提交 SHA' in r.stderr and not r.stdout)
+for endpoint in (g('rev-parse',head+'^{tree}'),'f'*40):
+    r=local_ci(base,endpoint)
+    check('本地 CI：拒绝树或不存在的提交 '+endpoint[:8],
+          r.returncode==2 and '端点必须是本地已有的完整提交号' in r.stderr
+          and 'checker=base' not in r.stdout,r.stderr[-250:])
 cache=TMP/'offline-cache'
 cache.mkdir(mode=0o700)
 (cache/'_cacache').mkdir()

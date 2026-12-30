@@ -29,11 +29,12 @@ class StillRunning(Exception):
     pass
 
 
-def step(argv, *, nested=False, **kwargs):
+def step(argv, *, nested=False, input_text=None, **kwargs):
     if stopping:
         raise InterruptedError
-    with subprocess.Popen(argv, start_new_session=True, **kwargs) as child:
-        stdout, _ = child.communicate()
+    stdin = subprocess.PIPE if input_text is not None else subprocess.DEVNULL
+    with subprocess.Popen(argv, stdin=stdin, start_new_session=True, **kwargs) as child:
+        stdout, _ = child.communicate(input_text)
         try:
             os.killpg(child.pid, 0)
         except ProcessLookupError:
@@ -143,7 +144,20 @@ def run(args, root):
     if git('rev-parse', '--show-toplevel', cwd=source) != str(source) or git(
             'rev-parse', '--is-shallow-repository', cwd=source) != 'false':
         raise ValueError('请从完整本地仓库根运行')
-    base, head = args.base, args.head
+    # 端点只经 stdin 查询。后续命令仅使用 Git 识别并回读的完整提交号。
+    requested = (args.base, args.head)
+    records = step(['git', 'cat-file', '--batch-check=%(objectname) %(objecttype)'],
+                   cwd=source, env=env, text=True, stdout=subprocess.PIPE,
+                   input_text='\n'.join(requested) + '\n').splitlines()
+    if len(records) != 2:
+        raise ValueError('无法核对两个提交对象')
+    commits = []
+    for expected, record in zip(requested, records):
+        match = re.fullmatch(r'([0-9a-f]{40}) commit', record)
+        if not match or match[1] != expected:
+            raise ValueError('端点必须是本地已有的完整提交号')
+        commits.append(match[1])
+    base, head = commits
     git('init', '-q', 'repo', cwd=root)
     git('fetch', '-q', '--no-tags', str(source), base, head)
     for rev in (base, head):
