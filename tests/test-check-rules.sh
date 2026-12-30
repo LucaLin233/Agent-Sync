@@ -1,6 +1,6 @@
 #!/bin/sh
 # 结构守卫 tools/check-rules.py 的反例回归（固定 rc 0/1/2/3 与错误类别），以及测试登记的结构一致性：
-# tests/ 下入口是否登记、选路规则是否指向已登记入口、runner 头部选路块是否等于 test_paths.py 的渲染结果。
+# tests/ 下入口是否登记、选路规则是否指向已登记入口、render-paths 与登记逐行字节严格一致。
 # 运行器、信号、选路与 CI 选路段的真实进程回归已拆到 tests/test-runner.sh（独立入口，只由 runner、
 # 选路表、CI workflow 与本文件自身的变更命中），断言与真实进程边界原样迁移，未删判据。
 # 自动路由变异走生产 routes，按类型保留全链路，手写回归仍核全量。读取器以真实进程核字节和拒绝路径。
@@ -421,6 +421,8 @@ case('受派只读仅受派不触发负责人守卫缺失',1,'必需加载降级
      lambda p:edit(p,G.AGENT_ENTRY,lambda s:s.replace('仅受派不触发负责人、平台派发或角色验收分支。','',1)))
 case('同轮并取已知必读守卫缺失',1,'必需加载降级',
      lambda p:edit(p,G.AGENT_ENTRY,lambda s:s.replace('同轮可并取已知的必读分支。','',1)))
+case('禁先查标记守卫缺失',1,'必需加载降级',
+     lambda p:edit(p,G.AGENT_ENTRY,lambda s:s.replace('禁先查标记，','',1)))
 case('单次取齐命令守卫缺失',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-core/references/execution.md',lambda s:s.replace('git log -1 --no-show-signature --format="%H %h" HEAD','git log -1 HEAD',1)))
 case('分支状态命令守卫缺失',1,'必需加载降级',
@@ -735,9 +737,17 @@ spec2=importlib.util.spec_from_file_location('paths',ROOT/'tests/test_paths.py')
 P=importlib.util.module_from_spec(spec2);spec2.loader.exec_module(P)
 bad=[s for _,s,_ in P.PATHS_RULES if not (s==('full',) or (s[0]=='group' and s[1] in groups) or (s[0]=='case' and s[1] in names))]
 check('选路规则都指向已登记入口',not bad,str(bad))
-r=subprocess.run(['sh',str(ROOT/'tests/run-tests.sh'),'render-paths'],capture_output=True,text=True)
-block=RUNNER[RUNNER.index('# >>> PATHS_RULES\n')+18:RUNNER.index('# <<<\n')]
-check('runner 头部选路块与 render-paths 一致',r.returncode==0 and r.stdout==block,r.stdout)
+rules=P.PATHS_RULES
+expected=b''.join(('#   '+prose+'\n').encode('utf-8') for _,_,prose in rules)
+render=subprocess.run(['sh',str(ROOT/'tests/run-tests.sh'),'render-paths'],capture_output=True)
+lines=render.stdout.splitlines(keepends=True)
+check('render-paths 端到端成功且登记逐行字节一致',
+      render.returncode==0 and not render.stderr and rules and render.stdout
+      and render.stdout==expected and len(lines)==len(rules)
+      and all(line.startswith(b'#   ') and line.endswith(b'\n')
+              and line.count(b'\n')==1 and line[4:].strip() for line in lines),
+      'rc=%d stderr=%r lines=%d/%d bytes=%r'%(render.returncode,render.stderr,
+                                              len(lines),len(rules),render.stdout[:200]))
 def tree(b):
     fs=[f for t in ('skills','prompt','subagents') for f in (b/t).rglob('*')]+[b/'tools/sync-targets.json']
     return {f.relative_to(b):os.readlink(f) if f.is_symlink() else f.read_bytes() if f.is_file() else 0 for f in fs}

@@ -8,6 +8,19 @@ import fnmatch
 import json
 import sys
 
+# runner、选路表与 CI 测试容器变化共同触发 full 与所有消费者回归。
+RUNNER_CI = ('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml')
+
+PLUGIN_SHARED = ('package.json', 'package-lock.json', 'paseo-plugin.json',
+                 'tsconfig.json', 'index.client.tsx', 'index.server.ts',
+                 'client/*', 'server/*', 'shared/*', 'test/*')
+
+
+def plugin_paths(name, *extra):
+    """两个 Paseo 插件共享的文件/通配符登记；extra 仅放各自独有路径。"""
+    return tuple('tools/%s/%s' % (name, rel) for rel in (*PLUGIN_SHARED, *extra))
+
+
 PATHS_RULES = (
     # host 只覆盖安装器及其真实消费者：安装器、登记、生成入口、宿主配置样例和选路/CI 容器。
     # 运行端专题文档与平台/插件 README 不被 test-link-install.py 读取，改动回到 smoke；
@@ -15,20 +28,21 @@ PATHS_RULES = (
     # 安装器复制整个 prompt/ 目录（含未来文件），所以 prompt/* 仍留在 host。
     (('tools/link-install.py', 'tests/test-link-install.py', 'tools/sync-targets.json',
       'prompt/*', 'subagents/*', 'paseo.json', 'platforms/paseo/config.example.json',
-      'tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+      *RUNNER_CI),
      ('case', 'test-link-install.py'), '宿主安装器、目标登记与入口配置 → host'),
     (('tools/auth-call.py', 'tests/test-auth-call.py'),
      ('case', 'test-auth-call.py'), '固定认证读取 → auth'),
     (('tools/cchp-session-reuse.py',),
      ('case', 'cchp-session-reuse.py'), 'CCHP 会话复用工具或自检 → cchp'),
-    (('tools/paseo-observatory.py', 'tests/test-paseo-observatory.py'),
+    (('tools/paseo-observatory.py', 'tools/paseo-query.py', 'tests/test-paseo-observatory.py'),
      ('case', 'test-paseo-observatory.py'), '观测台窄入口工具或测试 → observatory'),
     (('tools/paseo-env-preflight.py', 'tests/test-paseo-env-preflight.py'),
      ('case', 'test-paseo-env-preflight.py'), 'Paseo 环境预检工具或测试 → preflight'),
     (('tools/check-backup-archive.py', 'tests/test-check-backup-archive.py'),
      ('case', 'test-check-backup-archive.py'), '归档备份预检工具或测试 → backup-archive'),
     (('tools/check-rules.py', 'tools/sync-targets.json',
-      'tests/test-check-rules.sh', 'skills/luca-core/scripts/read-rules.py',
+      'tests/test-check-rules.sh', 'skills/luca-core/SKILL.md', 'skills/luca-agent/SKILL.md',
+      'skills/luca-core/scripts/read-rules.py',
       'skills/luca-core/references/review.md', 'skills/luca-core/references/execution.md',
       'skills/luca-agent/references/runtime-host.md', 'skills/luca-agent/references/runtime-codex.md',
       'skills/luca-agent/references/runtime-claude.md'),
@@ -77,59 +91,48 @@ PATHS_RULES = (
      ('case', 'test-paseo-agent-setup.sh'), '插件依赖安装器 → 插件（agent-setup）消费者'),
     (('tests/plugin-deps.py',),
      ('case', 'test-paseo-tools.sh'), '插件依赖安装器 → 插件（tools）消费者'),
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('case', 'plugin-deps.py'), '运行器、选路表或 CI 测试 workflow → plugin-deps 消费者'),
-    (('tools/paseo-agent-setup/package.json', 'tools/paseo-agent-setup/package-lock.json',
-      'tools/paseo-agent-setup/paseo-plugin.json', 'tools/paseo-agent-setup/config.example.json',
-      'tools/paseo-agent-setup/tsconfig.json', 'tools/paseo-agent-setup/index.client.tsx',
-      'tools/paseo-agent-setup/index.server.ts', 'tools/paseo-agent-setup/client/*',
-      'tools/paseo-agent-setup/server/*', 'tools/paseo-agent-setup/shared/*',
-      'tools/paseo-agent-setup/bridge/*', 'tools/paseo-agent-setup/test/*',
-      'tests/test-paseo-agent-setup.sh', 'tests/paseo-plugin-entry.sh'),
+    (plugin_paths('paseo-agent-setup', 'config.example.json', 'bridge/*')
+     + ('tests/test-paseo-agent-setup.sh', 'tests/paseo-plugin-entry.sh'),
      ('case', 'test-paseo-agent-setup.sh'), '统一会话装配插件源码、清单或测试 → 插件（agent-setup）'),
-    (('tools/paseo-tools/package.json', 'tools/paseo-tools/package-lock.json',
-      'tools/paseo-tools/paseo-plugin.json', 'tools/paseo-tools/tsconfig.json',
-      'tools/paseo-tools/index.client.tsx', 'tools/paseo-tools/index.server.ts',
-      'tools/paseo-tools/client/*', 'tools/paseo-tools/server/*',
-      'tools/paseo-tools/shared/*', 'tools/paseo-tools/test/*',
-      'tests/test-paseo-tools.sh', 'tests/paseo-plugin-entry.sh'),
+    (plugin_paths('paseo-tools')
+     + ('tests/test-paseo-tools.sh', 'tests/paseo-plugin-entry.sh'),
      ('case', 'test-paseo-tools.sh'), 'Paseo 工具箱插件源码、清单或测试 → 插件（tools）'),
     (('tools/body_contract.py',),
      ('case', 'test-minis-verify.py'), '正文契约变更 → Minis 验收消费者'),
     (('tools/sync-targets.json',),
      ('case', 'test-minis-verify.py'), '对象登记变更 → Minis 验收消费者'),
     # 运行器、选路表与 CI 容器自身变化：既进 full，也须跑所有把 runner 当消费者的定向组。
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('group', 'auth'), '运行器、选路表或 CI 测试 workflow → auth 消费者'),
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('group', 'identity'), '运行器、选路表或 CI 测试 workflow → identity 消费者'),
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('group', 'minis-verify'), '运行器、选路表或 CI 测试 workflow → minis-verify 消费者'),
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('group', 'cchp'), '运行器、选路表或 CI 测试 workflow → cchp 消费者'),
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('case', 'test-paseo-observatory.py'), '运行器、选路表或 CI 测试 workflow → observatory 消费者'),
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('case', 'test-paseo-env-preflight.py'), '运行器、选路表或 CI 测试 workflow → preflight 消费者'),
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('case', 'test-check-backup-archive.py'), '运行器、选路表或 CI 测试 workflow → backup-archive 消费者'),
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('case', 'catalog-server.mjs'), '运行器、选路表或 CI 测试 workflow → catalog 消费者'),
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('case', 'test-paseo-agent-setup.sh'), '运行器、选路表或 CI 测试 workflow → 插件（agent-setup）消费者'),
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('case', 'test-paseo-tools.sh'), '运行器、选路表或 CI 测试 workflow → 插件（tools）消费者'),
     (('tests/test-runner.sh', 'paseo.json'),
      ('case', 'test-runner.sh'), '运行器、信号与本地选路回归 → runner'),
     (('tools/sync-all.sh', 'skills/luca-core/scripts/quick_validate.py',
-      'tools/sync-targets.json', 'skills/*/SKILL.md',
-      'tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+      'tools/sync-targets.json', 'skills/*/SKILL.md', *RUNNER_CI),
      ('case', 'sync-all.sh'), '按需包内校验（结构守卫＋技能包校验）、技能入口与运行器变更 → 包内校验'),
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml'),
+    (RUNNER_CI,
      ('case', 'test-runner.sh'), '运行器、选路表或 CI 测试 workflow → runner 消费者'),
     # 退休入口的删除 diff 仍须可选路，但不再指向已删除套件。
-    (('tests/run-tests.sh', 'tests/test_paths.py', '.github/workflows/tests.yml',
-      'tests/test-deploy-skill.py', 'tests/test-pack-skill-zip.py',
+    (RUNNER_CI + ('tests/test-deploy-skill.py', 'tests/test-pack-skill-zip.py',
       'tests/test-lh-collect.py', 'tests/test-lh-deploy.py', 'tests/test-lh-verify.py'),
      ('full',), '运行器与聚合入口 → full'),
 )

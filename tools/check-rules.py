@@ -69,7 +69,7 @@ REQUIRED_ROUTES = (
     Route(CORE_ENTRY, 'text', '', None, '只读小节一次取齐分支'),
     Route(CORE_ENTRY, 'text', '', None, '查状态时只用一次 git status|已含 HEAD|禁止追加 git log'),
     Route(AGENT_ENTRY, 'text', '', None, '仅查 HEAD|分支|状态不查目录|平台或远端'),
-    Route(AGENT_ENTRY, 'text', '', None, '两入口读完|同轮可并取已知的必读分支'),
+    Route(AGENT_ENTRY, 'text', '', None, '两入口读完|禁先查标记|同轮可并取已知的必读分支'),
     Route(AGENT_ENTRY, 'text', '', None, '同根已核可信包|不继承环境|`env -i PATH=/usr/bin:/bin python3 -I -B luca-core/scripts/read-rules.py repo-codex`|repo-claude'),
     Route(AGENT_ENTRY, 'text', '', None, '无工具|脚本未核|按原文等效选段'),
     *(Route(AGENT_ENTRY, 'branch', REVIEW, name, '受派只读|首条仓库命令前', obligation='complete')
