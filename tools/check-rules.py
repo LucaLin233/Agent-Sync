@@ -64,20 +64,26 @@ SOURCE = 'skills/luca-surge/references/SOURCE.md'
 REQUIRED_ROUTES = (
     # skills/luca-core/SKILL.md
     # 受派只读并集：首条仓库命令前合读六支与 luca-agent 入口/当前端资源（#345）。
-    Route(CORE_ENTRY, 'text', '', None, '受派只读已核本地仓库'),
-    *(Route(CORE_ENTRY, 'branch', REVIEW, name, '受派只读|首条仓库命令前', obligation='complete')
+    Route(CORE_ENTRY, 'text', '', None, '受派只读已核本地仓库|已知根不探查目录|大小或标记'),
+    Route(CORE_ENTRY, 'text', '', None, '下一步单独读其入口|禁止先读任何 references|整读分支文件'),
+    Route(CORE_ENTRY, 'text', '', None, '只读小节一次取齐分支'),
+    Route(CORE_ENTRY, 'text', '', None, '查状态时只用一次 git status|已含 HEAD|禁止追加 git log'),
+    Route(AGENT_ENTRY, 'text', '', None, '仅查 HEAD|分支|状态不查目录|平台或远端'),
+    Route(AGENT_ENTRY, 'text', '', None, '两入口读完|同轮可并取已知的必读分支'),
+    Route(AGENT_ENTRY, 'text', '', None, '同根已核可信包|不继承环境|`env -i PATH=/usr/bin:/bin python3 -I -B luca-core/scripts/read-rules.py repo-codex`|repo-claude'),
+    Route(AGENT_ENTRY, 'text', '', None, '无工具|脚本未核|按原文等效选段'),
+    *(Route(AGENT_ENTRY, 'branch', REVIEW, name, '受派只读|首条仓库命令前', obligation='complete')
       for name in ('delegation', 'assignment')),
-    *(Route(CORE_ENTRY, 'branch', EXECUTION, name, '受派仓库只读|首条仓库命令前', obligation='complete')
+    *(Route(AGENT_ENTRY, 'branch', EXECUTION, name, '受派仓库只读|首条仓库命令前', obligation='complete')
       for name in ('execution', 'safety', 'repo-command')),
     Route(CORE_ENTRY, 'load', 'luca-agent', None, '受派只读|首条仓库命令前',
           after='入口及当前端资源|宿主读 host 并加对应 CLI 分支|其他端按本端入口'),
-    Route(CORE_ENTRY, 'text', '', None, '仅受派不触发|负责人|平台派发|角色验收'),
-    Route(CORE_ENTRY, 'text', '', None, '派发方按实际动作另读'),
-    Route(CORE_ENTRY, 'text', '', None, '同轮可并取已知的必读分支'),
+    Route(AGENT_ENTRY, 'text', '', None, '仅受派不触发|负责人|平台派发|角色验收'),
+    Route(AGENT_ENTRY, 'text', '', None, '派发方按实际动作另读'),
     Route(EXECUTION, 'text', '', None,
           '已核工作副本只查元数据|按需选一次命令取齐|完整号与短号|git log -1 --no-show-signature --format="%H %h" HEAD|分支、状态与 HEAD|git --no-optional-locks status --porcelain=v2 --branch', in_branch='repo-command'),
-    Route(CORE_ENTRY, 'text', '', None, '按完整分支名选段|核起止唯一|正文齐全|勿整读分支文件'),
-    Route(CORE_ENTRY, 'branch', EXECUTION, 'test-production', '无凭据 Git|辅助进程|启动前', obligation='complete'),
+    Route(AGENT_ENTRY, 'text', '', None, '按完整分支名选段|核起止唯一|正文齐全|勿整读分支文件'),
+    Route(AGENT_ENTRY, 'branch', EXECUTION, 'test-production', '无凭据 Git|辅助进程|启动前', obligation='complete'),
     Route(CORE_ENTRY, 'text', '', None, '专业任务|操作前|完整读本入口'),
     Route(CORE_ENTRY, 'branch', EXECUTION, 'execution', '操作|方案|判断前', obligation='complete', exceptions='仅据给定材料|无工具取数|操作建议|写入|正式判断|可免两支'),
     Route(CORE_ENTRY, 'branch', EXECUTION, 'safety', '操作|方案|判断前', obligation='complete'),
@@ -653,14 +659,7 @@ class Guard:
                 self.resource(src,target)
                 if reg is not None and rel not in reg.get(rel.split('/')[1], ()):
                     self.problem('资源未登记')
-        # 结构化路由：触发词与精确加载/分支目标须共存于同一规则行，防删词、降级或串分支。
-        for route in REQUIRED_ROUTES:
-            src = route[0]
-            body = bodies.get(src, '')
-            if not body:
-                self.problem('路由源缺失'); continue
-            if not route_ok(body, route, bodies.get(route[2])):
-                self.problem('必需加载降级', incomplete=not resource_count)
+        self.routes(bodies, resource_count)
         if not load_count: self.problem("0 条加载语句被核对", incomplete=True)
         if not resource_count: self.problem("0 条资源路径被核对", incomplete=True)
         for name,res in (reg or {}).items():
@@ -673,6 +672,16 @@ class Guard:
             for r in sorted(res):
                 p=self.path(r)
                 if p is not None and not p.is_file(): self.problem('登记的包资源缺失')
+
+    def routes(self, bodies, resource_count):
+        # 结构化路由：触发词与精确加载/分支目标须共存于同一规则行，防删词、降级或串分支。
+        for route in REQUIRED_ROUTES:
+            src = route[0]
+            body = bodies.get(src, '')
+            if not body:
+                self.problem('路由源缺失'); continue
+            if not route_ok(body, route, bodies.get(route[2])):
+                self.problem('必需加载降级', incomplete=not resource_count)
 
     def identities(self, objects):
         if not objects:
