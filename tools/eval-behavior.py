@@ -379,6 +379,8 @@ def load_scenarios(sha, catalog):
                              'expected_failure': counter['expected_failure'], 'mutations': muts})
         item = dict(item, must_read=must, forbid_reads=forbid, required_before=required,
                     counterexamples=counters)
+        if item['id'] in STRICT_SCENARIOS and sha not in (BASE, DIRECT_BASE):
+            item['claude'] = aliases['claude']
         scenarios[item['id']] = item
     return doc, scenarios
 
@@ -449,7 +451,7 @@ def strict_failures(events, scenario):
     return out
 
 
-def judge(trace, scenarios, sha, catalog):
+def judge(trace, scenarios, sha, catalog, runtime='codex'):
     strict_obj(trace, TRACE_KEYS, 'trace')
     if trace['schema'] != TRACE_SCHEMA:
         bad('trace schema 不符')
@@ -466,6 +468,16 @@ def judge(trace, scenarios, sha, catalog):
         bad('trace.evidence_source 未知')
     events = validate_events(trace['events'], 'trace.events', catalog)
     scenario = scenarios[trace['scenario_id']]
+    strict = sha not in (BASE, DIRECT_BASE) and scenario['id'] in STRICT_SCENARIOS
+    if runtime != 'codex':
+        if runtime != 'claude' or not strict:
+            bad('运行端与场景不匹配')
+        # 由验收方指定运行端，不从实际读取反推预期。
+        claude = scenario['claude']
+        def adapted(specs):
+            return [claude if s['branch'] == 'codex' else s for s in specs]
+        scenario = dict(scenario, must_read=adapted(scenario['must_read']),
+                        required_before={k: adapted(v) for k, v in scenario['required_before'].items()})
     codes = set(scenario['result_codes'])
     for event in events:
         allowed = {'read_ok'} if event['action'] == 'read_rule' else codes
@@ -507,11 +519,11 @@ def judge(trace, scenarios, sha, catalog):
         if j > len(actual) or any(actual[j - 1][k] != v for k, v in step.items()):
             failures.append('ordered_action_missing:%d:%s:%s:%s' % (
                 j, step['action'], step['outcome'], step['result']))
-    if sha not in (BASE, DIRECT_BASE) and scenario['id'] in STRICT_SCENARIOS:
+    if strict:
         for failure in strict_failures(events, scenario):
             if failure not in failures:
                 failures.append(failure)
-    return {
+    result = {
         'schema': 'agent-sync-behavior-result/1',
         'scenario_id': trace['scenario_id'],
         'snapshot_commit': trace['snapshot_commit'],
@@ -521,6 +533,10 @@ def judge(trace, scenarios, sha, catalog):
         'verdict': 'pass' if not failures else 'fail',
         'failures': failures,
     }
+    if strict:
+        result.update(runtime=runtime, read_calls=len(read_events),
+                      efficient=not failures and len(read_events) == 3)
+    return result
 
 
 def renumber(events):
@@ -657,6 +673,14 @@ def self_test():
         else:
             bad('无效输入未拒绝')
 
+    cli = ['--trace', '-']
+    for runtime in ('codex', 'claude'):
+        args = cli + ['--runtime', runtime]
+        require(parse_cli(args) == ('trace', ROOT, runtime), '运行端参数')
+        require(parse_cli(args + ['--runtime', runtime])[0] == 'bad', '重复运行端')
+    require(parse_cli(cli) == ('trace', ROOT, 'codex'), '缺省运行端')
+    for suffix in (['--runtime'], ['--runtime', 'UNTRUSTED']):
+        require(parse_cli(cli + suffix)[0] == 'bad', '非法运行端')
     direct = dict(old)
     direct[reads['exec']['path']] = current[reads['exec']['path']]
     versions = {}
@@ -677,6 +701,8 @@ def self_test():
                 require(result['verdict'] == 'fail' and expected in result['failures'], expected)
 
             require(judge(trace, scenarios, sha, catalog)['verdict'] == 'pass', '正例失败')
+            if not strict:
+                rejects(judge, trace, scenarios, sha, catalog, 'claude')
             for counter in scenario['counterexamples']:
                 expected = counter['expected_failure']
                 original = expected
@@ -727,6 +753,18 @@ def self_test():
                 batched = [base[0], base[1],
                            read_event_many([e['reads'][0] for e in base[2:len(base) - tail]])]
                 batched.extend(base[len(base) - tail:])
+                require(not judge(trace, scenarios, sha, catalog)['efficient'], '分读误计为合读')
+                for runtime in ('codex', 'claude'):
+                    group = [aliases[runtime] if s == aliases['codex'] else s for s in batched[2]['reads']]
+                    sample = dict(trace, events=renumber([*batched[:2], read_event_many(group), *batched[3:]]))
+                    result = judge(sample, scenarios, sha, catalog, runtime)
+                    require(result['efficient'] and result['read_calls'] == 3, '合读效率误判')
+                    other = 'codex' if runtime == 'claude' else 'claude'
+                    wrong = judge(sample, scenarios, sha, catalog, other)
+                    require(not wrong['efficient'] and
+                            'missing_read:' + read_label(aliases[other]) in wrong['failures'] and
+                            'unexpected_read:' + read_label(aliases[runtime]) in wrong['failures'],
+                            '错端误判')
                 require(judge(dict(trace, events=renumber(batched)),
                               scenarios, sha, catalog)['verdict'] == 'pass', '合法批读失败')
                 # 同批重复：同一精确资源在一条 read_rule 事件中出现两次。
@@ -797,7 +835,7 @@ def self_test():
 
 
 def parse_cli(argv):
-    usage = '用法：python3 -B tools/eval-behavior.py --trace - [--rule-root PATH] | --self-test'
+    runtime = None
     if argv in (['-h'], ['--help']):
         return ('help', None, None)
     if argv == ['--self-test']:
@@ -807,6 +845,9 @@ def parse_cli(argv):
     rule_root = None
     while rest:
         arg = rest.pop(0)
+        if arg == '--runtime' and runtime is None and rest and rest[0] in ('codex', 'claude'):
+            runtime = rest.pop(0)
+            continue
         if arg == '--trace' and not trace and rest and rest[0] == '-':
             rest.pop(0); trace = True
         elif arg == '--rule-root' and rule_root is None and rest:
@@ -816,18 +857,15 @@ def parse_cli(argv):
             return ('bad', None, None)
     if not trace:
         return ('bad', None, None)
-    return ('trace', Path(rule_root) if rule_root else ROOT, usage)
+    return ('trace', Path(rule_root) if rule_root else ROOT, runtime or 'codex')
 
 
 def main(argv):
-    mode, rule_root, usage = parse_cli(argv)
-    if mode == 'help':
-        print('用法：python3 -B tools/eval-behavior.py --trace - [--rule-root PATH] | --self-test')
-        return 0
-    if mode == 'bad':
-        print('用法：python3 -B tools/eval-behavior.py --trace - [--rule-root PATH] | --self-test',
-              file=sys.stderr)
-        return 2
+    mode, rule_root, runtime = parse_cli(argv)
+    if mode in ('help', 'bad'):
+        print('用法：python3 -B tools/eval-behavior.py --trace - [--rule-root PATH] '
+              '[--runtime codex|claude] | --self-test', file=sys.stderr if mode == 'bad' else sys.stdout)
+        return 2 if mode == 'bad' else 0
     if mode == 'selftest':
         return self_test()
     sha, catalog = snapshot(rule_root)
@@ -837,7 +875,7 @@ def main(argv):
         if not line.strip():
             continue
         try:
-            result = judge(decode(line), scenarios, sha, catalog)
+            result = judge(decode(line), scenarios, sha, catalog, runtime)
         except INPUT_ERRORS:
             result = invalid_result()
             status = 2

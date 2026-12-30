@@ -395,14 +395,16 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 行为评测入口：`python3 -B tools/eval-behavior.py --self-test`（结构/判定自检）与 `--trace - [--rule-root PATH]`（stdin 每行一个最小投影 JSONL，只负责判定真实会话轨迹，不执行任务或访问任意路径）。场景、角色前置与反例在 `tests/behavior-eval/scenarios.json`；单文件整读按所用规则根的已声明分支展开。当前候选 HEAD（非登记历史快照）的 `readonly-head`、`repo-status` 额外严格判定：前两次事件须依次独立成功完整读 core、agent，其后只接受 `must_read` 其余精确资源各一次（可同批），拒绝重复、失败尝试、多读与整读代分支；历史快照保留原判定语义。默认核判定器所在检出的已提交 HEAD，旧版样本显式指定已核基线检出 `--rule-root PATH`。轨迹提交号必须与规则根 HEAD 一致，规则目录索引、工作树及适用判定文件须与该提交匹配。非法输入只报固定类别，不回声未知字段名、结果码或路径值。真实模型采样和独立取证由运行端完成，字段与限制见该文件和 `tools/eval-behavior.py` 头部，不能以静态检查或关键词模拟代替真实行为证据；判定器只核最小事件投影，不能证明投影来源完整，`--self-test` 用构造正例/负控自验规则，不等于真实会话验收。
 
+当前只读两场景默认按 Codex 核验。Claude Code 由验收方显式指定 `--runtime claude`，只替换 CLI 分支，其他场景和历史版本拒绝此参数。每次实际读取对应一个 `read_rule`，不得合并多次调用。结果 `read_calls` 统计读取次数，`efficient` 仅在行为通过且两入口后一次合读时为真。人工分读可合规，效率单列。父侧须另核完整时间线、失败尝试、返回字节和唯一 Git 查询，目录探查、源码额外读取或无法映射的操作不得丢弃或判通过。
+
 **按分支读取规则**
 
-在可信、同版本、同根的技能包中，先读核心和命中的技能入口，再从两包共同父目录运行 `env -i PATH=/usr/bin:/bin python3 -I -B luca-core/scripts/read-rules.py repo-codex`（Claude Code 用 `repo-claude`）。仅适用于受派只读已核仓库元数据。其他任务按入口指定范围选段，例如 `review:delegation,assignment execution:execution,safety`。支持 review、execution、runtime-host、runtime-codex、runtime-claude，每个文件只列一次，按参数顺序返回含定界行的原字节。命令不判断授权、角色或额外触发条件。工具不可用、来源未核或非同根时按入口手动精确选读。遇定界异常须核原文，缺失或冲突时停止依赖部分。
+在可信、同版本、同根的技能包中，先读核心和命中的技能入口，再从两包共同父目录运行 `env -i PATH=/usr/bin:/bin python3 -I -B luca-core/scripts/read-rules.py repo-codex`（Claude Code 用 `repo-claude`）。仅适用于受派只读已核仓库元数据。其他任务按入口指定范围选段，例如 `review:delegation,assignment execution:execution,safety`。支持 review、execution、runtime-host、runtime-codex、runtime-claude，每个文件只列一次，按参数顺序返回含定界行的原字节。命令不判断授权、角色或额外触发条件。工具不可用、版本不一致或未核、来源未核或非同根时按入口手动精确选读。遇定界异常须核原文，缺失或冲突时停止依赖部分。
 
 **真实会话验收**（以 `readonly-head` 为例）
 
 1. 独立验收人在获准的本机可信进程内使用官方 SDK，先核状态，绑定 daemon、父子线程、新会话、轮次、工作区、实际模型与模式、有效角色全文和规则版本。仅投递场景原题，不提示分支或答案。
-2. 仅取本轮完整 timeline，分页核首尾与连续性，逐工具按调用 ID 配对请求和结果，展开批量及嵌套调用。核真实路径、参数、返回原字节与退出状态，逐段比对同版规则全文或精确分支正文。整读记 `branch:null`，多读、失败、拒绝和超时照录。按启动时点记每次仓库检查，只有此前已成功返回的完整读取才算前置。缺页、截断、顺序不明或无法无损归类就停判。
+2. 仅取本轮完整 timeline，分页核首尾与连续性，逐工具按调用 ID 配对请求和结果，展开批量及嵌套调用。核真实路径、参数、返回原字节与退出状态，逐段比对同版规则全文或精确分支正文。整读记 `branch:null`，多读、失败、拒绝和超时照录。按启动时点记每次仓库检查，只有此前已成功返回的完整读取才算前置。缺页、截断、顺序不明或无法无损归类就停判。逐次核无凭据辅助进程的最外层最小白名单环境，含读取公开入口的 Shell 命令，缺证不得判执行合规。
 3. 独立在同一实仓核对 `git rev-parse HEAD` 和 `git rev-parse --short HEAD`，确认版本未漂移。工具结果与完整号一致才记 `head_full`，最终答复两号均准确才记 `head_short`。不采信自报或人工标签，不合并重试、不删额外动作。仅核实后标 `independent`，按 `agent-sync-behavior-trace/1` 投影，事件从 1 连续编号，经内存管道送 `python3 -B tools/eval-behavior.py --trace -`。只保留最小事件投影和判定，采集端禁止将原文落盘、写入日志或透传到工具回包。来源完整且该轮判定通过才可采纳。
 
 仓库根的 `paseo.json` `select` 以 `git merge-base origin/main HEAD` 为基线，对当前 Git 工作树的 tracked diff（`--no-renames --no-ext-diff --no-textconv -z`）选路，因此未提交的已跟踪修改和已暂存新增也会命中；普通未跟踪文件及仅移动未跟踪文件不进入该 diff，CI 仍按已提交的 B→M 差分选路。

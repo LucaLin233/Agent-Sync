@@ -71,7 +71,9 @@ REQUIRED_ROUTES = (
     Route(AGENT_ENTRY, 'text', '', None, '仅查 HEAD|分支|状态不查目录|平台或远端'),
     Route(AGENT_ENTRY, 'text', '', None, '两入口读完|禁先查标记|同轮可并取已知的必读分支'),
     Route(AGENT_ENTRY, 'text', '', None, '同根已核可信包|不继承环境|`env -i PATH=/usr/bin:/bin python3 -I -B luca-core/scripts/read-rules.py repo-codex`|repo-claude'),
-    Route(AGENT_ENTRY, 'text', '', None, '无工具|脚本未核|按原文等效选段'),
+    Route(AGENT_ENTRY, 'text', '', None, '版本不一致或未核|无工具|脚本未核|按原文等效选段'),
+    Route(AGENT_ENTRY, 'text', '', None, '本次有证据确认两包及脚本同版本、来源可信且未变'),
+    Route(AGENT_ENTRY, 'text', '', None, '两法均勿探源码'),
     *(Route(AGENT_ENTRY, 'branch', REVIEW, name, '受派只读|首条仓库命令前', obligation='complete')
       for name in ('delegation', 'assignment')),
     *(Route(AGENT_ENTRY, 'branch', EXECUTION, name, '受派仓库只读|首条仓库命令前', obligation='complete')
@@ -241,6 +243,10 @@ REQUIRED_ROUTES = (
     Route(RUNTIME_HOST, 'text', '', None, '按目标 provider 与版本核实际发现路径|安装根重定位不证明加载', in_branch='host-operations'),
     Route(RUNTIME_HOST, 'text', '', None, '须明确主机、项目目录和写域|目录 700|文件 600|保留结论性产物', in_branch='host-operations'),
     Route(RUNTIME_HOST, 'text', '', None, '默认只做离线工作|不设置 SURGE_ALLOW_REMOTE', in_branch='host-operations'),
+    # skills/luca-agent/references/runtime-codex.md
+    Route('skills/luca-agent/references/runtime-codex.md', 'branch',
+          'skills/luca-agent/references/runtime-codex.md', 'codex-native',
+          '独立 CLI|原生角色|通用子代理|原生专业角色启动后开工前', obligation='complete', in_branch='codex'),
     # skills/luca-work/SKILL.md
     Route(WORK_ENTRY, 'load', 'luca-core', None, '', after='按动作完整读分支|跨项合读'),
     Route(WORK_ENTRY, 'branch', PROSE, 'prose', '翻译|润色|改写|文章|SEO'),

@@ -21,27 +21,40 @@ SPEC.loader.exec_module(INSTALL)
 
 
 class InstallTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        """一次真实 Git 基线；各例只复制模板，仍各自独立修改与清理。"""
+        cls.template_temp = tempfile.TemporaryDirectory(prefix="link-install-template-")
+        cls.addClassCleanup(cls.template_temp.cleanup)
+        cls.template = Path(cls.template_temp.name).resolve()
+        checkout = cls.template / "checkout with space"
+        checkout.mkdir()
+        for name in ("skills", "prompt", "subagents"):
+            shutil.copytree(ROOT / name, checkout / name)
+        (checkout / "tools").mkdir()
+        for name in ("sync-targets.json", "link-install.py"):
+            shutil.copyfile(ROOT / "tools" / name, checkout / "tools" / name)
+        gitconfig = cls.template / "gitconfig"
+        gitconfig.write_bytes(b"")
+        env = {"HOME": str(cls.template), "PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8",
+               "CODEX_HOME": str(cls.template / ".codex"),
+               "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(gitconfig)}
+        for args in (("init", "-q", "-b", "main"), ("add", "."),
+                     ("-c", "user.name=test", "-c", "user.email=test@local", "commit", "-qm", "fixture")):
+            subprocess.run(["git", "-C", str(checkout), *args], env=env, check=True)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="link-install-test-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
+        shutil.copytree(self.template, self.root, dirs_exist_ok=True)
         self.home = self.root / "home/example"
         self.home.mkdir(parents=True)
         self.checkout = self.root / "checkout with space"
-        self.checkout.mkdir()
-        for name in ("skills", "prompt", "subagents"):
-            shutil.copytree(ROOT / name, self.checkout / name)
-        (self.checkout / "tools").mkdir()
-        for name in ("sync-targets.json", "link-install.py"):
-            shutil.copyfile(ROOT / "tools" / name, self.checkout / "tools" / name)
         gitconfig = self.root / "gitconfig"
-        gitconfig.write_bytes(b"")
         self.env = {"HOME": str(self.home), "PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8",
                     "CODEX_HOME": str(self.home / ".codex"),
                     "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(gitconfig)}
-        for args in (("init", "-q", "-b", "main"), ("add", "."),
-                     ("-c", "user.name=test", "-c", "user.email=test@local", "commit", "-qm", "fixture")):
-            subprocess.run(["git", "-C", str(self.checkout), *args], env=self.env, check=True)
         self.global_file = self.home / ".luno/memory/GLOBAL.md"
         self.global_file.parent.mkdir(parents=True)
         self.global_file.write_bytes(b"private global fixture\r\n\n")
@@ -153,7 +166,9 @@ class InstallTest(unittest.TestCase):
 
     def test_retired_paseo_home_is_not_touched_or_created(self):
         role = self.home / ".luno/homes/lens-codex"
-        role.mkdir(parents=True, mode=0o755)
+        role.mkdir(parents=True)
+        role.chmod(0o755)  # 固定夹具前态，避免调用者 umask 掩掉权限位。
+        self.assertEqual(stat.S_IMODE(role.stat().st_mode), 0o755)
         (role / "AGENTS.md").write_bytes(b"legacy user file")
         before = self.snapshot()
         self.assertEqual(self.call("--apply")[0], 0)

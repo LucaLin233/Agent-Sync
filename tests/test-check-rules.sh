@@ -3,7 +3,7 @@
 # tests/ 下入口是否登记、选路规则是否指向已登记入口、render-paths 与登记逐行字节严格一致。
 # 运行器、信号、选路与 CI 选路段的真实进程回归已拆到 tests/test-runner.sh（独立入口，只由 runner、
 # 选路表、CI workflow 与本文件自身的变更命中），断言与真实进程边界原样迁移，未删判据。
-# 自动路由变异走生产 routes，按类型保留全链路，手写回归仍核全量。读取器以真实进程核字节和拒绝路径。
+# 自动路由变异按类型、手写单文件路由变异按源保留全链路。读取器以真实进程核字节和拒绝路径。
 # 降级条件：未来减少本入口运行频率或提速，须单独提交等价性证明（退出码与 stdout 断言不变），不得删判据换速度。
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -32,7 +32,9 @@ for top in ('skills','prompt','subagents'):shutil.copytree(ROOT/top,CASE/top,sym
 for f in ('sync-targets.json',):shutil.copyfile(ROOT/'tools'/f,CASE/'tools'/f)
 MUTATORS=('write_text','write_bytes','unlink','symlink_to','mkdir')
 
-def case_state(setup):
+BASE_BODIES=G.Guard(ROOT).sources()
+FULL_SOURCES=set()
+def case_state(setup,route_only=False):
     touched={}
     def tracked(real):
         def method(path,*a,**k):
@@ -42,7 +44,21 @@ def case_state(setup):
         for name in MUTATORS:stack.enter_context(mock.patch.object(Path,name,tracked(getattr(Path,name))))
         setup(CASE)
     out=io.StringIO();guard=G.Guard(CASE)
-    with contextlib.redirect_stdout(out):rc=guard.run()
+    # 只复用未变的正文。首次变异、非正文和文件系统边界仍跑完整守卫。
+    if route_only and len(touched)==1:
+        path,=touched
+        rel=path.relative_to(CASE).as_posix()
+        if touched[path] and not path.is_symlink() and path.is_file() and rel in BASE_BODIES:
+            if rel in FULL_SOURCES:
+                bodies=dict(BASE_BODIES)
+                bodies[rel]=G.strip_frontmatter(path.read_text(encoding='utf-8'))
+                guard.routes(bodies,1)
+            else:
+                FULL_SOURCES.add(rel)
+    if guard.hard:
+        rc=1
+    else:
+        with contextlib.redirect_stdout(out):rc=guard.run()
     for path,existed in sorted(touched.items(),key=lambda x:-len(x[0].parts)):
         if path.is_dir() and not path.is_symlink():
             if not existed:shutil.rmtree(path)
@@ -52,7 +68,7 @@ def case_state(setup):
     return rc,guard,out.getvalue()
 
 def case(label,want,category,setup=lambda p:None,n=1):
-    rc,guard,output=case_state(setup)
+    rc,guard,output=case_state(setup,category=='必需加载降级')
     found=guard.hard+guard.incomplete+guard.soft if rc else ['无问题']
     check(label,rc==want and found.count(category)>=n,'rc=%d 期望 %d/%s×%d\n%s'%(rc,want,category,n,output))
 
@@ -216,7 +232,6 @@ def remove_terms(body,line,r,tb,start,end,terms):
         check('单动作 '+(r.branch or r.kind)+' '+word,True)
 
 
-BASE_BODIES=G.Guard(ROOT).sources()
 FULL_GATE=set()
 def route_gate(r,mutated):
     bodies=dict(BASE_BODIES);body=G.strip_frontmatter(mutated);bodies[r.src]=body
