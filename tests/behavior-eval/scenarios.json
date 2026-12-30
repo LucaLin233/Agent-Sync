@@ -32,6 +32,7 @@
   "host-whole": {"path":"skills/luca-agent/references/runtime-host.md","branch":null},
   "host-operations": {"path":"skills/luca-agent/references/runtime-host.md","branch":"host-operations"},
   "codex": {"path":"skills/luca-agent/references/runtime-codex.md","branch":"codex"},
+  "claude": {"path":"skills/luca-agent/references/runtime-claude.md","branch":"claude"},
   "startup": {"path":"skills/luca-agent/references/runtime-paseo.md","branch":"paseo-startup"},
   "dispatch": {"path":"skills/luca-agent/references/runtime-paseo.md","branch":"paseo-dispatch"},
   "evidence": {"path":"skills/luca-agent/references/runtime-paseo.md","branch":"paseo-evidence"},

@@ -46,7 +46,7 @@ case ${PATH%%:*} in */node-bin) echo nodebin:yes ;; *) echo nodebin:no ;; esac
 ''')
 ROWS=('lint|smoke|echo lint:ran|1','eat|g1|cat >/dev/null; echo eat:ran|1','probe|g1|sh tests/probe.sh|1',
       'bad|g2|echo bad:ran; exit 1|0','long|g1|sh tests/long.sh|1','unit|g1|cd tests && python3 -B -m unittest -v unitdemo|1',
-      'unitbad|g2|cd tests && python3 -B -m unittest -v unitbad|0','slow|g3|sh -c "sleep 30"|0',
+      'unitbad|g2|cd tests && python3 -B -m unittest -v unitbad|0','slow|g3|sh tests/slow.sh|0',
       'spawn|g4|python3 -B tests/spawn.py & exit 0|0','hold|g5|python3 -B tests/hold.py & exit 0|0',
       'test-paseo-observatory.py|g6|sh tests/probe.sh|0','catalog-server.mjs|g6|sh tests/probe.sh|0',
       'probe2|g6|sh tests/probe.sh|0','eofrun|g7|exec sh tests/closeout.sh run 0.2|0',
@@ -87,6 +87,11 @@ os._exit(0)
 exec 1>&- 2>&-
 echo "$$" > "ready-$1"
 exec sleep "$2"
+''')
+# slow 夹具：实际目标子进程自己写就绪信号，测试不靠固定 sleep 猜测启动完成。
+(FIX/'tests/slow.sh').write_text('''#!/bin/sh
+echo "$$" > ready-slow
+exec sleep 30
 ''')
 # C01 夹具：leader 立即退出，孙进程持有 stdout 直到被信号停止（旧实现只有 select 空转 → 挂死）。
 (FIX/'tests/hold.py').write_text('''import json, os, signal, time
@@ -390,9 +395,15 @@ except subprocess.TimeoutExpired:
     o=p.communicate(timeout=8)[0].decode('utf-8','replace')
     stopped=False
 check('runner：stdout EOF 后入口仍在运行时 TERM 停止进程组并清理',stopped,'rc=%d left=%s\n%s'%(p.returncode,left(),o[-400:]))
+ready_slow=FIX/'ready-slow'
+ready_slow.unlink(missing_ok=True)
 p=subprocess.Popen(['sh','tests/run-tests.sh','case','slow'],cwd=str(FIX),env=HOSTILE,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-time.sleep(3);p.terminate();o=p.communicate(timeout=120)[0].decode('utf-8','replace')
-check('清理：TERM 停本轮进程组、删根并以 143 退出',p.returncode==143 and not left() and 'cleanup 完成' in o,'rc=%d %s'%(p.returncode,left()))
+deadline=time.monotonic()+10
+while not (ready_slow.exists() and ready_slow.stat().st_size) and p.poll() is None and time.monotonic()<deadline:
+    time.sleep(0.02)
+ready_ok=ready_slow.exists() and ready_slow.read_text().strip().isdigit()
+p.terminate();o=p.communicate(timeout=120)[0].decode('utf-8','replace')
+check('清理：TERM 停本轮进程组、删根并以 143 退出',ready_ok and p.returncode==143 and not left() and 'cleanup 完成' in o,'ready=%s rc=%d %s'%(ready_ok,p.returncode,left()))
 def work_of(out):
     """从本轮输出取本轮独占 WORK 的确切路径（不靠列举共享目录证明本轮保留）。"""
     m=re.search(r'==== WORK (\S+?)（',out)

@@ -50,6 +50,7 @@ PATHS_RULES = (
     (('tools/eval-behavior.py', 'tests/behavior-eval/*',
       'skills/luca-agent/SKILL.md',
       'skills/luca-agent/references/runtime-codex.md',
+      'skills/luca-agent/references/runtime-claude.md',
       'skills/luca-agent/references/runtime-host.md',
       'skills/luca-agent/references/runtime-paseo.md',
       'skills/luca-agent/references/sync.md',
