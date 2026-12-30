@@ -65,7 +65,9 @@ REQUIRED_ROUTES = (
     # skills/luca-core/SKILL.md
     # 受派只读并集：首条仓库命令前合读六支与 luca-agent 入口/当前端资源（#345）。
     Route(CORE_ENTRY, 'text', '', None, '受派只读已核本地仓库|已知根不探查目录|大小或标记'),
-    Route(CORE_ENTRY, 'text', '', None, '下一步单独读其入口|只读小节一次取齐分支'),
+    Route(CORE_ENTRY, 'text', '', None, '下一步单独读其入口|禁止先读任何 references|整读分支文件'),
+    Route(CORE_ENTRY, 'text', '', None, '只读小节一次取齐分支'),
+    Route(CORE_ENTRY, 'text', '', None, '查状态时只用一次 git status|已含 HEAD|禁止追加 git log'),
     Route(AGENT_ENTRY, 'text', '', None, '仅查 HEAD|分支|状态不查目录|平台或远端'),
     Route(AGENT_ENTRY, 'text', '', None, '两入口读完|同轮可并取已知的必读分支'),
     Route(AGENT_ENTRY, 'text', '', None, '同根已核可信包|不继承环境|`env -i PATH=/usr/bin:/bin python3 -I -B luca-core/scripts/read-rules.py repo-codex`|repo-claude'),
