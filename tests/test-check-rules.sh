@@ -32,7 +32,7 @@ for top in ('skills','prompt','subagents'):shutil.copytree(ROOT/top,CASE/top,sym
 for f in ('sync-targets.json',):shutil.copyfile(ROOT/'tools'/f,CASE/'tools'/f)
 MUTATORS=('write_text','write_bytes','unlink','symlink_to','mkdir')
 
-def case(label,want,category,setup=lambda p:None,n=1):
+def case_state(setup):
     touched={}
     def tracked(real):
         def method(path,*a,**k):
@@ -49,8 +49,12 @@ def case(label,want,category,setup=lambda p:None,n=1):
             continue
         if os.path.lexists(path):path.unlink()
         if existed:shutil.copyfile(ROOT/path.relative_to(CASE),path)
+    return rc,guard,out.getvalue()
+
+def case(label,want,category,setup=lambda p:None,n=1):
+    rc,guard,output=case_state(setup)
     found=guard.hard+guard.incomplete+guard.soft if rc else ['无问题']
-    check(label,rc==want and found.count(category)>=n,'rc=%d 期望 %d/%s×%d\n%s'%(rc,want,category,n,out.getvalue()))
+    check(label,rc==want and found.count(category)>=n,'rc=%d 期望 %d/%s×%d\n%s'%(rc,want,category,n,output))
 
 def edit(p,rel,fn):
     f=p/rel;before=f.read_text(encoding='utf-8');after=fn(before)
@@ -212,8 +216,31 @@ def remove_terms(body,line,r,tb,start,end,terms):
         check('单动作 '+(r.branch or r.kind)+' '+word,True)
 
 
+BASE_BODIES=None
+FULL_GATE=set()
+def route_gate(r,mutated):
+    global BASE_BODIES
+    if BASE_BODIES is None:BASE_BODIES=G.Guard(ROOT).sources()
+    bodies=dict(BASE_BODIES);body=G.strip_frontmatter(mutated);bodies[r.src]=body
+    if r.target==r.src:bodies[r.target]=body
+    g=G.Guard(ROOT);g.routes(bodies,1)
+    rc=1 if g.hard else 3 if g.incomplete else 2 if g.soft else 0
+    return rc,g.hard+g.incomplete+g.soft
+
 def gate_case(label,r,mutated):
-    case(label,1,'必需加载降级',lambda p:(p/r.src).write_text(mutated,encoding='utf-8'))
+    rc,found=route_gate(r,mutated)
+    ok=rc==1 and found.count('必需加载降级')>=1
+    detail='内存路由 rc=%d 期望 1/必需加载降级×1\n%s'%(rc,'\n'.join(found))
+    shape=('text' if r.kind=='text' else 'mention' if r.kind=='mention'
+           else 'verb' if label.endswith('动词降级') else 'target')
+    if (r.kind,shape) not in FULL_GATE:
+        FULL_GATE.add((r.kind,shape))
+        full_rc,full_guard,full_out=case_state(lambda p:(p/r.src).write_text(mutated,encoding='utf-8'))
+        full_found=full_guard.hard+full_guard.incomplete+full_guard.soft if full_rc else ['无问题']
+        full_ok=full_rc==1 and full_found.count('必需加载降级')>=1
+        ok=ok and full_ok
+        if not full_ok:detail+='\n完整链路 rc=%d 期望 1/必需加载降级×1\n%s'%(full_rc,full_out)
+    check(label,ok,detail)
 
 
 assert G.REQUIRED_ROUTES

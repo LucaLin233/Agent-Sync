@@ -653,14 +653,7 @@ class Guard:
                 self.resource(src,target)
                 if reg is not None and rel not in reg.get(rel.split('/')[1], ()):
                     self.problem('资源未登记')
-        # 结构化路由：触发词与精确加载/分支目标须共存于同一规则行，防删词、降级或串分支。
-        for route in REQUIRED_ROUTES:
-            src = route[0]
-            body = bodies.get(src, '')
-            if not body:
-                self.problem('路由源缺失'); continue
-            if not route_ok(body, route, bodies.get(route[2])):
-                self.problem('必需加载降级', incomplete=not resource_count)
+        self.routes(bodies, resource_count)
         if not load_count: self.problem("0 条加载语句被核对", incomplete=True)
         if not resource_count: self.problem("0 条资源路径被核对", incomplete=True)
         for name,res in (reg or {}).items():
@@ -673,6 +666,16 @@ class Guard:
             for r in sorted(res):
                 p=self.path(r)
                 if p is not None and not p.is_file(): self.problem('登记的包资源缺失')
+
+    def routes(self, bodies, resource_count):
+        # 结构化路由：触发词与精确加载/分支目标须共存于同一规则行，防删词、降级或串分支。
+        for route in REQUIRED_ROUTES:
+            src = route[0]
+            body = bodies.get(src, '')
+            if not body:
+                self.problem('路由源缺失'); continue
+            if not route_ok(body, route, bodies.get(route[2])):
+                self.problem('必需加载降级', incomplete=not resource_count)
 
     def identities(self, objects):
         if not objects:
