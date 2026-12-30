@@ -3,7 +3,7 @@
 # tests/ 下入口是否登记、选路规则是否指向已登记入口、runner 头部选路块是否等于 test_paths.py 的渲染结果。
 # 运行器、信号、选路与 CI 选路段的真实进程回归已拆到 tests/test-runner.sh（独立入口，只由 runner、
 # 选路表、CI workflow 与本文件自身的变更命中），断言与真实进程边界原样迁移，未删判据。
-# 成本事实（2026-11-17 本机 iSH/aarch64）：拆出 runner 回归后本入口只跑守卫反例与登记结构，实测耗时见 PR。
+# 自动路由变异走生产 routes，按类型保留全链路，手写回归仍核全量。读取器以真实进程核字节和拒绝路径。
 # 降级条件：未来减少本入口运行频率或提速，须单独提交等价性证明（退出码与 stdout 断言不变），不得删判据换速度。
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -216,13 +216,10 @@ def remove_terms(body,line,r,tb,start,end,terms):
         check('单动作 '+(r.branch or r.kind)+' '+word,True)
 
 
-BASE_BODIES=None
+BASE_BODIES=G.Guard(ROOT).sources()
 FULL_GATE=set()
 def route_gate(r,mutated):
-    global BASE_BODIES
-    if BASE_BODIES is None:BASE_BODIES=G.Guard(ROOT).sources()
     bodies=dict(BASE_BODIES);body=G.strip_frontmatter(mutated);bodies[r.src]=body
-    if r.target==r.src:bodies[r.target]=body
     g=G.Guard(ROOT);g.routes(bodies,1)
     rc=1 if g.hard else 3 if g.incomplete else 2 if g.soft else 0
     return rc,g.hard+g.incomplete+g.soft
@@ -315,7 +312,8 @@ for rel,source,target,token in (
               and (r.branch or r.target)==target]
     failed=[r for r in matching if G.route_ok(body,r) and not G.route_ok(changed,r)]
     assert len(failed)==1,(token,source,failed)
-    gate_case((source or rel)+' 单删 '+token,failed[0],changed)
+    case((source or rel)+' 单删 '+token,1,'必需加载降级',
+         lambda p:(p/rel).write_text(changed,encoding='utf-8'))
 case('技能指针前否定不能放行',1,'必需加载降级',
      lambda p:edit(p,ENTRY,lambda s:s.replace('先完整加载 `luca-agent','无需先完整加载 `luca-agent',1)))
 case('安全与认证指针单换分节',1,'必需加载降级',
@@ -414,15 +412,15 @@ for before,after in (
     ('首条仓库命令前完整读','首条仓库命令前可选合读'),
     ('入口及当前端资源','入口')):
     case('仓库只读不允许替换 '+before,1,'必需加载降级',
-         lambda p:edit(p,ENTRY,lambda s:s.replace(before,after,1)))
+         lambda p:edit(p,ENTRY if before.startswith(('宿主','入口')) else G.AGENT_ENTRY,lambda s:s.replace(before,after,1)))
 for phrase in ('独审前提交候选与自验证据','放行后原执行者核版本、现场与授权仍匹配才续办',
                '任务执行缺稿或有歧义交回总控','结束父轮前核本端实际计划时间覆盖首检'):
     case('移文不得丢失 '+phrase,1,'必需加载降级',
          lambda p:edit(p,REVIEW,lambda s:s.replace(phrase,'',1)))
 case('受派只读仅受派不触发负责人守卫缺失',1,'必需加载降级',
-     lambda p:edit(p,ENTRY,lambda s:s.replace('仅受派不触发负责人、平台派发或角色验收分支。','',1)))
+     lambda p:edit(p,G.AGENT_ENTRY,lambda s:s.replace('仅受派不触发负责人、平台派发或角色验收分支。','',1)))
 case('同轮并取已知必读守卫缺失',1,'必需加载降级',
-     lambda p:edit(p,ENTRY,lambda s:s.replace('同轮可并取已知的必读分支。','',1)))
+     lambda p:edit(p,G.AGENT_ENTRY,lambda s:s.replace('同轮可并取已知的必读分支。','',1)))
 case('单次取齐命令守卫缺失',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-core/references/execution.md',lambda s:s.replace('git log -1 --no-show-signature --format="%H %h" HEAD','git log -1 HEAD',1)))
 case('分支状态命令守卫缺失',1,'必需加载降级',
@@ -471,8 +469,8 @@ case('cchp 现查资料自引用单换分节',1,'必需加载降级',
 
 # ── 资源边 ──
 case('角色归属下沉后的必需读取不能降级',1,'必需加载降级',
-     lambda p:edit(p,ENTRY,lambda s:s.replace('归属不清、派发、受派或正式独立判断前完整读 `references/review.md`〔分支 delegation〕',
-                                             '归属不清、派发、受派或正式独立判断前按需读 `references/review.md`〔分支 delegation〕',1)))
+     lambda p:edit(p,ENTRY,lambda s:s.replace('受管制稿前完整读 `references/review.md`〔分支 delegation〕',
+                                             '受管制稿前按需读 `references/review.md`〔分支 delegation〕',1)))
 def new_resource(p,registered):
     (p/'skills/luca-agent/references/new-structural.md').write_text('x\n')
     append(p,SYNC,'\n`references/new-structural.md`\n')
@@ -681,6 +679,42 @@ for text,want in (('---\n---\n正文\n---\n尾部','正文\n---\n尾部'),
                   ('---\nname: x\n未结束','---\nname: x\n未结束')):
     check('strip_frontmatter %r'%text,G.strip_frontmatter(text)==want)
 
+
+# 真实子进程按字节核对，期望值只从独立清单和原文取。
+def reader(*args):
+    return subprocess.run([sys.executable,'-I','-B',str(CASE/'skills/luca-core/scripts/read-rules.py'),*args],
+                          capture_output=True,timeout=5)
+
+def block(path,name):
+    data=(CASE/path).read_bytes()
+    start=data.index(b'<!-- BEGIN '+name+b' -->\n')
+    end=b'<!-- END '+name+b' -->\n'
+    return data[start:data.index(end,start)+len(end)]
+
+for cli in ('codex','claude'):
+    expected=b''.join(block(path,name) for path,names in (
+        (REVIEW,b'delegation assignment'),(G.EXECUTION,b'execution safety repo-command test-production'),
+        (G.RUNTIME_HOST,b'host'),('skills/luca-agent/references/runtime-'+cli+'.md',cli.encode()))
+        for name in names.split())
+    result=reader('repo-'+cli)
+    check('只读合取 '+cli,result.returncode==0 and result.stdout==expected)
+result=reader('execution:safety','review:review')
+check('手选跨文件顺序',result.returncode==0 and result.stdout==block(G.EXECUTION,b'safety')+block(REVIEW,b'review'))
+for bad in ('review:absent','../review:review','execution:safety','review:review,review'):
+    result=reader('execution:safety',bad)
+    check('读取失败不输出部分正文 '+bad,result.returncode!=0 and not result.stdout)
+f=CASE/REVIEW
+saved=f.read_bytes()
+try:
+    for broken in (saved+saved,saved.replace(b' END assignment ',b' END delegation '),None):
+        if broken is None:
+            f.unlink();f.symlink_to(ROOT/REVIEW)
+        else:f.write_bytes(broken)
+        result=reader('repo-codex')
+        check('重复、错配定界或软链拒绝',result.returncode!=0 and not result.stdout)
+finally:
+    if f.is_symlink():f.unlink()
+    f.write_bytes(saved)
 
 # ── 用例表与选路登记的结构一致性 ──
 RUNNER=(ROOT/'tests/run-tests.sh').read_text(encoding='utf-8')

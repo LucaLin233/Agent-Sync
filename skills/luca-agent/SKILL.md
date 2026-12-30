@@ -6,6 +6,15 @@ description: 运行端与角色通道、Paseo 和 Minis 管理、跨任务记忆
 
 先完整加载 `luca-core`。按动作合读分支；管理目标与当前运行端分开核实。缺本端补充规则沿用总控，取值缺失且无明示缺省停依赖项，不借用别端能力。
 
+## 受派只读已核本地仓库
+
+仅查 HEAD、分支、状态不查目录、平台或远端。其他动作及未核对象按需叠加。仅受派不触发负责人、平台派发或角色验收分支。派发方按实际动作另读。
+
+受派只读首条仓库命令前完整读 `luca-core/references/review.md`〔分支 delegation〕及 同文件〔分支 assignment〕。
+受派仓库只读首条仓库命令前完整读 `luca-core/references/execution.md`〔分支 execution〕及 同文件〔分支 safety〕及 同文件〔分支 repo-command〕。无凭据 Git 也属辅助进程，启动前完整读 同文件〔分支 test-production〕。
+
+两入口读完，同轮可并取已知的必读分支。同根已核可信包在共同父目录用不继承环境的命令 `env -i PATH=/usr/bin:/bin python3 -I -B luca-core/scripts/read-rules.py repo-codex` 合取以上六支及 host、codex，Claude Code 换 repo-claude。其他端、无工具或脚本未核时按原文等效选段。按完整分支名选段，核起止唯一、正文齐全，勿整读分支文件。
+
 ## 运行端
 
 - Minis App 启动且当次可用 App 注入的会话目录或 minis-*、apple-* 通道读 `references/runtime-minis.md`；同名目录不足为证。仅 Minis 端可操作 App 配置、手机文件、原生工具和技能登记。配置、运行时和编辑另读 `references/minis.md`〔分支 minis〕。

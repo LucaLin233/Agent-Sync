@@ -28,7 +28,7 @@ PATHS_RULES = (
     (('tools/check-backup-archive.py', 'tests/test-check-backup-archive.py'),
      ('case', 'test-check-backup-archive.py'), '归档备份预检工具或测试 → backup-archive'),
     (('tools/check-rules.py', 'tools/sync-targets.json',
-      'tests/test-check-rules.sh'),
+      'tests/test-check-rules.sh', 'skills/luca-core/scripts/read-rules.py'),
      ('group', 'gate'), '结构守卫或边登记 → gate'),
     (('tools/eval-behavior.py', 'tests/behavior-eval/*',
       'skills/luca-agent/SKILL.md',

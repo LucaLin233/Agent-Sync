@@ -56,7 +56,8 @@
         "skills/luca-core/references/handoff.md",
         "skills/luca-core/references/retrieval.md",
         "skills/luca-core/references/review.md",
-        "skills/luca-core/scripts/quick_validate.py"
+        "skills/luca-core/scripts/quick_validate.py",
+        "skills/luca-core/scripts/read-rules.py"
       ],
       "ends": {
         "repo": {

@@ -1100,6 +1100,7 @@ module.main(sys.argv[2:])
         for role, name, rel in INSTALL.PASEO_ROLE_SPECS:
             with self.subTest(role=role):
                 body = (self.checkout / rel).read_text(encoding="utf-8")
+                self.assertEqual(body, body.strip(), "角色源文不得有首尾空白，避免保存时被裁边")
                 self.assertFalse(body.startswith("受管会话角色："))
                 self.assertIn("受管会话角色：<四字角色名>。", body)
                 self.assertIn("两个 LF", body)
