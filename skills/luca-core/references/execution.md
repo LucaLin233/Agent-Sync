@@ -99,6 +99,7 @@
 ## 仓库命令前
 
 仓库命令前按真源、登记与任务核主机、所有者、仓库、检出根和用途，区分 fork；受管规则走 `luca-agent`，私人追加、本端记忆与项目指令各归其源。只读指定提交不 fetch、不建分支、不换版本；续作核原副本且不重置。首次登记或克隆、新候选基线读 `references/execution.md`〔分支 repo-create〕。
+已核工作副本只查元数据时，按需选一次命令取齐，以下按已核 PATH 调整，完整号与短号用 `env -i PATH=/usr/bin:/bin git log -1 --no-show-signature --format="%H %h" HEAD`，分支、状态与 HEAD 用 `env -i PATH=/usr/bin:/bin git --no-optional-locks status --porcelain=v2 --branch`。只执行对应的一条，成功即停，不补查、交叉验证或混用两条。
 <!-- END repo-command -->
 
 <a id="branch-repo-create"></a>

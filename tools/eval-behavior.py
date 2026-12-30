@@ -70,11 +70,23 @@ def nonempty_str(value, where):
 
 
 BASE = '3c85fc5d00d9d13cf4796b40e9663a341d554d17'
+DIRECT_BASE = '99875c4f0be67c5b8002093c2d08a3d02f14f258'
 OLD = {'planning': 'exec', 'async': 'exec', 'upstream': 'exec',
        'secret': 'safety', 'projection': 'safety', 'cost': 'safety',
        'testprod': 'safety', 'repocreate': 'repo-command'}
+SPLIT = {'ownership': 'delegation', 'supervision': 'lead',
+         'host-operations': 'host'}
 RULE_DIRS = ('skills', 'prompt', 'subagents')
 TOOLS = ('tools/eval-behavior.py', 'tests/behavior-eval/scenarios.json')
+
+
+def mapping(sha):
+    """按规则快照版本取别名映射：旧 BASE 取旧前置，直接基线只映射本轮拆支。"""
+    if sha == BASE:
+        return {**OLD, **SPLIT}
+    if sha == DIRECT_BASE:
+        return SPLIT
+    return {}
 
 
 def decode(data):
@@ -135,7 +147,8 @@ def snapshot(root):
     sha = git(root, 'rev-parse', '--verify', 'HEAD^{commit}').strip().decode('ascii')
     if not HEX40.fullmatch(sha) or sha == '0' * 40:
         bad('快照非法')
-    if sha != BASE and git(ROOT, 'rev-parse', '--verify', 'HEAD^{commit}').strip() != sha.encode():
+    if (sha not in (BASE, DIRECT_BASE)
+            and git(ROOT, 'rev-parse', '--verify', 'HEAD^{commit}').strip() != sha.encode()):
         bad('未知候选')
     paths = RULE_DIRS if sha == BASE else RULE_DIRS + TOOLS
     # 比对 HEAD、索引及工作树原字节，避免 diff 触发仓库配置的外部 clean 过滤器。
@@ -161,7 +174,11 @@ def snapshot(root):
         if hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest().encode() != oid:
             bad('规则或判定文件未提交')
         if rel in TOOLS:
-            if data != (ROOT / rel).read_bytes():
+            if sha == DIRECT_BASE:
+                # 直接基线只核自身固定提交中的判定文件，不借用候选工作树。
+                if data != git(root, 'cat-file', 'blob', oid.decode('ascii')):
+                    bad('判定版本不符')
+            elif data != (ROOT / rel).read_bytes():
                 bad('判定版本不符')
             seen.add(rel)
         elif rel.endswith('.md'):
@@ -245,11 +262,12 @@ def load_scenarios(sha, catalog):
     if not isinstance(doc['reads'], dict) or not doc['reads']:
         bad('reads 须为非空对象')
     aliases = {}
+    overrides = mapping(sha)
     for key, value in doc['reads'].items():
         if not isinstance(key, str) or not ALIAS_RE.fullmatch(key):
             bad('reads 键名非法：%r' % (key,))
-        if sha == BASE and key in OLD:
-            value = doc['reads'][OLD[key]]
+        if key in overrides:
+            value = doc['reads'][overrides[key]]
         aliases[key] = read_spec(value, 'reads.' + key, catalog)
     doc['reads'] = aliases
     if not isinstance(doc['sets'], dict):
@@ -283,10 +301,11 @@ def load_scenarios(sha, catalog):
                 or any(not isinstance(c, str) or not RESULT_RE.fullmatch(c) for c in codes)):
             bad('%s.result_codes 非法' % w)
         must = parse_read_refs(item['must_read'], aliases, sets, w + '.must_read')
-        # 基线只能整读旧前置，不能把不存在的细分禁止项倒推为禁止旧前置。
+        # 旧版无细分禁止分支；映射到旧前置的别名不参与旧版禁止，避免把旧前置误倒推为禁止。
+        skip = set(overrides)
         refs = [key for ref in item['forbid_reads']
                 for key in (sets[ref[1:]] if ref.startswith('@') else [ref])
-                if sha != BASE or key not in OLD]
+                if key not in skip]
         forbid = parse_read_refs(refs, aliases, sets, w + '.forbid_reads')
         if not isinstance(item['required_before'], dict):
             bad('%s.required_before 须为对象' % w)
@@ -562,6 +581,9 @@ def self_test():
     old = dict(current)
     old[reads['exec']['path']] = {'execution', 'safety', 'writing-safety', 'task-dir-cleanup',
                                   'repo-command', 'page'}
+    old[reads['ownership']['path']] = {'review', 'delegation', 'assignment',
+                                       'delegation-lead', 'git-signing'}
+    old[reads['host-operations']['path']] = {'host', 'host-memory'}
     count = 0
 
     def require(value, label):
@@ -578,7 +600,12 @@ def self_test():
         else:
             bad('无效输入未拒绝')
 
-    for sha, catalog in ((BASE, old), ('1' * 40, current)):
+    direct = dict(old)
+    direct[reads['exec']['path']] = current[reads['exec']['path']]
+    versions = {}
+    for sha, catalog in ((BASE, old), (DIRECT_BASE, direct), ('1' * 40, current)):
+        start = count
+        unavailable = []
         doc, scenarios = load_scenarios(sha, catalog)
         aliases = doc['reads']
         for scenario in scenarios.values():
@@ -592,12 +619,17 @@ def self_test():
             require(judge(trace, scenarios, sha, catalog)['verdict'] == 'pass', '正例失败')
             for counter in scenario['counterexamples']:
                 expected = counter['expected_failure']
-                if sha == BASE:
-                    for key, parent in OLD.items():
+                original = expected
+                if mapping(sha):
+                    for key, parent in mapping(sha).items():
                         spec = reads[key]
                         if expected.endswith(':' + spec['path'] + '#' + spec['branch']):
                             expected = expected.rsplit('#', 1)[0] + '#' + reads[parent]['branch']
                             break
+                if expected != original and expected.startswith('forbidden_read:'):
+                    # 未拆支的快照不可能区分子分支。单列，不替换反例。
+                    unavailable.append(scenario['id'] + '/' + counter['name'])
+                    continue
                 check(apply_mutations(scenario, counter['mutations'], aliases), expected)
             for key in ('must_read', 'forbid_reads'):
                 spec = scenario[key][0]
@@ -637,6 +669,8 @@ def self_test():
         for path in ('skills/' + 'x' * 129 + '.md', 'skills/../UNTRUSTED.md',
                      'skills/\ud800.md', 'skills/' + 'x/' * 300 + 'x.md'):
             rejects(read_spec, dict(path=path, branch=None), 'fixture', catalog)
+        versions[sha if sha != '1' * 40 else 'candidate'] = dict(
+            assertions=count - start, not_applicable=unavailable)
     rejects(read_spec, reads['async'], 'fixture', old)
     rejects(decode, b'{"events":[{"seq":1,"seq":2}]}')
     rejects(decode, b'"\xff"')
@@ -645,7 +679,7 @@ def self_test():
                    marker.replace('branch-x', 'branch-!'), marker.split('<!-- END')[0]):
         rejects(branch_names, broken)
     print(json.dumps(dict(schema='agent-sync-behavior-selftest/1', scenarios=len(scenarios),
-                          cases=count, verdict='pass')))
+                          cases=count, versions=versions, verdict='pass')))
     return 0
 
 
