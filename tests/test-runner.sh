@@ -3,7 +3,7 @@
 # 从 test-check-rules.sh 按对象拆出（结构守卫与登记一致性留在 gate）：既有断言与真实进程边界随用例迁移，
 # 未删判据；拆出后又按定向复审补了两处：C01「入口已退但后代持 stdout」用例改为登记精确 PID/PGID、
 # 按本轮 WORK 判定，并恢复「外部 TERM→143＋清根」原场景。只由 tests/run-tests.sh、tests/test_paths.py、
-# .github/workflows/tests.yml 与本文件自身的变更命中（见 tests/test_paths.py 的 runner 规则）。
+# .github/workflows/tests.yml、paseo.json、tools/local-ci.py 与本文件自身的变更命中。
 # 成本事实（2026-11-17 本机 iSH/aarch64）：拆出后本入口仍是重入口，实测耗时见 PR；超单入口 10 s 设计预算，
 # 因为合成 Git 仓里的真实 runner 与 workflow 选路段必须在真实子进程上跑。
 # 体积：本文件 > 20 KB（原文拆出的用例 + 夹具），理由同上：每个信号/收尾断言都要真实进程与精确 PID 观察，
@@ -196,6 +196,8 @@ check('select：真实登记入口在 runner 内各执行一次',
       code==0 and set(begins)==names and len(begins)==len(names),out[-400:])
 (FIX/'tests/run-tests.sh').write_text(FIXED)
 check('select：普通未映射正文只 smoke',P.select(['README.md'])==[['smoke']])
+check('select：单改本地 CI 入口须跑 runner',
+      P.select(['tools/local-ci.py'])==[['smoke'],['case','test-runner.sh']])
 check('select：插件源码只命中本插件',P.select(['tools/paseo-agent-setup/server/config.ts'])==[['smoke'],['case','test-paseo-agent-setup.sh']] and P.select(['tools/paseo-tools/client/web.ts'])==[['smoke'],['case','test-paseo-tools.sh']])
 check('select：共享插件入口辅助命中两个插件',P.select(['tests/paseo-plugin-entry.sh'])==[['smoke'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh']])
 check('select：插件 README、平台说明只 smoke',all(P.select([p])==[['smoke']] for p in ('tools/paseo-agent-setup/README.md','tools/paseo-tools/README.md','platforms/paseo/README.md')))
@@ -559,6 +561,102 @@ assert NOCONF.count('def confirm_stopped(pgid, sig):\n    return False')==1
 check('清理：无法确证停止时 rc=2、保留根并披露，不冒称完成',
       code==2 and left() and '本轮进程组' in out and 'cleanup 完成' not in out,
       'rc=%d left=%s\n%s'%(code,left(),out[-400:]))
+# 本地预合并走合并树中的实际工作流。base 独有内容不计入 PR，检查器只取 base。
+def local_ci(base, head, *extra, retain=False):
+    cmd=[sys.executable,'-IB']
+    if retain:
+        # 仅会保留故障现场的夹具在自有目录内调用 main，随夹具统一清理。
+        cmd+=['-c','import runpy,sys; parent=sys.argv.pop(1); entry=sys.argv.pop(1); '
+              'sys.exit(runpy.run_path(entry)["main"](temp_parent=parent))',str(TMP)]
+    return subprocess.run([*cmd,str(ROOT/'tools/local-ci.py'),
+                           '--base',base,'--head='+head,*extra],cwd=R2,env=dict(G,TMPDIR=str(TMP)),
+                          capture_output=True,text=True,timeout=30)
+
+(R2/'.github/workflows').mkdir(parents=True)
+(R2/'.github/workflows/tests.yml').write_text(WF)
+checker=R2/'tools/check-commit-identities.py'
+checker.write_text('print("checked-base")\n')
+origin=cm('local fixture')
+(R2/'tools/auth-call.py').write_text('base only')
+base=cm('base advances')
+g('checkout','-q','--detach',origin)
+checker.write_text('raise SystemExit(19)\n')
+(R2/'tests/plugin-deps.py').write_text(
+    'assert "19" in open("tools/check-commit-identities.py").read()\n')
+head=cm('head changes checker')
+(R2/'.github/workflows/tests.yml').write_text('not the committed workflow')
+state=lambda: (g('rev-parse','HEAD'),g('status','--porcelain'),g('write-tree'),g('count-objects'))
+before=state()
+r=local_ci(base,head)
+check('本地 CI：调用环境不能重定向临时根',
+      r.returncode==0 and r.stdout.startswith('本地临时根 /tmp/local-ci-')
+      and not list(TMP.glob('local-ci-*')),r.stderr[-250:])
+check('本地 CI：独立预合并、base 署名、受测树选路、源仓不变',
+      r.returncode==0 and 'checked-base' in r.stdout and 'auth' not in plan(r)
+      and 'identity' in plan(r) and state()==before, r.stdout[-350:]+r.stderr[-250:])
+r=local_ci(head,base)
+check('本地 CI：基线署名拒绝阻断后续测试',r.returncode==19 and 'selector ' not in r.stdout)
+r=local_ci(base,'0'*40)
+check('本地 CI：拒绝全零端点',r.returncode==2)
+for endpoint in ('HEAD',head[:8],head+'\n'+base,'--help','A'*40):
+    r=local_ci(base,endpoint)
+    check('本地 CI：拒绝非完整小写提交号 '+repr(endpoint[:8]),
+          r.returncode==2 and '需要非零完整提交 SHA' in r.stderr and not r.stdout)
+for endpoint in (g('rev-parse',head+'^{tree}'),'f'*40):
+    r=local_ci(base,endpoint)
+    check('本地 CI：拒绝树或不存在的提交 '+endpoint[:8],
+          r.returncode==2 and '端点必须是本地已有的完整提交号' in r.stderr
+          and 'checker=base' not in r.stdout,r.stderr[-250:])
+cache=TMP/'offline-cache'
+cache.mkdir(mode=0o700)
+(cache/'_cacache').mkdir()
+(cache/'_cacache/link').symlink_to(checker)
+r=local_ci(base,head,'--npm-cache',str(cache))
+check('本地 CI：拒绝缓存软链',r.returncode==2 and '缓存' in r.stderr)
+(cache/'_cacache/link').unlink()
+bindir=TMP/'ci-bin'
+bindir.mkdir()
+for tool,body in [('node','echo 26.0.0'), ('npm','case "$*" in "ci --offline --cache "*) exit 7;; *) exit 8;; esac')]:
+    (bindir/tool).write_text('#!/bin/sh\n'+body+'\n')
+    (bindir/tool).chmod(0o700)
+(R2/'.github/workflows/tests.yml').write_text(WF)
+(R2/'tests/plugin-deps.py').write_text(
+    'import os,subprocess,sys\nsys.exit(subprocess.call([os.environ["PLUGIN_NODE_BIN"]+"/npm","ci"]))\n')
+plugin=cm('offline install probe')
+r=local_ci(base,plugin,'--node-bin',str(bindir),'--npm-cache',str(cache),retain=True)
+check('本地 CI：npm 离线安装失败必须阻断',r.returncode==2 and 'rc=7' in r.stderr,r.stderr[-250:])
+(R2/'tests/plugin-deps.py').write_text('pass\n')
+(R2/'tests/run-tests.sh').write_text('echo nested-stop-unknown\nexit 2\n')
+nested=cm('simulated nested runner cannot verify teardown')
+r=local_ci(base,nested,retain=True)
+kept=[p for p in TMP.glob('local-ci-*') if str(p) in r.stderr]
+check('本地 CI：嵌套入口无法确认停止时保留并报告外层仓库',
+      r.returncode==2 and 'nested-stop-unknown' in r.stdout and len(kept)==1
+      and (kept[0]/'repo/.git').is_dir() and '保留' in r.stderr,r.stderr[-300:])
+(R2/'tools/auth-call.py').write_text('head only')
+conflict=cm('conflicting change')
+r=local_ci(base,conflict)
+check('本地 CI：合并冲突不运行 selected',r.returncode==1 and 'selector ' not in r.stdout)
+
+# 向真实入口发 TERM，当前基线检查器应收尾，后续步骤不启动。
+probe=TMP/'local-ready'
+done=TMP/'local-done'
+checker.write_text('from pathlib import Path\nimport time\n'
+                   f'Path({str(probe)!r}).write_text(str(Path.cwd().parent))\n'
+                   f'time.sleep(.5)\nPath({str(done)!r}).touch()\n')
+slowbase=cm('term during identity check')
+proc=subprocess.Popen([sys.executable,'-IB',str(ROOT/'tools/local-ci.py'),
+                       '--base',slowbase,'--head',head],cwd=R2,env=dict(G,TMPDIR=str(TMP)),
+                      stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+deadline=time.monotonic()+10
+while not probe.exists() and proc.poll() is None and time.monotonic()<deadline:
+    time.sleep(.01)
+proc.terminate()
+stdout,stderr=proc.communicate(timeout=10)
+check('本地 CI：TERM 等当前步骤结束、停止下一步并清理临时仓库',
+      proc.returncode==143 and done.exists() and 'local merge=' not in stdout
+      and probe.exists() and not Path(probe.read_text()).exists(),stderr[-300:])
+
 for d in list((FIX/'tmp').iterdir()):
     shutil.rmtree(d) if not d.is_symlink() else d.unlink()
 S=TMP/'sentinel';S.mkdir();(S/'keep').write_text('x')

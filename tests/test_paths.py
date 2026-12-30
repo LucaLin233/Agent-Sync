@@ -125,7 +125,7 @@ PATHS_RULES = (
      ('case', 'test-paseo-agent-setup.sh'), '运行器、选路表或 CI 测试 workflow → 插件（agent-setup）消费者'),
     (RUNNER_CI,
      ('case', 'test-paseo-tools.sh'), '运行器、选路表或 CI 测试 workflow → 插件（tools）消费者'),
-    (('tests/test-runner.sh', 'paseo.json'),
+    (('tests/test-runner.sh', 'paseo.json', 'tools/local-ci.py'),
      ('case', 'test-runner.sh'), '运行器、信号与本地选路回归 → runner'),
     (('tools/sync-all.sh', 'skills/luca-core/scripts/quick_validate.py',
       'tools/sync-targets.json', 'skills/*/SKILL.md', *RUNNER_CI),
