@@ -119,6 +119,53 @@ def node_tools(root, bindir, cache):
     return str(node), str(tools)
 
 
+# 仅核对本地入口映射的工作流、job 和步骤。触发过滤器由 GitHub 裁定。
+def coverage(repo, event):
+    expected = {}
+    if event != 'pull_request_target':
+        expected['tests.yml'] = {'tests': ['uses:actions/checkout', 'python-deps', 'runner-node', 'selected']}
+    if event != 'pull_request':
+        expected['commit-identities.yml'] = {'identities': ['uses:actions/checkout', '核对提交署名']}
+    gaps = []
+    directory = repo / '.github/workflows'
+    for path in sorted(directory.glob('*')):
+        if path.suffix not in ('.yml', '.yaml'):
+            continue
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f'工作流不是普通文件 {path.name!r}')
+        try:
+            doc = yaml.safe_load(path.read_text(encoding='utf-8'))
+            # PyYAML 默认按 YAML 1.1 将未加引号的 on 解析为 True。
+            events = doc.get('on', doc.get(True))
+            if isinstance(events, str):
+                events = [events]
+            if not isinstance(events, (dict, list)) or not events:
+                raise ValueError
+            if not all(isinstance(e, str) for e in events):
+                raise ValueError
+            if event not in events:
+                continue
+            jobs = expected.pop(path.name, {})
+            if not doc['jobs']:
+                raise ValueError
+            for name, job in doc['jobs'].items():
+                steps = []
+                for step in job.get('steps', []):
+                    if 'uses' in step:
+                        steps.append('uses:' + step['uses'].split('@')[0])
+                    else:
+                        steps.append(step.get('name') if 'run' in step else None)
+                if steps != jobs.pop(name, None) or 'strategy' in job or 'uses' in job:
+                    gaps.append(f'{event} {path.name!r} 任务 {name!r} 或步骤未覆盖')
+            gaps.extend(f'{event} {path.name!r} 缺少任务 {name!r}' for name in jobs)
+        except (AttributeError, KeyError, TypeError, ValueError, yaml.YAMLError):
+            gaps.append(f'{event} {path.name!r} 无法判定')
+    gaps.extend(f'{event} {name} 缺少预期工作流' for name in expected)
+    for gap in gaps:
+        print('本地覆盖待核：' + gap, file=sys.stderr, flush=True)
+    return gaps
+
+
 def selected(repo):
     workflow = repo / '.github/workflows/tests.yml'
     steps = yaml.safe_load(workflow.read_text(encoding='utf-8'))['jobs']['tests']['steps']
@@ -165,6 +212,8 @@ def run(args, root):
             raise ValueError('端点必须是提交对象')
     push = args.event == 'push'
     git('checkout', '-q', '--detach', head if push else base)
+    print('远端待验：CodeQL、GitHub 托管检查及分支保护', flush=True)
+    gaps = coverage(repo, 'push' if push else 'pull_request_target')
     print(f'base={base} head={head} checker={"after" if push else "base"}', flush=True)
     step(['python3', '-B', 'tools/check-commit-identities.py',
           '--base', base, '--head', head, *(['--allow-squash'] if push else [])], cwd=repo, env=env)
@@ -176,6 +225,7 @@ def run(args, root):
         merge = git('-c', 'user.name=Local CI', '-c', 'user.email=ci@invalid',
                     'commit-tree', tree, '-p', base, '-p', head, '-m', 'Local premerge')
         git('checkout', '-q', '--detach', merge)
+        gaps.extend(coverage(repo, 'pull_request'))
         env.update(BASE_SHA=base, HEAD_SHA=head, MERGE_SHA=merge)
     if git('status', '--porcelain') or git('rev-parse', 'HEAD^{tree}') != tree:
         raise ValueError('受测工作树与目标不符')
@@ -185,6 +235,8 @@ def run(args, root):
     print(f'local {target} tree={tree} {git("--version")} python={sys.version.split()[0]} '
           f'PyYAML={yaml.__version__}', flush=True)
     step(['bash', '-e', '-o', 'pipefail', '-c', selected(repo)], cwd=repo, env=env, nested=True)
+    if gaps:
+        raise ValueError('署名和 selected 已通过，仍有未确认的工作流覆盖项')
 
 
 def main(*, temp_parent='/tmp'):

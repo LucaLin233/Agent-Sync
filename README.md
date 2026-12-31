@@ -393,6 +393,10 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 ### 离线复现 PR 和 main 推送
 
+入口自动核对本地覆盖范围。PR 从基线检查 `pull_request_target`，从预合并树检查 `pull_request`，推送从 after 检查 `push`。发现未映射的工作流、任务、步骤变化或无法判定的配置时，列出待核项，不自动执行新增步骤。原有检查成功但覆盖不完整时退出 2，原有检查失败时保留失败状态。仅触发其他事件的工作流不参与。
+
+这是结构核对，按任务 ID、步骤名称和顺序或 Action 名称比较，不判断同名脚本内容、Action 版本或托管环境是否等价。分支、路径和条件过滤由 GitHub 判定，本地按事件保守报告。工作流变化时同步核对 `tools/local-ci.py` 中的映射与实际执行逻辑。
+
 仅在已核可信的完整本地仓库根运行。准备 Git（支持 `merge-tree --write-tree`）、Bash、Python 3 和 PyYAML。记录已核实的 main 基线与候选提交完整 SHA，不使用浮动分支代替。把下例中的 B 和 H 换成这两个值，按命中项指定受信 Node/npm 同目录及缓存。
 
 ```sh
