@@ -2,7 +2,7 @@
 <!-- BEGIN codex -->
 ## 派发通道
 
-T3 Code 内按本技能入口走 T3 平台派发，其他场景默认走 Paseo。独立 CLI 拟用原生角色或通用子代理前、原生专业角色启动后开工前完整读 `references/runtime-codex.md`〔分支 codex-native〕。通用子代理须用户明确授权，不替代受管角色或独审。
+默认走本技能 Paseo 派发入口。独立 CLI 拟用原生角色或通用子代理前、原生专业角色启动后开工前完整读 `references/runtime-codex.md`〔分支 codex-native〕。通用子代理须用户明确授权，不替代受管角色或独审。
 
 ## 文件编辑
 
