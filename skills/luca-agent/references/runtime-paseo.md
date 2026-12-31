@@ -53,7 +53,7 @@ Codex 核原线程官方回执、线程 ID 与含附加文本的完整有效指�
 
 合读派发分支。断流、重启或回执不明先定位原 daemon、agent、消息、活动轮与审批，核排队、工作副本、远端和真实交付。完成只核验。未明不重发，确认原会话不可恢复、无在途、已核执行结果才可重新按派发条件承接剩余授权工作。
 
-向原 agent 用 send_agent_prompt，普通续派显式 queue，不支持就等轮末。及时纠偏才用支持的 steer，需打断且获准才 interrupt，先核连带排队项和 Stop 后保留项。核 messageId、activeTurnBehavior、subscribed 和 guidance，排队与实际送达分验。
+原 agent 用 send_agent_prompt，普通续派显式 queue，不支持等轮末。仅纠偏且通道支持才用 steer，打断须获准、核排队影响和 Stop 保留项才用 interrupt。核 messageId、activeTurnBehavior、subscribed、guidance，分验排队与实际送达。
 <!-- END paseo-follow -->
 
 <a id="branch-paseo-resume"></a>
@@ -74,9 +74,9 @@ Codex 核原线程官方回执、线程 ID 与含附加文本的完整有效指�
 <!-- BEGIN paseo-heartbeat -->
 ## 跨父轮的有界检查
 
-首检、复查、结束父轮前与降级按已加载的 `luca-core/references/review.md`〔分支 delegation-lead〕及 同文件〔分支 supervision〕，并以实际计划（cron、nextRunAt）核对覆盖。确需定时、创建和忙轮介入均已获准，且已核清终态或停跟后的清理权限与责任，才安排 heartbeat（已覆盖不重复审批，创建权不推导删除权）：核原对象、当前父会话、次数期限和清理条件；单次 maxRuns=1，长任务有限周期并一次定清次数与到期，不续设；同名同目标创建可能覆盖，须先核本任务归属去重，已有或不明不重复建，不凭创建权覆盖或续期；按已有 ID 或回执核 ID、maxRuns、expiresAt、nextRunAt，未确认不承诺唤醒。0.23.0 目标固定为调用者当前 agent，不能代唤他会话；list_schedules、inspect_schedule 只覆盖 new-agent，不因缺项认定普通 heartbeat 不存在。
+首检、复查、结束父轮前与降级按已加载的 `luca-core/references/review.md`〔分支 delegation-lead〕及 同文件〔分支 supervision〕，并以实际计划（cron、nextRunAt）核对覆盖。只在确需且已获定时、创建、忙轮介入授权，终态或停跟的清理权限与责任明确时建 heartbeat。按原对象、当前父会话及任务归属去重，同名同目标可能覆盖，已有或不明不建，创建权不含覆盖、续期或删除。单次 maxRuns=1，长任务预定有限次数和到期，不续设。核 ID、maxRuns、expiresAt、nextRunAt，未确认不承诺。0.23.0 仅唤当前 agent，list_schedules 和 inspect_schedule 只覆盖 new-agent。
 
-每次实际唤醒只查原任务，按该分支判进展与停跟交回，迟到唤醒不重启已停跟项。0.23.0 父轮忙时触发报 active run，失败还计次；触发失败、忙轮未获准、版本不明、入口不可用、到期或次数用尽不算已检查，按原预算降级，不循环轮询。终态或停跟后立即按已核 ID 清理授权覆盖的 heartbeat 并核删除回执；仅清理本任务由当前父会话新建、独占且经创建回执与完整 ID 核实的对象，排除既有、共享或要求保留项。权限不足、归属不明、删除失败或结果未明时报告残留影响、期限与接续责任，不循环重试、不另建替代；无普通 heartbeat 清单时说明仅按回执核销，不伪称回读无残留。
+唤醒只查原任务，按监督分支判进展、停跟与交回，不重启已停项。0.23.0 父轮忙报 active run 仍计次。失败、忙轮未获准、版本不明、入口不可用或超期超次均不算检查，按原预算降级，不循环轮询。终态或停跟立即按创建回执和完整 ID 删除获准、本任务当前父会话独占新建且无需保留的 heartbeat，核删除回执。无清单仅报回执，权限不足、归属或结果不明及失败均报残留影响、期限和接续责任，不循环重试或另建。
 <!-- END paseo-heartbeat -->
 
 <a id="branch-paseo-workspace"></a>
