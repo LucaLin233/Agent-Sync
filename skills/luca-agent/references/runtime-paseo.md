@@ -92,7 +92,7 @@ Codex 核原线程官方回执、线程 ID 与含附加文本的完整有效指�
 <!-- BEGIN paseo-operations -->
 ## Paseo 操作
 
-核目标 daemon、版本、权限和实际工具定义。按问题查官方帮助、CLI 或插件说明，优先结构化入口。仅在授权与语义均核清后换入口。认证和会话查询先读 `references/runtime-paseo.md`〔分支 paseo-evidence〕。按原 ID 回读保存、加载和执行。区分活动、后台、归档与已删除，交代清单覆盖。
+核目标 daemon、版本、权限和现场工具定义。优先结构化入口，核清授权与语义才换入口。认证和会话查询先读 `references/runtime-paseo.md`〔分支 paseo-evidence〕。按原 ID 分验保存、加载和执行。区分活动、后台、归档与已删除，交代清单覆盖。
 
 停止、关闭、归档与删除分别核影响和权限。任务工作区归档前保全独有内容，核子会话、终端、脚本、共享引用及 teardown，确保执行与回读者不中断。按 workspaceId 用原生入口，警告不强制或绕路删除。回读历史、关联资源、目录与 Git 登记。升级当前 daemon 先经 `luca-work` 核环境、Node、Relay 和恢复，若会中断当前会话，用服务外一次性作业完成切换、验收与必要恢复，核作业终态、版本、server ID 和健康。
 
