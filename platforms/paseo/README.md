@@ -113,6 +113,12 @@ enabled = false
 
 **派发行为验收**：在隔离或获准验收实例按两网关各记录实际选择的 Profile、角色、运行时模型和权限，分别记录手动用 Profile 新建会话与总控调度在新会话中实际选中并派发的子会话。每网关各做三角色代表用例：总控调度统筹多角色任务并确认验收；任务执行改应用、运维排查或撰写并可接已授权既定常规发布；独立审查核确定候选且符合独立资格。同段验边界：应用查并修直接交任务执行，以运维为主目标的查并修也交任务执行；小修需放行时原执行者提交确定候选后等待并按匹配现场续办；新增生产风险或偏离预案回总控调度。同一验收核对完整 Profile 缺四字声明或完整正文、正式 SDK 无 Profile 声明且原文完整可识别，以及两种入口缺少各自必需内容、启动来源不明、冲突或角色错配时停止相关任务的场景；沿用现有验证入口和总控调度派发，不新增代码、机制或常设脚本，父侧负责实际取证，文本或配置通过不代替行为实测。任务执行在两网关各用全新会话做首单验证，任务正文只描述业务情景。按首轮记录核对执行、安全、委派和受派规则、平台入口、实际运行端和宿主分支，以及任务命中的领域规则是否在判断或操作前读齐。逐段核对工具实际返回的正文是否连续覆盖完整分支；同轮允许合并补读区间，匹配行或首尾标记不算覆盖。续轮补读单列。由获准的宿主可信进程按单会话、单轮次核对，只回必要字段和比对结论。
 
+## 可选 Dim 入口
+
+保留原有六条 Profile 和默认入口。获准增加 Rust Dim 时，先在隔离实例按实际插件目录验证 `dim-cchp` 与 `dim-cch`。按同名 provider 作渲染前缀，例如 `--render-paseo-profile-prompts dim-cchp dim-cch`。各自的三条 ID 为前缀加 `-dispatch`、`-implement`、`-review`。仅作示例比对时去掉 ID 的 `dim-`，例如 `dim-cchp-review` 对照 `cchp-review`。沿用上述正文、总控尾 LF 和专业角色描述判据，总控 notes 对照同版示例。写入和回读核完整 ID 与对应的 Dim provider。显示名可另标 Dim。禁止照搬其他运行端的模式或选项。
+
+每条入口单独核原生家目录、模型清单、Responses 路由及认证变量。核真实角色、追加指令、技能加载、MCP 调用和父子关系。拒绝原生委派与工作流，验证运行中断开能停止任务、释放临时工具且可恢复正确模型与角色。权限、凭据接收面或退出清理未通过时停切换。回退只撤本次新增项，复核旧入口与默认值，保留历史会话数据。
+
 ## 合并、安装与迁移
 
 1. 在同版本隔离实例先合并示例。核对 Codex 家目录中两组的 `model_providers` 配置，以及每个 Claude Code 入口实际使用的网关和指令来源。按各自启动方式注入获准的鉴权，Paseo 示例只放非秘密设置。
@@ -152,7 +158,7 @@ enabled = false
 
 ## 派发契约
 
-配置使用 `<运行时>-<网关>` 和 `<网关>-<机器键>` 登记。派发由 Paseo 原生 `list_profiles` 与 `create_agent` 承担：默认按父会话网关选择精确角色 Profile，并手工映射 `provider`、`model`、`modeId`、`thinkingOptionId`、`options`/`features` 与 `systemPrompt`；父子网关必须相同。例如 `codex-cchp` 父会话可按 `cchp-review` 选择同一网关的独立审查。只有用户明确指定跨网关派发的任务时，才先核实该任务材料、目标网关和数据接收范围均已获准，按〈Profile 参数与权限〉核对实际权限不扩大，并按该次获准的目标网关验收；不得静默换网关。新增网关时先配置实际 provider 和角色 Profile，再核实时清单。派发步骤及停止条件以 [Paseo 派发通道](../../skills/luca-agent/references/runtime-paseo.md#branch-paseo-dispatch) 为准。
+provider 使用 `<运行时>-<网关>`，Profile ID 使用 `<前缀>-<机器键>`。Codex 和 Claude 的前缀是网关，Dim 的前缀是完整 provider，默认仅向同一 Dim provider 派发。派发由 Paseo 原生 `list_profiles` 与 `create_agent` 承担：默认按父会话网关选择精确角色 Profile，并手工映射 `provider`、`model`、`modeId`、`thinkingOptionId`、`options`/`features` 与 `systemPrompt`；父子网关必须相同。例如 `codex-cchp` 父会话可按 `cchp-review` 选择同一网关的独立审查。只有用户明确指定跨网关派发的任务时，才先核实该任务材料、目标网关和数据接收范围均已获准，按〈Profile 参数与权限〉核对实际权限不扩大，并按该次获准的目标网关验收；不得静默换网关。新增网关时先配置实际 provider 和角色 Profile，再核实时清单。派发步骤及停止条件以 [Paseo 派发通道](../../skills/luca-agent/references/runtime-paseo.md#branch-paseo-dispatch) 为准。
 
 ## 隔离与前态
 

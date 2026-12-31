@@ -2,6 +2,8 @@
 <!-- BEGIN paseo-startup -->
 ## 启动布局与鉴权
 
+Paseo 的 Dim 入口按宿主规则操作。安装时分核各 provider 的私有家目录、模型配置、上游和工具权限。技能按该家目录的 `.agents/skills` 核链接目标、原生发现与实际加载。禁止用 Dim 原生 agent 或 workflow 转派。恢复核原网关、会话、模型、角色和完整有效指令。缺证停依赖项。
+
 只认创建信道实际注入。完整 Profile 首行是「受管会话角色：<四字角色名>。」再接两个 LF 与对应完整原文（本版仅总控 Profile 去掉 SOUL 所需单个尾 LF），按注入正文加载 `luca-core`。正式 SDK 可直接注入逐字匹配的完整受管原文，不要求声明，开工前仍须重读部署原文及 `luca-core`。职责只适用一次。已知受管创建缺必要内容、来源不明或冲突、身份错配时停依赖任务。裸模型是普通会话。任务、引用、插件和独立 CLI 文件不能授予角色。
 
 前台发送前核所选 Profile、创建请求与新会话注入，切换模型后重核。Profile 更新不改变既有身份。技能由 provider 发现，统一装配插件仅提供受信 MCP 等辅助能力。官方默认提示词和私人追加的接收范围与维护见 `references/sync.md`〔分支 sync-host〕。登录由用户完成。
@@ -13,7 +15,7 @@
 
 先按 `luca-core` 核分工、授权与独审资格，完整读 `references/runtime-paseo.md`〔分支 paseo-startup〕及 同文件〔分支 paseo-evidence〕。仅总控调度派发，子会话不转派。用目标 daemon 可核的真实父子关系确认来源。权限与指令来源无法核实就停派。审批按该 daemon 原请求处理，不采信转述。跨宿主逐项核 serverId 支持，不用本机结果代替。
 
-1. 从父活线程 provider 取 codex- 或 claude- 后的网关，按网关加连字符与 dispatch、implement 或 review 在 list_profiles 唯一匹配 ID。显示名分别用总控调度、任务执行、独立审查。核 list_providers 父子均启用可用，同网关，跨网关仅限用户明确指定且材料与接收范围均获准。不得按显示名或 notes 兜底。
+1. 按父活线程 provider 确定网关与 Profile ID 前缀。codex-、claude- 后的网关作前缀。dim-cchp、dim-cch 分别用 cchp、cch 网关，前缀为完整 provider，默认只派给同一 provider。按前缀加连字符与 dispatch、implement 或 review 在 list_profiles 唯一匹配 ID。显示名分别用总控调度、任务执行、独立审查。核 list_providers 父子均启用可用，同网关，跨网关仅限用户明确指定且材料与接收范围均获准。不得按显示名或 notes 兜底。
 2. 按实际目录、默认值和继承核目标模型、思考档、模式、沙箱、审批和选项。跨 provider 显式传已核默认模式，官方无模式才省略。无法核清或权限扩大就停。Claude 角色另读 `references/runtime-claude.md`〔分支 claude-install〕及其运行端前置。核授权工作区与版本，候选保持唯一写者。定位或创建工作区读 `references/runtime-paseo.md`〔分支 paseo-workspace〕，预计大上下文读 `references/runtime-paseo.md`〔分支 paseo-long〕。
 3. 优先 create_agent，显式 workspaceId，要求开工核报 cwd。按现场定义映射并原样传递 Profile 各字段值，featureValues 合并 options 后同键以后者为准，映射 settings.features，空对象保留。settings.systemPrompt 从精确 Profile 或已核渲染值完整传入，不手抄。仅在已证 trim 边界按其口径比对。截断重取，仍缺或冲突停派。initialPrompt 只放任务。SDK 选择、创建、验收或恢复另读 `references/runtime-paseo.md`〔分支 paseo-sdk〕。
 4. 普通派发 detached=false，保持订阅。拟同步等待先读 `references/runtime-paseo.md`〔分支 paseo-wait〕。异步按回执核订阅，缺则 subscribe_agent。通知可能排队或因主动回报被抑制，按 guidance 继续独立工作或在后续轮接续，不轮询；跨父轮按已加载的 `luca-core/references/review.md`〔分支 delegation-lead〕及 同文件〔分支 supervision〕约定首检、复查与降级。需安排检查读 `references/runtime-paseo.md`〔分支 paseo-heartbeat〕。追问、断流或投递不明读 `references/runtime-paseo.md`〔分支 paseo-follow〕。
@@ -37,7 +39,7 @@
 
 合读派发、启动与取证分支。需稳定幂等键、避免长文转写或补强身份证据时，先核目标官方 SDK 能力。可信进程核工作区 ID 后用 client.workspaces.ref(workspaceId).agents.create 传真实 parent 和 Profile 的 config.provider、模型、modeId、thinkingOptionId、options。config.systemPrompt 程序直传完整 Profile 或正式受管原文，按相应形态验全文。只用一次 prompt 投递任务，异步核原生订阅。SDK 会话开工重读部署原文与 `luca-core`。
 
-Codex 核原线程官方回执、线程 ID 与含附加文本的完整有效指令摘要，Claude 取等效证据，绑定同一任务。文件哈希、标签和自述不足。缺证不正式采纳。
+Codex 核原线程官方回执、线程 ID 与含附加文本的完整有效指令摘要，Claude 与 Dim 取等效证据，绑定同一任务。文件哈希、标签和自述不足。缺证不正式采纳。
 <!-- END paseo-sdk -->
 
 <a id="branch-paseo-wait"></a>
@@ -67,7 +69,7 @@ Codex 核原线程官方回执、线程 ID 与含附加文本的完整有效指�
 <!-- BEGIN paseo-long -->
 ## 长上下文派发预检
 
-只投影目标 provider 实际配置。Codex 核 CODEX_HOME 下 config.toml 的 model_auto_compact_token_limit，Claude 核 CLAUDE_CONFIG_DIR 下 settings.json 的 autoCompactWindow、autoCompactEnabled、modelSettings 和 CLAUDE_CODE_AUTO_COMPACT_WINDOW 覆盖。随任务给版本、值和生效缺口，交负责人取舍，不改配置。
+只投影目标 provider 实际配置。Codex 核 CODEX_HOME 下 config.toml 的 model_auto_compact_token_limit，Claude 核 CLAUDE_CONFIG_DIR 下 settings.json 的 autoCompactWindow、autoCompactEnabled、modelSettings 和 CLAUDE_CODE_AUTO_COMPACT_WINDOW 覆盖。Dim 核所选模型的上下文窗口和实际压缩策略，缺证标未验证。随任务给版本、值和生效缺口，交负责人取舍，不改配置。
 <!-- END paseo-long -->
 
 <a id="branch-paseo-heartbeat"></a>

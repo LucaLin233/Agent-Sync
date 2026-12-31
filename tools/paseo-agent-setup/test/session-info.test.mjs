@@ -342,6 +342,14 @@ test("SI-04 Profile 只按实际 provider 网关与精确 Profile ID 匹配；�
   assert.equal(info.prompt.profile?.id, "cchp-implement");
   assert.equal(info.prompt.profile?.match, "exact");
 
+  for (const provider of ["dim-cchp", "dim-cch"]) {
+    agent.provider = provider;
+    const profile = { provider, id: provider + "-implement", name: "任务执行", systemPrompt: agent.persistence.metadata.systemPrompt };
+    assert.equal((await make([profile])).prompt.profile?.match, "exact");
+    assert.equal((await make([{ ...profile, id: provider.slice(4) + "-implement" }])).prompt.profile, null);
+    assert.equal((await make([profile, profile])).prompt.profile, null);
+  }
+  agent.provider = "codex-cchp";
   // Saved managed Profile is always compared with the wrapped role source: pure body mismatches.
   info = await make([{ id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
   assert.equal(info.prompt.profile?.match, "mismatch");
