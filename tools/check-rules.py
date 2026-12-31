@@ -187,6 +187,7 @@ REQUIRED_ROUTES = (
     Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-resume', '主会话恢复'),
     Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-operations', '管理查询|配置|工作区操作|画板交付|迭代'),
     Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-observatory', '观测台'),
+    Route(AGENT_ENTRY, 'branch', 'skills/luca-agent/references/runtime-t3.md', 't3', 'T3 Code|运行|答疑|配置|派发|外部管理查询|排障|恢复|上游切换'),
     Route(AGENT_ENTRY, 'branch', MEMORY_COMMON, 'memory-common', '记忆操作|用户要求记住|纠正|故障|可复用发现|需查用经验'),
     Route(AGENT_ENTRY, 'branch', SYNC, 'sync', '改写|巡检|同步受管|提示词|角色|技能|包内资源|维护规则仓库|测试', after='再按动作补齐分支'),
     # skills/luca-agent/references/sync.md
