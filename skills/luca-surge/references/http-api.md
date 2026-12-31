@@ -2,6 +2,8 @@
 <!-- BEGIN http-api -->
 ## HTTP API
 
+先区分接口文档、查询、主动探测与配置写入。接口说明不授予联网，探测不授予保存配置，分节恢复与首次写入分别核权。
+
 按[官方契约](https://manual.nssurge.com/tools/http-api.md)核平台、版本、端点、方法、参数、响应及 scripts/surge_ios.py 支持。iOS 4.4.0+ 每请求带 X-Key。按入口 §2 预检，意外 EOF 或超时重核 Suspend、VPN 和引擎。
 
 目标按入口 §3，活动实例须用户指定。远程明文 HTTP 暴露 key 和描述符秘密，仅限获准可信局域网，其余用 HTTPS，分节写入更严。不自动开监听、MCP 或 MITM，不关证书校验。POST /v1/mcp 默认关，http-api-mcp=true 启用，共用 API key。另核启用授权和 iOS 6 订阅权益，工具注解不授权。

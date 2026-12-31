@@ -268,10 +268,20 @@ for index,r in enumerate(G.REQUIRED_ROUTES,1):
         check_route(r,moved,tb,'移出源分支')
     if r.kind=='text':
         assert r.actions
-        seg=next(m for m in re.finditer('[^；。]+',raw) if all(t in m[0] for t in r.actions))
-        remove_terms(body,line,r,tb,seg.start(),seg.end(),r.actions)
-        i=raw.index(r.actions[0],seg.start(),seg.end())
-        gate_case(label+'正文约束',r,single_change(body,line,i,i+len(r.actions[0]),''))
+        # 按原文定位已接受的变体，负控仍逐项删除实际命中的词，并经完整守卫验证。
+        words=r.actions
+        if r.obligation=='merge-scope':
+            clauses=[part.strip() for part in re.split('[；。，]',raw) if G.merge_scope(part)]
+            assert len(clauses)==1,('合并授权分句必须唯一',clauses)
+            words=tuple(clauses)
+        elif r.src==G.SYNC and words[0]=='合并前核源仓库自动删除设置':
+            matches=re.findall(r'合并前(?:核|核对|核验|检查)源仓库自动删除设置',raw)
+            assert len(matches)==1,('自动删除前置必须唯一',matches)
+            words=(matches[0],*words[1:])
+        seg=next(m for m in re.finditer('[^；。]+',raw) if all(t in m[0] for t in words))
+        remove_terms(body,line,r,tb,seg.start(),seg.end(),words)
+        i=raw.index(words[0],seg.start(),seg.end())
+        gate_case(label+'正文约束',r,single_change(body,line,i,i+len(words[0]),''))
         continue
     ptr=pointer(raw,r)
     start=max(raw.rfind(c,0,ptr.start()) for c in '；。')+1
@@ -446,6 +456,13 @@ case('ownership 触发守卫缺失',1,'必需加载降级',
      lambda p:edit(p,ENTRY,lambda s:s.replace('归属不清、总控派发、受管制稿或正式独立判断前完整读 同文件〔分支 ownership〕','',1)))
 case('supervision 触发守卫缺失',1,'必需加载降级',
      lambda p:edit(p,REVIEW,lambda s:s.replace('长任务、关键依赖、约定检查、定时、跨父轮或异常跟进前完整读 `references/review.md`〔分支 supervision〕','',1)))
+# 授权方向和等义表达。加载条目另有逐触发词移除的自动负控。
+for sentence in ('批准合并不含删除该 PR 源分支', '批准合并不授予该 PR 源分支删除权',
+                 '同意合并不包括删除该 PR 源分支'):
+    check('保留分支 '+sentence,G.merge_scope(sentence))
+for sentence in ('批准合并含删除该 PR 源分支','批准合并','并非批准合并不含删除该 PR 源分支',
+                 '批准合并授予该 PR 源分支删除权'):
+    check('删除授权反例 '+sentence,not G.merge_scope(sentence))
 # 独立夹具不复制现役段落。实际分支另由本仓正例和移除整支的反例覆盖。
 def delegation_example(sentence):
     return '<!-- BEGIN delegation -->\n'+sentence+'。\n<!-- END delegation -->'

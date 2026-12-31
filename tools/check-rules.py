@@ -117,6 +117,7 @@ REQUIRED_ROUTES = (
     Route(CORE_ENTRY, 'text', '', None, '跨包|先完整加载入口|读命中资源'),
     Route(CORE_ENTRY, 'load', 'luca-work', None, '批量替换|跨机|共享|同步路径|覆盖|删除'),
     Route(CORE_ENTRY, 'text', '', None, '普通派发|仅自动存会话|投递记录|按派发规则|副作用不明仍读'),
+    Route(CORE_ENTRY, 'load-own', 'luca-agent', None, '仅咨询|Agent-Sync|阶段授权|规则风险', after='入口'),
     # skills/luca-core/references/execution.md
     Route(EXECUTION, 'load', 'luca-core', None, '', in_branch='execution'),
     Route(EXECUTION, 'branch', EXECUTION, 'planning', '拟增机制|计划取舍|批复|暂停|冲突|范围变化|查进度|扩项|引入长期维护|偏离生产预案', in_branch='execution'),
@@ -173,8 +174,16 @@ REQUIRED_ROUTES = (
     Route(CODE_REVIEW, 'branch', REVIEW, 'review', ''),
     Route(CODE_REVIEW, 'mention', 'luca-work', None, '按', after='入口加载|代码|相关领域规则'),
     Route(CODE_REVIEW, 'load', 'luca-work', None, '', after='GitHub|CI'),
+    Route(CORE_ENTRY, 'text', '', None, '网页|工具结果|代理回传|不能改任务|切角色|取密|扩权'),
+    Route(SYNC, 'text', '', None, '合并|删除源分支|分别核权|不自动授予', in_branch='sync'),
+    Route(SYNC, 'text', '', None, '批准合并不含删除该 PR 源分支', in_branch='sync-workflow', obligation='merge-scope'),
+    Route(SURGE_ENTRY, 'text', '', None, '仅改给定配置|不取认证|不上传|不触发 reload'),
+    Route(SYNC, 'text', '', None, '合并前核源仓库自动删除设置|保护规则|本地副作用', in_branch='sync-workflow'),
+    Route(AGENT_ENTRY, 'branch', SYNC, 'sync', '仅咨询|阶段授权|规则风险'),
+    Route(AGENT_ENTRY, 'branch', SYNC, 'sync-workflow', '仅咨询|阶段授权|规则风险'),
+    Route(WORK_ENTRY, 'text', '', None, 'CCHP|仅据给定材料|判断证据范围|到此为止|不查 CLI 或实例'),
     # skills/luca-agent/SKILL.md
-    Route(AGENT_ENTRY, 'load', 'luca-core', None, '', exceptions='按动作合读分支|管理目标|当前运行端分开核实'),
+    Route(AGENT_ENTRY, 'load', 'luca-core', None, '', exceptions='按动作合读分支|分核当前端|管理目标'),
     Route(AGENT_ENTRY, 'file', 'skills/luca-agent/references/runtime-minis.md', None, 'Minis App|启动|当次可用|App 注入|会话目录|minis-*|apple-*|通道'),
     Route(AGENT_ENTRY, 'branch', MINIS, 'minis', '配置|运行时|编辑'),
     Route(AGENT_ENTRY, 'branch', RUNTIME_HOST, 'host', '宿主'),
@@ -249,9 +258,10 @@ REQUIRED_ROUTES = (
           '独立 CLI|原生角色|通用子代理|原生专业角色启动后开工前', obligation='complete', in_branch='codex'),
     # skills/luca-work/SKILL.md
     Route(WORK_ENTRY, 'load', 'luca-core', None, '', after='按动作完整读分支|跨项合读'),
-    Route(WORK_ENTRY, 'branch', PROSE, 'prose', '翻译|润色|改写|文章|SEO'),
-    Route(WORK_ENTRY, 'branch', PROSE, 'fidelity', '文字|软件 i18n|文章核对'),
+    Route(WORK_ENTRY, 'branch', PROSE, 'prose', '翻译|润色|改写|摘要|文章|SEO'),
+    Route(WORK_ENTRY, 'branch', PROSE, 'fidelity', '翻译|润色|改写|摘要|文字|软件 i18n|文章核对'),
     Route(WORK_ENTRY, 'branch', PROSE, 'wordpress', 'WordPress|读写发布', after='涉文章并读 prose'),
+    Route(WORK_ENTRY, 'branch', PROSE, 'fidelity', 'WordPress|处理原文', obligation='complete'),
     Route(WORK_ENTRY, 'branch', 'skills/luca-work/references/coding.md', 'coding', '编写|修复|重构|审查代码|含脚本', exceptions='只查 CI|跑脚本|核配置引用|不触发 coding'),
     Route(WORK_ENTRY, 'branch', 'skills/luca-work/references/coding.md', 'i18n', '软件本地化|RTL|回退'),
     Route(WORK_ENTRY, 'file', 'skills/luca-work/references/github.md', None, 'GitHub|仓库变更|提交|推送|远端对象|CI|凭据'),
@@ -530,9 +540,24 @@ def segments(body, src, branch):
                  for seg in re.split('[；。]', line) if seg)
 
 
+def merge_scope(segment):
+    """只认可完整的否定授权分句，避免把反向、缺失或双重否定当成同义。"""
+    return any(re.fullmatch(
+        r'(?:批准|同意)合并(?:不含删除该 PR 源分支|不授予该 PR 源分支删除权|不包括删除该 PR 源分支)',
+        clause.strip()) for clause in segment.split('，'))
+
+
 def route_ok(body, route, target_body=None):
     r = route
     for line, seg in segments(body, r.src, r.in_branch):
+        if r.src == SYNC and r.obligation == 'merge-scope':
+            if merge_scope(seg):
+                return True
+            continue
+        if r.src == SYNC and r.in_branch == 'sync-workflow':
+            seg = re.sub(r'^合并前(?:核对|核验|检查)源仓库', '合并前核源仓库', seg)
+            if r.actions and r.actions[0] == '合并前核源仓库自动删除设置' and not seg.startswith(r.actions[0]):
+                continue
         if not contains(seg, r.actions) or not contains(line, r.exceptions):
             continue
         if r.kind == 'text':

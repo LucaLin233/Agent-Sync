@@ -2,7 +2,9 @@
 
 ## 现查资料
 
-仅查公开功能且不依赖 CLI 或规范时直读[官网](https://cch-plus.com/zh-CN/docs/cli)和[发布说明](https://cch-plus.com/zh-CN/release-notes)，不执行本机命令。其余 CCHP 任务先完整读 `references/cchp.md`〈CLI 与规范取证〉，再完整核读其中指定的官方技能入口和命中资源。实例权限、版本和生效值须另取现场证据。
+仅据给定材料判断证据范围时按技能入口直接回答，不触发下文取证。其他任务先分清公开功能、离线帮助、实例判断和操作。公开资料不证明现场状态，离线帮助不授权访问实例或写缓存。
+
+仅查公开功能且不依赖 CLI 或规范时直读[官网](https://cch-plus.com/zh-CN/docs/cli)和[发布说明](https://cch-plus.com/zh-CN/release-notes)，不执行本机命令。除上述材料判断和纯公开功能外，其余 CCHP 任务先完整读 `references/cchp.md`〈CLI 与规范取证〉，再完整核读其中指定的官方技能入口和命中资源。实例权限、版本和生效值须另取现场证据。
 
 只向官方公开站点发公开术语或公开 URL，禁止外发实例地址、内部 ID、字段值和请求内容。公开查询不用 status 或 login。确需 CLI 且安全与缓存写权满足才用 cchp docs。按 schema、名称、类型和元数据在源头限定非秘密字段及子字段，未知 data、审计 payload、规则值、status 身份不直接展示或全量落盘。分收 stdout、stderr 与退出码。
 
@@ -18,7 +20,7 @@
 <!-- BEGIN cchp-common -->
 ## 按动作补读
 
-先完整读 `references/cchp.md`〈现查资料〉。实例操作须核对应的 CLI 和服务端契约，官方示例仍受本端限制。取证、建议、判断或操作按下表合读本文件完整分节，范围不明读全文。各实例专题都以本分支为前置。
+先完整读 `references/cchp.md`〈现查资料〉。实例操作须核对应的 CLI 和服务端契约，官方示例仍受本端限制。取证、建议、判断或操作按下表合读本文件完整分节，范围不明读全文。各实例专题都以本分支为前置。跨专题取并集。按实际副作用判断读写权限，名称含 read、test 或 dry-run 也要核目标、外联、计费与持久化。
 
 - 写入、恢复、转发、请求排障或验证读〈恢复与链路〉。
 - 域名名单、调度、创作读〈专项操作〉。
@@ -66,6 +68,8 @@ PgDog/PgBouncer 部署的 DATABASE_DIRECT_URL 必须直连 PostgreSQL，原已�
 ## 本组织写入约定
 
 用户明确约定优先。对齐 CCHP 与 CCH 时，先完整比对来源生效和目标当前非秘密字段含复用、优先级、启停、网站、模型和路由。确定差异后再派写。同对象同接口合并更新，跨接口逐步回读。
+
+以下创建、改值、复用与定时任务只适用于各自已获准的对象和动作。只读清点或匹配不自动创建、重排、启停或测活。
 
 - 查现有供应商、端点、key 和实时优先级。唯一匹配就复用网站、Base URL 和协议，只建 key。新建需名称、Base URL 和协议，网站另填，明确相同时同值，缺省留空。协议看上游资料、用户信息或唯一兼容端点，不猜域名。按 schema 依次 createOrgProvider、createProviderEndpoint、createProviderKey。仅问缺项和冲突。
 - 白名单与分组分定，同厂家同类样本唯一才沿用。白名单写目录名。上游 ID 不同，按已证精确映射在支持的 provider 或 key 作用域补重定向（如 model_redirects）并回读。可获准用真实凭据经 previewProviderModels、getRequestOverrideRuleSets 预览。同列两名不证明等价，缺证暂缓映射。

@@ -22,6 +22,8 @@ EOF 或超时重核状态，不能据此归因或自行恢复、重启、改模�
 <!-- BEGIN command-reference -->
 ## 调用与证据
 
+先判断本次命令是否会连接、上传、写入或产生流量。只有下述纯帮助形式可按离线帮助办理。--check 按上传处理，命令名或退出 0 均不能证明离线。
+
 非官方中文接口事实摘要，按 Mac 6.12.0 build 12810 资料重组，非译本，无原文摘录。来源见 `references/SOURCE.md`。连接、认证、编码先完整读 `references/command-reference.md`〔分支 controller-cli〕，在线门槛和输出按入口。
 
 本桥离线取证从无凭据最小环境调用 surge-cli，限无命令、首词 help 或首命令词前的 -h/--help。禁止混入 --check、远端或认证参数。命令后的帮助选项（如 version --help）可能连接并认证，不用于离线取证，--raw 不豁免。先读主帮助及 help <command>，核确实覆盖目标。回落父级或主帮助也可能退出 0。dump/watch/script、plugin 等须补核，帮助不证明实例支持。

@@ -1,4 +1,4 @@
 interface:
   display_name: "Surge"
   short_description: "配置、审查并安全控制 Surge"
-  default_prompt: "按 luca-surge 处理这项 Surge 任务：默认 iOS；改动前先只读核对实例和现有配置，只做必要的最小修改并当场复验；重启、切换配置、断开连接等高影响操作先单独征得确认。"
+  default_prompt: "按 luca-surge 处理这项 Surge 任务，默认 iOS。文档、给定配置编辑和离线帮助不连接实例或上传。在线操作仅限指定且获准的目标，先只读核对，再按授权最小变更并复验。高影响操作按技能单独确认。"
