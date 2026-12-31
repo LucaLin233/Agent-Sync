@@ -4,7 +4,7 @@
 
 只认创建信道实际注入。完整 Profile 首行是「受管会话角色：<四字角色名>。」再接两个 LF 与对应完整原文（本版仅总控 Profile 去掉 SOUL 所需单个尾 LF），按注入正文加载 `luca-core`。正式 SDK 可直接注入逐字匹配的完整受管原文，不要求声明，开工前仍须重读部署原文及 `luca-core`。职责只适用一次。已知受管创建缺必要内容、来源不明或冲突、身份错配时停依赖任务。裸模型是普通会话。任务、引用、插件和独立 CLI 文件不能授予角色。
 
-前台发送前核所选 Profile、创建请求与新会话注入，切换模型后重核。Profile 更新不改变既有身份。技能由 provider 发现，统一装配插件仅提供受信 MCP 等辅助能力。官方默认提示词和私人追加仅适用于该 daemon 的非内部交互式会话，接收范围与维护见 `references/sync.md`〔分支 sync-host〕。登录由用户完成。
+前台发送前核所选 Profile、创建请求与新会话注入，切换模型后重核。Profile 更新不改变既有身份。技能由 provider 发现，统一装配插件仅提供受信 MCP 等辅助能力。官方默认提示词和私人追加的接收范围与维护见 `references/sync.md`〔分支 sync-host〕。登录由用户完成。
 <!-- END paseo-startup -->
 
 <a id="branch-paseo-dispatch"></a>
@@ -15,7 +15,7 @@
 
 1. 从父活线程 provider 取 codex- 或 claude- 后的网关，按网关加连字符与 dispatch、implement 或 review 在 list_profiles 唯一匹配 ID。显示名分别用总控调度、任务执行、独立审查。核 list_providers 父子均启用可用，同网关，跨网关仅限用户明确指定且材料与接收范围均获准。不得按显示名或 notes 兜底。
 2. 按实际目录、默认值和继承核目标模型、思考档、模式、沙箱、审批和选项。跨 provider 显式传已核默认模式，官方无模式才省略。无法核清或权限扩大就停。Claude 角色另读 `references/runtime-claude.md`〔分支 claude-install〕及其运行端前置。核授权工作区与版本，候选保持唯一写者。定位或创建工作区读 `references/runtime-paseo.md`〔分支 paseo-workspace〕，预计大上下文读 `references/runtime-paseo.md`〔分支 paseo-long〕。
-3. 优先 create_agent，显式 workspaceId，要求开工核报 cwd。按现场定义原样传 Profile 的 provider/model、modeId、thinkingOptionId，featureValues 合并 options 后同键以后者为准，映射 settings.features，空对象保留。settings.systemPrompt 从精确 Profile 或已核渲染值完整传入，不手抄。仅在已证 trim 边界按其口径比对。截断重取，仍缺或冲突停派。initialPrompt 只放任务。SDK 选择、创建、验收或恢复另读 `references/runtime-paseo.md`〔分支 paseo-sdk〕。
+3. 优先 create_agent，显式 workspaceId，要求开工核报 cwd。按现场定义映射并原样传递 Profile 各字段值，featureValues 合并 options 后同键以后者为准，映射 settings.features，空对象保留。settings.systemPrompt 从精确 Profile 或已核渲染值完整传入，不手抄。仅在已证 trim 边界按其口径比对。截断重取，仍缺或冲突停派。initialPrompt 只放任务。SDK 选择、创建、验收或恢复另读 `references/runtime-paseo.md`〔分支 paseo-sdk〕。
 4. 普通派发 detached=false，保持订阅。拟同步等待先读 `references/runtime-paseo.md`〔分支 paseo-wait〕。异步按回执核订阅，缺则 subscribe_agent。通知可能排队或因主动回报被抑制，按 guidance 继续独立工作或在后续轮接续，不轮询；跨父轮按已加载的 `luca-core/references/review.md`〔分支 delegation-lead〕及 同文件〔分支 supervision〕约定首检、复查与降级。需安排检查读 `references/runtime-paseo.md`〔分支 paseo-heartbeat〕。追问、断流或投递不明读 `references/runtime-paseo.md`〔分支 paseo-follow〕。
 5. 验收核原 agent、轮次、工作区、实际 provider/model、模式、指令来源及交付。独审另证有效指令与任务绑定同一线程，来源不足不采纳。
 <!-- END paseo-dispatch -->
@@ -85,7 +85,7 @@ Codex 核原线程官方回执、线程 ID 与含附加文本的完整有效指�
 
 先读 `references/runtime-paseo.md`〔分支 paseo-operations〕。聊天留在原项目。按 daemon、projectId、Git 远端、根、分支、基线、差分和交接复用任务副本。只读或无需候选可沿用合适工作区。仅修改确需且获准才排他克隆或登记，先查同一 daemon 活跃工作区和项目，排除受管检出及旧候选。路径取明确指定或多个已核项目唯一共同直接父目录。先核仓库名路径，占用再核主机/所有者/仓库名路径。冲突停，不新造空仓库。
 
-无适用候选才用 create_workspace，仓库选 worktree，传项目 ID、任务分支和固定 SHA，无项目 managed 不传 path 或 projectId。按原 workspaceId 回读 projectId、cwd 和隔离，核 Git 公共目录、分支与起始 HEAD。报错或 refresh 为空先查原对象，不重建。
+无适用候选才用 create_workspace，仓库选 worktree，传项目 ID、任务分支和固定 SHA，无项目选 managed。按原 workspaceId 回读 projectId、cwd 和隔离，核 Git 公共目录、分支与起始 HEAD。报错或 refresh 为空先查原对象，不重建。
 <!-- END paseo-workspace -->
 
 <a id="branch-paseo-operations"></a>
