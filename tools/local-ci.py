@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在本地完整仓库中复现可信 PR 的署名与 selected 步骤。仅处理已审代码。"""
+"""在完整本地仓库复现可信 PR 或 main 推送的署名与 selected 步骤。仅处理已审代码。"""
 import argparse
 import os
 from pathlib import Path
@@ -163,27 +163,34 @@ def run(args, root):
     for rev in (base, head):
         if git('cat-file', '-t', rev) != 'commit':
             raise ValueError('端点必须是提交对象')
-    git('checkout', '-q', '--detach', base)
-    print(f'base={base} head={head} checker=base', flush=True)
+    push = args.event == 'push'
+    git('checkout', '-q', '--detach', head if push else base)
+    print(f'base={base} head={head} checker={"after" if push else "base"}', flush=True)
     step(['python3', '-B', 'tools/check-commit-identities.py',
-          '--base', base, '--head', head], cwd=repo, env=env)
-    tree = git('merge-tree', '--write-tree', base, head)
-    merge = git('-c', 'user.name=Local CI', '-c', 'user.email=ci@invalid',
-                'commit-tree', tree, '-p', base, '-p', head, '-m', 'Local premerge')
-    git('checkout', '-q', '--detach', merge)
+          '--base', base, '--head', head, *(['--allow-squash'] if push else [])], cwd=repo, env=env)
+    if push:
+        tree = git('rev-parse', head + '^{tree}')
+        env.update(BEFORE_SHA=base, AFTER_SHA=head)
+    else:
+        tree = git('merge-tree', '--write-tree', base, head)
+        merge = git('-c', 'user.name=Local CI', '-c', 'user.email=ci@invalid',
+                    'commit-tree', tree, '-p', base, '-p', head, '-m', 'Local premerge')
+        git('checkout', '-q', '--detach', merge)
+        env.update(BASE_SHA=base, HEAD_SHA=head, MERGE_SHA=merge)
     if git('status', '--porcelain') or git('rev-parse', 'HEAD^{tree}') != tree:
-        raise ValueError('预合并工作树与目标不符')
+        raise ValueError('受测工作树与目标不符')
     node, tools = node_tools(root, args.node_bin, args.npm_cache)
-    env.update(EVENT_NAME='pull_request', BASE_SHA=base, HEAD_SHA=head,
-               MERGE_SHA=merge, BEFORE_SHA='', AFTER_SHA='',
-               OBSERVATORY_TEST_NODE=node, PLUGIN_NODE_BIN=tools)
-    print(f'local merge={merge} tree={tree} {git("--version")} python={sys.version.split()[0]} '
+    env.update(EVENT_NAME=args.event, OBSERVATORY_TEST_NODE=node, PLUGIN_NODE_BIN=tools)
+    target = f'after={head}' if push else f'merge={merge}'
+    print(f'local {target} tree={tree} {git("--version")} python={sys.version.split()[0]} '
           f'PyYAML={yaml.__version__}', flush=True)
     step(['bash', '-e', '-o', 'pipefail', '-c', selected(repo)], cwd=repo, env=env, nested=True)
 
 
 def main(*, temp_parent='/tmp'):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--event', choices=('pull_request', 'push'), default='pull_request',
+                        help='push 仅复验 main 推送，base/head 对应 before/after')
     parser.add_argument('--base', required=True, type=sha)
     parser.add_argument('--head', required=True, type=sha)
     parser.add_argument('--node-bin', type=Path, help='受信 Node/npm 所在目录')
