@@ -575,10 +575,13 @@ def local_ci(base, head, *extra, retain=False):
 (R2/'.github/workflows').mkdir(parents=True)
 (R2/'.github/workflows/tests.yml').write_text(WF)
 checker=R2/'tools/check-commit-identities.py'
-checker.write_text('print("checked-base")\n')
+checker.write_text('import sys\nassert "--allow-squash" not in sys.argv\nprint("checked-base")\n')
 origin=cm('local fixture')
 (R2/'tools/auth-call.py').write_text('base only')
 base=cm('base advances')
+checker.write_text('import sys\nprint("checked-base")\n'
+                   'if "--allow-squash" in sys.argv: print("push-only")\n')
+after=cm('push checker')
 g('checkout','-q','--detach',origin)
 checker.write_text('raise SystemExit(19)\n')
 (R2/'tests/plugin-deps.py').write_text(
@@ -592,8 +595,14 @@ check('本地 CI：调用环境不能重定向临时根',
       r.returncode==0 and r.stdout.startswith('本地临时根 /tmp/local-ci-')
       and not list(TMP.glob('local-ci-*')),r.stderr[-250:])
 check('本地 CI：独立预合并、base 署名、受测树选路、源仓不变',
-      r.returncode==0 and 'checked-base' in r.stdout and 'auth' not in plan(r)
+      r.returncode==0 and 'checked-base' in r.stdout and 'push-only' not in r.stdout and 'auth' not in plan(r)
       and 'identity' in plan(r) and state()==before, r.stdout[-350:]+r.stderr[-250:])
+r=local_ci(origin,after,'--event','push')
+check('本地 CI：push 用 after 署名、平台验签参数和真实前后差分',
+      r.returncode==0 and 'push-only' in r.stdout and '事件 push' in r.stdout
+      and '受测 '+after in r.stdout and 'auth' in plan(r) and state()==before,r.stderr[-250:])
+r=local_ci(origin,head,'--event','push')
+check('本地 CI：push 不回落 before 检查器',r.returncode==19 and 'selector ' not in r.stdout)
 r=local_ci(head,base)
 check('本地 CI：基线署名拒绝阻断后续测试',r.returncode==19 and 'selector ' not in r.stdout)
 r=local_ci(base,'0'*40)

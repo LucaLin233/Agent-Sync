@@ -391,7 +391,7 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 ## 测试与历史
 
-### 离线复现 PR
+### 离线复现 PR 和 main 推送
 
 仅在已核可信的完整本地仓库根运行。准备 Git（支持 `merge-tree --write-tree`）、Bash、Python 3 和 PyYAML。记录已核实的 main 基线与候选提交完整 SHA，不使用浮动分支代替。把下例中的 B 和 H 换成这两个值，按命中项指定受信 Node/npm 同目录及缓存。
 
@@ -403,6 +403,8 @@ env -i PATH=/usr/bin:/bin python3 -IB tools/local-ci.py --base "$B" --head "$H" 
 未命中 Node 或插件可分别省略相应参数。预热时在联网的可信独占临时副本中，按两个插件的锁文件分别执行 `npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org --cache "$CI_CACHE"`，仅用空白 HOME、空 npm 配置和无凭据环境。缓存使用仓库外本用户独占的 0700 新目录，绝对路径、无软链，版本升级重新预热。执行时只复制 `_cacache`，不要并发改源目录。临时包装器给 npm ci 追加 `--offline` 和副本路径，缺包会失败。
 
 入口在独占临时仓库只取本地对象，签名规则和检查器来自 B，按 B、H 构造双亲预合并，直接执行合并树中 tests.yml 的 selected 步骤。源工作区未提交内容不参与。保留输出及退出码，恢复联网后对照 GitHub 的双亲和树，差异须重新验收。变更入口后运行 `env -i PATH=/usr/bin:/bin sh tests/run-tests.sh case test-runner.sh`。
+
+复验已发生的 `main` 推送时，在同一命令加 `--event push`，B、H 分别取该次推送的 before、after。先核实两个端点和 after 的代码可信。直接在 after 运行署名检查（仅此事件允许平台 squash 验签）和同一 `selected`，不构造预合并。推送复验不能代替 PR 验收。
 
 只复现仓库测试与提交署名。宿主工具版本和托管镜像可能不同，CodeQL 与远端必需检查单列，不能据此标记通过。环境白名单和离线安装不隔离权限或阻断任意代码联网。运行前须审查工作流、测试、依赖和工具，未知代码只能在另行授权的隔离环境执行。故障试用和恢复按 [受管同步流程](skills/luca-agent/references/sync.md#github-故障时的限时试用) 办理。
 
