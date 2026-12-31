@@ -574,6 +574,9 @@ def local_ci(base, head, *extra, retain=False):
 
 (R2/'.github/workflows').mkdir(parents=True)
 (R2/'.github/workflows/tests.yml').write_text(WF)
+workflows=R2/'.github/workflows'
+shutil.copyfile(ROOT/'.github/workflows/commit-identities.yml',workflows/'commit-identities.yml')
+(workflows/'manual.yaml').write_text('on: workflow_dispatch\njobs: {}\n')
 checker=R2/'tools/check-commit-identities.py'
 checker.write_text('import sys\nassert "--allow-squash" not in sys.argv\nprint("checked-base")\n')
 origin=cm('local fixture')
@@ -605,6 +608,32 @@ r=local_ci(origin,head,'--event','push')
 check('本地 CI：push 不回落 before 检查器',r.returncode==19 and 'selector ' not in r.stdout)
 r=local_ci(head,base)
 check('本地 CI：基线署名拒绝阻断后续测试',r.returncode==19 and 'selector ' not in r.stdout)
+import shlex
+marker=TMP/'extra-step-ran'
+probe_step='run: |\n          touch '+shlex.quote(str(marker))+'\n          exit 42\n'
+(workflows/'tests.yml').write_text(WF+'      - name: extra\n        '+probe_step)
+(workflows/'extra.yaml').write_text('on: [pull_request, push]\njobs:\n  other:\n'
+                                   '    runs-on: ubuntu-latest\n    steps:\n      - '+probe_step)
+changed=cm('extra PR step and workflow')
+r=local_ci(base,changed)
+check('本地 CI：新工作流和新增步骤须分列，仍跑原选路，不执行额外脚本',
+      r.returncode==2 and not marker.exists() and 'selector ' in r.stdout and 'extra.yaml' in r.stderr
+      and 'tests.yml' in r.stderr and 'manual.yaml' not in r.stderr and '远端待验' in r.stdout,r.stderr[-300:])
+g('checkout','-q','--detach',after)
+(workflows/'extra.yml').write_text('"on": pull_request_target\njobs:\n  other:\n'
+                                  '    runs-on: ubuntu-latest\n    steps:\n      - run: exit 42\n')
+target=cm('extra target workflow')
+r=local_ci(target,after)
+check('本地 CI：PR 从基线识别 target 检查',r.returncode==2 and 'pull_request_target' in r.stderr
+      and 'extra.yml' in r.stderr and 'selector ' in r.stdout,r.stderr[-200:])
+(workflows/'tests.yml').write_text(WF+'  another:\n    runs-on: ubuntu-latest\n    steps:\n      - run: exit 42\n')
+(workflows/'unknown.yml').write_text('on: [')
+newjob=cm('new push job and unknown trigger')
+r=local_ci(origin,newjob,'--event','push')
+check('本地 CI：push 检出新增任务和无法判定项，忽略其他事件',
+      r.returncode==2 and 'tests.yml' in r.stderr and 'another' in r.stderr and 'unknown.yml' in r.stderr
+      and '无法判定' in r.stderr and 'extra.yml' not in r.stderr and 'selector ' in r.stdout,r.stderr[-250:])
+g('checkout','-q','--detach',head)
 r=local_ci(base,'0'*40)
 check('本地 CI：拒绝全零端点',r.returncode==2)
 for endpoint in ('HEAD',head[:8],head+'\n'+base,'--help','A'*40):
