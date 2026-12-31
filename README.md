@@ -15,6 +15,8 @@ Agent-Sync 管理三角色提示词、四个技能与子代理，并提供 Minis
 
 操作前完整读取现役 `luca-agent/references/sync.md`〔分支 sync、sync-workflow〕及命中资源。主工作副本、独立候选和受管检出的分工见[同步顺序](skills/luca-agent/references/sync.md#同步顺序)；分级、独审、合并部署和恢复按现役流程，候选和工具不授权。
 
+规则维护按目标联动受影响工具、测试、示例、README 和平台文档，核对实际行为与说明；跨规则相反决定先在权威处消歧并同步消费者，明示限界优先，不借联动扩大授权。
+
 官方 CCHP 技能原文按 `skills/luca-work/references/cchp.md` 从本机 CLI 或对应的官方发行提交读取。本端约定保存在同一资源，来源和历史见 `skills-sources.md`。
 
 ## 秘密与公开边界

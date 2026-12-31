@@ -140,7 +140,7 @@ REQUIRED_ROUTES = (
     Route(REVIEW, 'branch', REVIEW, 'delegation', '', section='受派停查', obligation='bare', in_branch='delegation-lead', after='计轮|不重置'),
     Route(REVIEW, 'branch', REVIEW, 'supervision', '长任务|关键依赖|约定检查|定时|跨父轮|异常跟进', obligation='complete', in_branch='delegation-lead'),
     Route(REVIEW, 'text', '', None, '未确认不承诺后台检查|禁止循环轮询', in_branch='delegation-lead'),
-    Route(REVIEW, 'text', '', None, '查只读取证|修复|发布与恢复各核授权', in_branch='delegation'),
+    Route(REVIEW, 'text', '', None, '受派不转派', in_branch='delegation'),
     Route(REVIEW, 'text', '', None, '制稿不含应用', in_branch='delegation'),
     Route(REVIEW, 'text', '', None, '生产独立窗口|基础设施|权限与现场恢复|执行者核前态|影响|回滚与生效|新增生产风险|偏离预案|停依赖动作交总控', in_branch='delegation'),
     Route(REVIEW, 'text', '', None, '除受管制稿外|整单交任务执行', in_branch='ownership'),
@@ -549,6 +549,15 @@ def route_ok(body, route, target_body=None):
     return False
 
 
+def scoped_authorization(body):
+    """同一分句要求只读取证及三类动作分别核权。仅放宽列举顺序和已验证的等义写法。"""
+    for _, seg in segments(body, REVIEW, 'delegation'):
+        match = re.fullmatch(r'(?:查只读取证|查询仅取证)，(.+?)(?:各核授权|分别核授权|均须核授权)', seg)
+        if match and sorted(re.split('[、与和]', match[1])) == sorted(('修复', '发布', '恢复')):
+            return True
+    return False
+
+
 class Guard:
     def __init__(self, root):
         self.root = root.resolve()
@@ -681,6 +690,8 @@ class Guard:
 
     def routes(self, bodies, resource_count):
         # 结构化路由：触发词与精确加载/分支目标须共存于同一规则行，防删词、降级或串分支。
+        if not scoped_authorization(bodies.get(REVIEW, '')):
+            self.problem('必需加载降级', incomplete=not resource_count)
         for route in REQUIRED_ROUTES:
             src = route[0]
             body = bodies.get(src, '')

@@ -61,6 +61,7 @@ PATHS_RULES = (
       'skills/luca-core/references/review.md',
       'skills/luca-work/SKILL.md',
       'skills/luca-work/references/coding.md',
+      'skills/luca-work/references/prose.md',
       'skills/luca-work/references/github.md'),
      ('case', 'eval-behavior.py'), '行为评测判定器、场景及所依赖规则 → behavior'),
     # 正文契约测试直接导入 tools/body_contract.py：实现变更保留直测，另由后面的

@@ -1110,6 +1110,14 @@ module.main(sys.argv[2:])
         self.assertEqual(proc.stdout, b"")
         self.assertIn(b"unrecognized arguments: --render-paseo-startup-artifact", proc.stderr)
 
+    LF_RULE = r"（本版仅总控 Profile (?:去掉|移除)(?:一个|单个)(?:末尾|尾) LF）"
+
+    def test_profile_tail_lf_rule(self):
+        for verb in ("去掉一个尾", "移除单个末尾"):
+            self.assertRegex(f"（本版仅总控 Profile {verb} LF）", self.LF_RULE)
+        for verb in ("保留一个末尾", "去掉两个末尾", "不去掉一个尾"):
+            self.assertNotRegex(f"（本版仅总控 Profile {verb} LF）", self.LF_RULE)
+
     def test_profile_role_bodies_use_shared_three_role_contract(self):
         """三角色正文的 Profile / 正式 SDK 原文 / 停止条件契约，且无旧六角色启动痕迹。"""
         for role, name, rel in INSTALL.PASEO_ROLE_SPECS:
@@ -1120,7 +1128,8 @@ module.main(sys.argv[2:])
                 self.assertFalse(body.startswith("受管会话角色："))
                 self.assertIn("受管会话角色：<四字角色名>。", body)
                 self.assertIn("两个 LF", body)
-                self.assertIn("原样完整受管正文", body)
+                self.assertIn("完整受管正文", body)
+                self.assertRegex(body, self.LF_RULE)
                 self.assertIn("正式 SDK", body)
                 self.assertIn("逐字匹配", body)
                 self.assertIn("缺失、不明、冲突或错配就停依赖任务", body)
