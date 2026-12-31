@@ -381,10 +381,6 @@ python3 -B tools/link-install.py --checkout "$CHECKOUT" --home "$INSTALL_ROOT" \
 
 独立 CLI 的受管派发默认走已核准的 Paseo。只有用户当次明确指定且独立 Codex CLI 已具备经核准的原生角色通道时，才按 [Codex 派发通道](skills/luca-agent/references/runtime-codex.md#派发通道) 核实对应三角色原文、实际角色、模型和权限后使用。安装器不生成或接管原生角色 TOML，不改主配置的注册；不得因角色缺失自动换模型、改权限或使用通用子代理替代。
 
-## T3 Code
-
-[复用现有角色生成 T3 启动参数](platforms/t3/README.md)，不额外安装派发工具。
-
 ## Paseo 角色 Profile
 
 [CCHP 与 CCH 示例](platforms/paseo/config.example.json)现为两网关六条 Profile，分别对应总控调度、任务执行和独立审查。每条由渲染器生成角色声明、两个 LF 与完整受管原文。部署前按现场目录与[现行部署](platforms/paseo/README.md#现行部署插件模式)核对取值，按[派发通道](skills/luca-agent/references/runtime-paseo.md#branch-paseo-dispatch)核验。
