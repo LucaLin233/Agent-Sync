@@ -182,7 +182,7 @@ REQUIRED_ROUTES = (
     Route(AGENT_ENTRY, 'branch', RUNTIME_CLAUDE, 'claude', 'Claude Code', obligation='bare'),
     Route(AGENT_ENTRY, 'branch', 'skills/luca-agent/references/runtime-codex.md', 'codex-install', '安装|迁移|技能发现|加载核验'),
     Route(AGENT_ENTRY, 'branch', RUNTIME_CLAUDE, 'claude-install', '安装|迁移|技能发现|加载核验'),
-    Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-startup', 'Paseo|安装|迁移|角色来源|私人追加|鉴权'),
+    Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-startup', 'Paseo|安装|迁移|角色来源|私人追加|鉴权|Dim|各角色|首次操作|恢复|技能发现|加载核验'),
     Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-dispatch', '派发|跟进|审批|角色验收'),
     Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-resume', '主会话恢复'),
     Route(AGENT_ENTRY, 'branch', RUNTIME_PASEO, 'paseo-operations', '管理查询|配置|工作区操作|画板交付|迭代'),

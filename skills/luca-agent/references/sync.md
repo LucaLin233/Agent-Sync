@@ -63,6 +63,8 @@ PR 记录分级依据、义务差分、行数和 UTF-8 字节净差、实跑范�
 <!-- BEGIN sync-host -->
 ## 宿主端规则与私人追加
 
+已登记的 Paseo Dim 入口另用 dim-cchp、dim-cch 作渲染前缀。仅查同版示例时去掉 ID 首段 `dim-`，核对应角色正文、总控尾 LF 和总控 notes，专业角色 notes 取同版登记的 description。写入、回读及派发始终用完整 ID，provider 必须等于渲染前缀。不得覆盖同网关的其他 Profile。
+
 先读 `references/sync.md`〔分支 sync〕与 `references/sync.md`〔分支 sync-workflow〕，按入口加载宿主和所有涉及的运行端安装分支。涉及经验目录另读 `references/runtime-host.md`〔分支 host-memory〕。按仓库 README 的安装、升级与回退说明及 platforms/paseo/README.md 的更新与回滚操作。维护窗口暂停新会话至离线回读完成，验收会话单独核准。核共享检出所有实际使用套、参数、受管入口、遗留角色和链接。任一未核、未迁移、混用或预检失败停切换，退役不授权清除用户配置。
 
 Paseo 逐网关用 tools/link-install.py 的 --render-paseo-profile-prompts 取声明、两个 LF 和完整原文，总控来自 prompt/DISPATCH.md，另两角色来自 subagents/。渲染不安装。本版 Paseo 写入值仅总控去掉 SOUL 所需的单个尾 LF，逐 ID 与示例正文、回读值严格比对，不做通用裁边。按启动与派发入口分验保存、转发、新会话注入、原生技能发现与 MCP 装配，不靠安装器 --check 判断。仅用作 provider 不自动算独立安装。

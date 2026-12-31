@@ -4,6 +4,8 @@
 
 角色派发按 [Paseo 派发通道](../../skills/luca-agent/references/runtime-paseo.md#branch-paseo-dispatch)：总控从 `list_profiles` 选择目标角色 Profile，手工映射到 `create_agent` 的 `provider` 与 `settings`（`systemPrompt`、`modeId`、`thinkingOptionId`、`options` 对应 `features`）。技能通过 provider 原生技能目录发现（例如 Codex `$CODEX_HOME/skills` 或用户技能根、Claude `$CLAUDE_CONFIG_DIR/skills`）。[角色 Profile](../../platforms/paseo/README.md#现行部署插件模式)在创建时提供完整角色正文；私人追加仍在 `daemon.appendSystemPrompt`。
 
+可选的 `dim-cchp`、`dim-cch` 按完整 provider ID 匹配各自的三角色 Profile，详见[可选 Dim 入口](../../platforms/paseo/README.md#可选-dim-入口)。识别 Profile 不自动授权接收第三方 MCP。装配前逐项核对受信配置、凭据用途和接收范围。
+
 ## 受管角色保护
 
 在受信配置中将 `shared.checkout` 指向 Agent-Sync 受管检出，并在 `providers` 登记需要保护的提供方。插件重载后，打开「设置 → 插件 → Paseo 统一会话装配 → 受管角色」，选择提供方并保存。设置页的「创建保护」和「装配诊断」可单独开启。仅开启诊断时，错误不会阻止创建。设置保存后对后续创建生效，不追改已有会话。
