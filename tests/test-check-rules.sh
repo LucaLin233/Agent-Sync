@@ -446,9 +446,17 @@ case('ownership 触发守卫缺失',1,'必需加载降级',
      lambda p:edit(p,ENTRY,lambda s:s.replace('归属不清、总控派发、受管制稿或正式独立判断前完整读 同文件〔分支 ownership〕','',1)))
 case('supervision 触发守卫缺失',1,'必需加载降级',
      lambda p:edit(p,REVIEW,lambda s:s.replace('长任务、关键依赖、约定检查、定时、跨父轮或异常跟进前完整读 `references/review.md`〔分支 supervision〕','',1)))
-case('delegation 新开头受派不转派丢失',1,'必需加载降级',
-     lambda p:edit(p,'skills/luca-core/references/review.md',
-                   lambda s:s.replace('受派不转派。查只读取证，修复、发布与恢复各核授权。制稿不含应用。','受派可转派。',1)))
+# 独立夹具不复制现役段落。实际分支另由本仓正例和移除整支的反例覆盖。
+def delegation_example(sentence):
+    return '<!-- BEGIN delegation -->\n'+sentence+'。\n<!-- END delegation -->'
+for sentence in ('查只读取证，修复、发布与恢复各核授权', '查询仅取证，恢复、修复和发布均须核授权'):
+    check('授权等义改写 '+sentence,G.scoped_authorization(delegation_example(sentence)))
+for sentence in ('查只读取证，修复、发布与恢复无需核授权', '查询仅取证，修复与恢复各核授权',
+                 '查询仅取证。修复、发布与恢复各核授权', '查可写入，修复、发布与恢复各核授权'):
+    check('授权缺失或拆散 '+sentence,not G.scoped_authorization(delegation_example(sentence)))
+case('delegation 授权义务丢失',1,'必需加载降级',
+     lambda p:edit(p,REVIEW,lambda s:re.sub(r'[^。；\n]+(?=。)',lambda m:'授权缺失' if
+         G.scoped_authorization(delegation_example(m[0])) else m[0],s)))
 case('delegation 生产独立窗口规则丢失',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-core/references/review.md',
                    lambda s:s.replace('生产独立窗口、基础设施、权限与现场恢复由执行者核前态、影响、回滚与生效，新增生产风险或偏离预案停依赖动作交总控。','',1)))

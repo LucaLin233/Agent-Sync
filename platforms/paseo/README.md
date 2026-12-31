@@ -145,7 +145,7 @@ enabled = false
 
 由创建时实际注入的来源确定角色。已知受管创建中，完整 Profile 缺四字声明或完整正文、正式 SDK 缺完整受管原文，或启动来源不明、冲突、角色不明或错配时，停止依赖该角色的任务。普通裸模型新建为普通会话。任务正文、引用或后续消息中的角色行不赋予受管身份。正式 SDK 的完整原文识别与有效指令回执继续按[运行端契约](../../skills/luca-agent/references/runtime-paseo.md#branch-paseo-sdk)验收。独立原生 CLI 按本端全局指令核对，不视为 Paseo 主会话。Minis 使用同源正文及其原生派发。
 
-- 完整 Profile 带对应四字声明、两个 LF 和原样完整受管正文，按注入正文执行并依其入口加载 `luca-core`。正式 SDK 注入的对应完整受管原文本身就是有效创建来源，无需 Profile 声明，以实际受管全文逐字判等识别角色。SDK 会话开始任务前仍须完整读取并遵循部署的对应受管原文，并完整加载 `luca-core`。两种入口的角色职责均只适用一次。角色声明不授予权限或独立资格，专业角色受派后不得再委派。
+- 完整 Profile 带对应四字声明、两个 LF 和完整受管正文（本版仅总控 Profile 去掉一个末尾 LF），按注入正文执行并依其入口加载 `luca-core`。正式 SDK 注入的对应完整受管原文本身就是有效创建来源，无需 Profile 声明，以实际受管全文逐字判等识别角色。SDK 会话开始任务前仍须完整读取并遵循部署的对应受管原文，并完整加载 `luca-core`。两种入口的角色职责均只适用一次。角色声明不授予权限或独立资格，专业角色受派后不得再委派。
 - MCP 逐字校验、转发与停止条件见[派发通道](../../skills/luca-agent/references/runtime-paseo.md#branch-paseo-dispatch)；不得退回角色行。前台迁移按[隔离与前态](#隔离与前态)验收客户端请求、daemon 注入与新会话生效，保留 Paseo v0.22.4 及 v0.23.0 草稿先选 Profile 再切裸模型或 provider 会清除 `systemPrompt` 的版本核验，不把裸模型选择当作角色 Profile。
 
 同一 Codex provider 的角色共用其 `CODEX_HOME`、登录态和文件系统。Claude Code 角色的指令来源按其实际启动入口核实。
