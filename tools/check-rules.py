@@ -131,6 +131,9 @@ REQUIRED_ROUTES = (
     Route(EXECUTION, 'branch', EXECUTION, 'evidence-cost', '引入工具链|运行时|单次下载 ≥50 MB|预计构建 ≥5 分钟|高占用 ≥10 分钟|引用关键数字', obligation='complete', in_branch='safety'),
     Route(EXECUTION, 'branch', EXECUTION, 'test-production', '测试|无凭据辅助进程|隔离判断|生产取证', obligation='complete', in_branch='safety'),
     Route(EXECUTION, 'text', '', None, '连续两轮无新证据改变判断|即停该路', in_branch='execution'),
+    Route(EXECUTION, 'text', '', None, '取消不授予删除权', in_branch='task-dir-cleanup'),
+    Route(EXECUTION, 'text', '', None, '共享或现役目录除外', in_branch='task-dir-cleanup'),
+    Route(RUNTIME_PASEO, 'text', '', None, '身份错配时停依赖任务', in_branch='paseo-startup'),
     Route(EXECUTION, 'text', '', None, '命令|包装层|禁回显跟踪', in_branch='secret-exceptions'),
     Route(EXECUTION, 'text', '', None, '确认完成|明确取消|才移除', in_branch='execution-async'),
     # skills/luca-core/references/review.md
