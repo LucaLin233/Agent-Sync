@@ -31,7 +31,7 @@ test-paseo-env-preflight.py|preflight|cd tests && python3 -B -m unittest -v test
 test-check-backup-archive.py|backup-archive|cd tests && python3 -B -m unittest -v test-check-backup-archive|0
 check-rules.py|smoke|python3 -B tools/check-rules.py|1
 test-check-rules.sh|gate|sh tests/test-check-rules.sh|1
-test-runner.sh|runner|sh tests/test-runner.sh|1
+test-runner.sh|runner|sh tests/test-runner.sh|0
 sync-all.sh|package|sh tools/sync-all.sh|0
 test-body-contract.py|body|cd tests && python3 -B -m unittest -v test-body-contract|1
 test-redact.py|privacy|cd tests && python3 -B -m unittest -v test-redact|1

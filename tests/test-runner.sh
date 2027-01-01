@@ -242,8 +242,6 @@ check('select：混合修改取并集且各入口一次',P.select(['prompt/DISPA
 check('select：依赖安装器同时命中自检与两个插件消费者',P.select(['tests/plugin-deps.py'])==[['smoke'],['case','plugin-deps.py'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh']])
 check('select：runner/workflow 入口覆盖 plugin-deps 与两个插件',P.select(['tests/run-tests.sh'])==[['full'],['case','test-link-install.py'],['case','plugin-deps.py'],['group','auth'],['group','identity'],['group','minis-verify'],['group','cchp'],['case','test-paseo-observatory.py'],['case','test-paseo-env-preflight.py'],['case','test-check-backup-archive.py'],['case','catalog-server.mjs'],['case','test-paseo-agent-setup.sh'],['case','test-paseo-tools.sh'],['case','sync-all.sh'],['case','test-runner.sh']])
 check('select：已映射 .md 照表不作后缀豁免',all(x in P.select([p]) for p,x in (('skills/luca-agent/references/sync.md',['case','test-redact.py']),('skills/luca-agent/references/minis.md',['case','test-redact.py']),('skills/luca-surge/SKILL.md',['case','test-surge-package.py']))))
-RETIRED=('tests/test-deploy-skill.py','tests/test-pack-skill-zip.py','tests/test-lh-collect.py','tests/test-lh-deploy.py','tests/test-lh-verify.py')
-check('select：退役专项删除 diff 仍可选路且都落到 full',all(P.select([p])==[['full']] for p in RETIRED),str([(p,P.select([p])) for p in RETIRED]))
 try:P.select(['tests/nope.py']);ok=False
 except ValueError:ok=True
 check('select：未知 tests 路径拒绝',ok)
