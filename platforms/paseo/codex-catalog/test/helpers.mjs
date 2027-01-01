@@ -1,7 +1,7 @@
 // Shared offline fixtures for the catalog bridge tests: loopback HTTP servers,
 // a synthetic bearer, and temporary directories. No network egress.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -90,33 +90,51 @@ export function fixture(handler, host = '127.0.0.1') {
   })();
 }
 
-function spawnServer(configPath) {
+// Install an isolated copy of the catalog service together with a generated
+// static deployment-policy.mjs whose frozen literals are the synthetic trust
+// entries for this test only. Production code and policy are never modified.
+export function makeServerInstall({ codexClis = [] } = {}) {
+  const dir = tempRoot();
+  const sourceDir = dirname(SERVER);
+  copyFileSync(join(sourceDir, 'catalog-server.mjs'), join(dir, 'catalog-server.mjs'));
+  writeFileSync(join(dir, 'deployment-policy.mjs'), [
+    'export const TRUSTED_CODEX_CLIS = Object.freeze(' + JSON.stringify(codexClis) + ');',
+    'export const TRUSTED_CLAUDE_SYNC_URLS = Object.freeze([]);',
+    '',
+  ].join('\n'), { mode: 0o600 });
+  return { dir, server: join(dir, 'catalog-server.mjs') };
+}
+
+function spawnServer(configPath, serverPath = SERVER, extraEnv = {}) {
   const dir = dirname(configPath);
   // The server accepts a config under /etc/codex-catalog or under its own
   // working directory, so each test process starts in its temp config dir.
-  return spawn(process.execPath, [SERVER, '--config', configPath], {
+  // No trust values are passed to the child: only the static policy module in
+  // the installed copy is consulted.
+  const env = { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir, ...extraEnv };
+  return spawn(process.execPath, [serverPath, '--config', configPath], {
     cwd: dir,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir },
+    env,
   });
 }
 
-export async function startServer(config) {
+export async function startServer(config, { serverPath = SERVER } = {}) {
   // A port the client cannot use is as useless as a busy one: retry a few times
   // so a dynamic port landing on fetch's blocked list never fails the suite.
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const server = await bootServer(config);
+    const server = await bootServer(config, serverPath);
     if (!isBadPort(server.port)) return server;
     await server.stop();
   }
   throw new Error('no fetch-usable port for the catalog server');
 }
 
-async function bootServer(config) {
+async function bootServer(config, serverPath = SERVER) {
   const dir = tempRoot();
   const configPath = join(dir, 'catalog.json');
   writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
-  const child = spawnServer(configPath);
+  const child = spawnServer(configPath, serverPath);
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (chunk) => { stdout += chunk; });
@@ -151,11 +169,11 @@ async function bootServer(config) {
 // Startup is expected to be refused. A config that instead starts listening is a
 // failure: we kill it and report code 'started', so a missing validation cannot
 // hang the suite.
-export async function runServerExpectingExit(config, timeoutMs = 3000) {
+export async function runServerExpectingExit(config, timeoutMs = 3000, { serverPath = SERVER, env = {} } = {}) {
   const dir = tempRoot();
   const configPath = join(dir, 'catalog.json');
   writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
-  const child = spawnServer(configPath);
+  const child = spawnServer(configPath, serverPath, env);
   let output = '';
   child.stdout.on('data', (chunk) => { output += chunk; });
   child.stderr.on('data', (chunk) => { output += chunk; });

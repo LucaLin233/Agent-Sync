@@ -1,0 +1,8 @@
+{
+  "target": "/home/example/.paseo/config.json",
+  "provider": "claude-cchp",
+  "upstream": "https://models.example.invalid/v1/models",
+  "timeoutMs": 8000,
+  "maxBytes": 524288,
+  "backup": "/home/example/.paseo/config.json.bak"
+}

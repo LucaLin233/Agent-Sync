@@ -18,8 +18,10 @@
 // Usage: node catalog-server.mjs [--config /path/to/catalog.json]
 //        CATALOG_CONFIG=/path/to/catalog.json node catalog-server.mjs
 import http from 'node:http';
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, sep } from 'node:path';
+import { spawn } from 'node:child_process';
+import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, sep } from 'node:path';
+import { TRUSTED_CODEX_CLIS } from './deployment-policy.mjs';
 
 const GENERIC_INSTRUCTIONS =
   'You are a coding agent. Work directly in the shared workspace with the user, follow the client tool instructions and repository conventions.';
@@ -39,6 +41,42 @@ const EMBEDDING_FAMILY_RE = /(^|[/.:_-])embeddings?([/.:_-]|$)/i;
 const REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
 const NATIVE_LEVELS_MAX = 16;
 const NATIVE_MODELS_MAX = 2000;
+// Same-family temporary inheritance only matches gpt-<numeric version>-<series>.
+const GPT_FAMILY_RE = /^gpt-(\d+(?:\.\d+)*)-([A-Za-z0-9][A-Za-z0-9._-]*)$/;
+const FAST_SERVICE_TIER_IDS = new Set(['fast', 'priority']);
+const REFRESH_DEFAULTS = { timeoutMs: 3000, maxBytes: 4194304, retryIntervalMs: 30000 };
+const REFRESH_MAX_MODELS = 5000;
+// Explicit finite timeout constants: configuration may only select one of
+// these fixed budgets, never supply an arbitrary duration to a timer.
+const REFRESH_TIMEOUT_FAST_MS = 150;
+const REFRESH_TIMEOUT_DEFAULT_MS = 3000;
+const REFRESH_MAX_BYTES_MIN = 256;
+const REFRESH_MAX_BYTES_MAX = 4194304;
+const REFRESH_RETRY_MIN_MS = 10;
+const REFRESH_RETRY_MAX_MS = 86400000;
+// Deployment trust source for the local Codex CLI: a static, installation-
+// maintained module (deployment-policy.mjs), never the environment or runtime
+// configuration. Configuration may only assert one exact path from the list;
+// the list entry itself is returned and used for filesystem/spawn operations.
+function trustedCodexClis() {
+  return Array.isArray(TRUSTED_CODEX_CLIS) ? TRUSTED_CODEX_CLIS : [];
+}
+
+function resolveTrustedCodexCli(configured) {
+  for (const trustedCli of trustedCodexClis()) {
+    if (typeof trustedCli !== 'string' || trustedCli === '' || trustedCli.includes('\0')) continue;
+    if (!isAbsolute(trustedCli)) continue;
+    if (trustedCli === configured) return trustedCli;
+  }
+  return null;
+}
+
+function resolveRefreshTimeoutMs(value) {
+  if (value === undefined) return REFRESH_TIMEOUT_DEFAULT_MS;
+  if (value === REFRESH_TIMEOUT_FAST_MS) return REFRESH_TIMEOUT_FAST_MS;
+  if (value === REFRESH_TIMEOUT_DEFAULT_MS) return REFRESH_TIMEOUT_DEFAULT_MS;
+  fatal(`codexRefresh.timeoutMs: must be one of ${REFRESH_TIMEOUT_FAST_MS}, ${REFRESH_TIMEOUT_DEFAULT_MS}`);
+}
 
 const DEFAULTS = {
   listen: { host: '127.0.0.1', port: 18923 },
@@ -167,8 +205,8 @@ function normalizeRoute(path, raw, limits) {
     fatal(`route ${path}: route key must not contain ? or #`);
   }
   if (!raw || typeof raw !== 'object') fatal(`route ${path}: expected an object`);
-  checkKeys(raw, ['gatewayLabel', 'upstream', 'inheritBaseTiers', 'models', 'metadata', 'supplement',
-    'nativeCatalog', 'modelFilter'], `route ${path}`);
+  checkKeys(raw, ['gatewayLabel', 'upstream', 'inheritBaseTiers', 'inheritLowerFamilyTemplates', 'models',
+    'metadata', 'supplement', 'nativeCatalog', 'modelFilter', 'speedTierFilter'], `route ${path}`);
   if (typeof raw.gatewayLabel !== 'string' || raw.gatewayLabel === '') {
     fatal(`route ${path}: gatewayLabel is required`);
   }
@@ -180,6 +218,8 @@ function normalizeRoute(path, raw, limits) {
     // tiers for a model that exists in both unless the operator opts in with
     // upstream evidence. Templates like context window still flow through.
     inheritBaseTiers: raw.inheritBaseTiers === true,
+    inheritLowerFamilyTemplates: raw.inheritLowerFamilyTemplates === true,
+    speedTierFilter: null,
     models: {},
     metadata: null,
     supplement: null,
@@ -267,6 +307,36 @@ function normalizeRoute(path, raw, limits) {
     route.nativeCatalog = {
       url: nativeUrl,
       timeoutMs: isPositiveInt(native.timeoutMs) ? native.timeoutMs : limits.nativeCatalogTimeoutMs,
+    };
+  }
+  if (raw.inheritLowerFamilyTemplates !== undefined && typeof raw.inheritLowerFamilyTemplates !== 'boolean') {
+    fatal(`route ${path}.inheritLowerFamilyTemplates: expected a boolean`);
+  }
+  if (raw.speedTierFilter !== undefined && raw.speedTierFilter !== null) {
+    const stf = raw.speedTierFilter;
+    if (!stf || typeof stf !== 'object' || Array.isArray(stf)) {
+      fatal(`route ${path}.speedTierFilter: expected an object`);
+    }
+    checkKeys(stf, ['allowServiceTierIds', 'allowServiceTierNames', 'allowAdditionalSpeedTiers',
+      'dropDefaultServiceTier'], `route ${path}.speedTierFilter`);
+    const stringList = (value, label) => {
+      if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string')) {
+        fatal(`${label}: expected an array of strings`);
+      }
+      return [...value];
+    };
+    if (stf.dropDefaultServiceTier !== undefined && typeof stf.dropDefaultServiceTier !== 'boolean') {
+      fatal(`route ${path}.speedTierFilter.dropDefaultServiceTier: expected a boolean`);
+    }
+    route.speedTierFilter = {
+      allowServiceTierIds: stf.allowServiceTierIds === undefined
+        ? null : stringList(stf.allowServiceTierIds, `route ${path}.speedTierFilter.allowServiceTierIds`),
+      allowServiceTierNames: stf.allowServiceTierNames === undefined
+        ? null : stringList(stf.allowServiceTierNames, `route ${path}.speedTierFilter.allowServiceTierNames`),
+      allowAdditionalSpeedTiers: stf.allowAdditionalSpeedTiers === undefined
+        ? null : stringList(stf.allowAdditionalSpeedTiers,
+          `route ${path}.speedTierFilter.allowAdditionalSpeedTiers`),
+      dropDefaultServiceTier: stf.dropDefaultServiceTier === true,
     };
   }
   if (raw.modelFilter !== undefined && raw.modelFilter !== null) {
@@ -372,7 +442,56 @@ function loadConfig(configPath) {
     fatal('listen.port must be an integer between 0 and 65535');
   }
 
-  checkKeys(raw, ['listen', 'limits', 'routes', 'baseCatalog'], 'config');
+  checkKeys(raw, ['listen', 'limits', 'routes', 'baseCatalog', 'codexRefresh'], 'config');
+  let codexRefresh = null;
+  if (raw.codexRefresh !== undefined && raw.codexRefresh !== null) {
+    const cr = raw.codexRefresh;
+    if (!cr || typeof cr !== 'object' || Array.isArray(cr)) fatal('codexRefresh: expected an object');
+    checkKeys(cr, ['enabled', 'cli', 'timeoutMs', 'maxBytes', 'retryIntervalMs'], 'codexRefresh');
+    if (cr.enabled !== undefined && typeof cr.enabled !== 'boolean') {
+      fatal('codexRefresh.enabled: expected a boolean');
+    }
+    // Opt-in only: a missing or false `enabled` keeps the feature off.
+    if (cr.enabled === true) {
+      if (typeof cr.cli !== 'string' || !isAbsolute(cr.cli)) {
+        fatal('codexRefresh.cli: expected an absolute path');
+      }
+      if (trustedCodexClis().length === 0) {
+        fatal('codexRefresh: deployment-policy.mjs has no trusted Codex CLI entries');
+      }
+      const trustedCli = resolveTrustedCodexCli(cr.cli);
+      if (trustedCli === null) {
+        fatal('codexRefresh.cli: must exactly match an entry in deployment-policy.mjs');
+      }
+      const timeoutMs = resolveRefreshTimeoutMs(cr.timeoutMs);
+      let maxBytes = REFRESH_DEFAULTS.maxBytes;
+      if (cr.maxBytes !== undefined) {
+        if (!isPositiveInt(cr.maxBytes)
+          || cr.maxBytes < REFRESH_MAX_BYTES_MIN || cr.maxBytes > REFRESH_MAX_BYTES_MAX) {
+          fatal(`codexRefresh.maxBytes: expected an integer between ${REFRESH_MAX_BYTES_MIN} and ${REFRESH_MAX_BYTES_MAX}`);
+        }
+        maxBytes = cr.maxBytes;
+      }
+      let retryIntervalMs = REFRESH_DEFAULTS.retryIntervalMs;
+      if (cr.retryIntervalMs !== undefined) {
+        if (!isPositiveInt(cr.retryIntervalMs)
+          || cr.retryIntervalMs < REFRESH_RETRY_MIN_MS || cr.retryIntervalMs > REFRESH_RETRY_MAX_MS) {
+          fatal(`codexRefresh.retryIntervalMs: expected an integer between ${REFRESH_RETRY_MIN_MS} and ${REFRESH_RETRY_MAX_MS}`);
+        }
+        retryIntervalMs = cr.retryIntervalMs;
+      }
+      // Propagate only the matched static policy entry, never the config value.
+      codexRefresh = {
+        enabled: true,
+        cli: trustedCli,
+        timeoutMs,
+        maxBytes,
+        retryIntervalMs,
+      };
+    } else {
+      codexRefresh = { enabled: false };
+    }
+  }
   const limits = { ...DEFAULTS.limits };
   for (const [key, value] of Object.entries(raw?.limits ?? {})) {
     if (!(key in limits)) fatal(`limits.${key}: unknown limit`);
@@ -405,7 +524,7 @@ function loadConfig(configPath) {
     }
   }
 
-  return { listen: { host: listenHost, port: listenPort }, limits, routes, baseCatalog };
+  return { listen: { host: listenHost, port: listenPort }, limits, routes, baseCatalog, codexRefresh };
 }
 
 const CONFIG = loadConfig(
@@ -447,9 +566,116 @@ function minimalDescriptor(id, route, meta) {
   };
 }
 
+function cloneTemplate(template) {
+  return JSON.parse(JSON.stringify(template));
+}
+
+// Refreshed CLI templates win by exact name; the static baseCatalog still
+// provides any model the refreshed bundle lacks.
+function exactTemplateFor(id) {
+  if (CONFIG.refreshedTemplates && CONFIG.refreshedTemplates.has(id)) {
+    return CONFIG.refreshedTemplates.get(id);
+  }
+  return CONFIG.baseCatalog.get(id) || null;
+}
+
+// Only the exact canonical template may borrow from a strictly lower version
+// of the same series. A same-version or higher version is never borrowed.
+function knownTemplates() {
+  const merged = new Map(CONFIG.baseCatalog);
+  if (CONFIG.refreshedTemplates) {
+    for (const [id, template] of CONFIG.refreshedTemplates) merged.set(id, template);
+  }
+  return merged;
+}
+
+function lowerFamilyTemplateFor(id) {
+  const match = GPT_FAMILY_RE.exec(id);
+  if (!match) return null;
+  const target = match[1].split('.').map(Number);
+  const series = match[2];
+  let best = null;
+  for (const [candidateId, template] of knownTemplates()) {
+    const other = GPT_FAMILY_RE.exec(candidateId);
+    if (!other || other[2] !== series) continue;
+    const parts = other[1].split('.').map(Number);
+    if (compareVersion(parts, target) >= 0) continue;
+    if (!best || compareVersion(parts, best.parts) > 0) best = { parts, template };
+  }
+  return best ? best.template : null;
+}
+
+function compareVersion(a, b) {
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i += 1) {
+    const delta = (a[i] ?? 0) - (b[i] ?? 0);
+    if (delta !== 0) return delta;
+  }
+  return 0;
+}
+
+// Borrow only reasoning levels, their default and the allowed Fast speed
+// options. The target id stays; context window, prompt, tools, Ultrafast and
+// default service tier are never copied.
+function applyLowerFamilyBorrow(model, template, includeSpeed) {
+  if (Array.isArray(template.supported_reasoning_levels)) {
+    model.supported_reasoning_levels = cloneTemplate(template.supported_reasoning_levels);
+  }
+  if (typeof template.default_reasoning_level === 'string') {
+    model.default_reasoning_level = template.default_reasoning_level;
+  }
+  if (!includeSpeed) return;
+  if (Array.isArray(template.service_tiers)) {
+    model.service_tiers = template.service_tiers
+      .filter((tier) => tier && typeof tier === 'object' && typeof tier.id === 'string'
+        && tier.name === 'Fast' && FAST_SERVICE_TIER_IDS.has(tier.id))
+      .map((tier) => ({ ...cloneTemplate(tier),
+        description: typeof tier.description === 'string' ? tier.description : '' }));
+  }
+  if (Array.isArray(template.additional_speed_tiers)) {
+    const fast = template.additional_speed_tiers
+      .filter((entry) => typeof entry === 'string' && entry === 'Fast');
+    if (fast.length) model.additional_speed_tiers = fast;
+  }
+  delete model.default_service_tier;
+}
+
+// Route speed policy applies to template-derived fields before explicit route
+// declarations, so explicit model overrides always win. null means "no policy".
+function applySpeedTierFilter(model, filter) {
+  if (!filter) return;
+  if (Array.isArray(model.service_tiers)) {
+    model.service_tiers = model.service_tiers.filter((tier) => {
+      if (!tier || typeof tier !== 'object') return false;
+      const idOk = filter.allowServiceTierIds === null || filter.allowServiceTierIds.includes(tier.id);
+      const nameOk = filter.allowServiceTierNames === null || filter.allowServiceTierNames.includes(tier.name);
+      return idOk && nameOk;
+    });
+  }
+  if (filter.allowAdditionalSpeedTiers !== null) {
+    if (Array.isArray(model.additional_speed_tiers)) {
+      model.additional_speed_tiers = model.additional_speed_tiers
+        .filter((entry) => typeof entry === 'string' && filter.allowAdditionalSpeedTiers.includes(entry));
+    }
+  }
+  if (Array.isArray(model.service_tiers) && typeof model.default_service_tier === 'string'
+    && !model.service_tiers.some((tier) => tier && tier.id === model.default_service_tier)) {
+    delete model.default_service_tier;
+  }
+  if (filter.dropDefaultServiceTier) delete model.default_service_tier;
+}
+
 function descriptor(id, meta, route, native = null) {
-  const bundled = CONFIG.baseCatalog.get(id);
-  const model = bundled ? { ...bundled } : minimalDescriptor(id, route, meta);
+  const bundled = exactTemplateFor(id);
+  const borrowing = !bundled && route.inheritLowerFamilyTemplates;
+  const borrowed = borrowing ? lowerFamilyTemplateFor(id) : null;
+  const model = bundled
+    ? cloneTemplate(bundled)
+    : (borrowed ? (() => {
+      const base = minimalDescriptor(id, route, meta);
+      applyLowerFamilyBorrow(base, borrowed, route.inheritBaseTiers);
+      return base;
+    })() : minimalDescriptor(id, route, meta));
 
   // A route that does not declare this gateway's speed tiers (or has no
   // evidence for them) must not publish the bundled catalog's tiers either.
@@ -458,14 +684,36 @@ function descriptor(id, meta, route, native = null) {
     delete model.additional_speed_tiers;
     delete model.default_service_tier;
   }
+  applySpeedTierFilter(model, route.speedTierFilter);
 
   const override = route.models[id];
   if (override?.description !== undefined) model.description = override.description;
-  if (override?.reasoningLevels) model.supported_reasoning_levels = override.reasoningLevels;
-  if (override?.defaultReasoningLevel !== undefined) model.default_reasoning_level = override.defaultReasoningLevel;
-  if (override?.serviceTiers) model.service_tiers = override.serviceTiers;
-  if (override?.additionalSpeedTiers) model.additional_speed_tiers = override.additionalSpeedTiers;
-  if (override?.defaultServiceTier !== undefined) model.default_service_tier = override.defaultServiceTier;
+  if (override?.reasoningLevels !== undefined) {
+    model.supported_reasoning_levels = override.reasoningLevels.map((l) => ({ ...l }));
+  }
+  if (override?.defaultReasoningLevel !== undefined) {
+    model.default_reasoning_level = override.defaultReasoningLevel;
+  } else if (override?.reasoningLevels !== undefined
+    && typeof model.default_reasoning_level === 'string'
+    && !model.supported_reasoning_levels.some((level) => level.effort === model.default_reasoning_level)) {
+    // Explicit reasoning levels replace the template/borrowed levels. Keep an
+    // inherited default only when the explicit list still contains it; an
+    // explicit defaultReasoningLevel above always wins, even when empty.
+    delete model.default_reasoning_level;
+  }
+  if (override?.serviceTiers !== undefined) {
+    model.service_tiers = override.serviceTiers.map((tier) => ({ ...tier,
+      description: typeof tier.description === 'string' ? tier.description : '' }));
+  }
+  if (override?.additionalSpeedTiers !== undefined) {
+    model.additional_speed_tiers = [...override.additionalSpeedTiers];
+  }
+  if (override?.defaultServiceTier !== undefined) {
+    model.default_service_tier = override.defaultServiceTier;
+  } else if (override?.serviceTiers !== undefined && typeof model.default_service_tier === 'string'
+    && !model.service_tiers.some((tier) => tier && tier.id === model.default_service_tier)) {
+    delete model.default_service_tier;
+  }
 
   if (!bundled && !override?.description) {
     const supplemental = route.supplement?.modelDescriptions?.[id];
@@ -509,6 +757,297 @@ function descriptor(id, meta, route, native = null) {
     }
   }
   return model;
+}
+
+// Trusted local Codex refresh. The CLI path comes only from the static
+// installation policy module (deployment-policy.mjs); configuration can merely
+// assert one exact path and is never used as a fallback for spawning. It is
+// spawned directly without a shell and receives a fixed minimal environment
+// (no inherited credentials). Only a complete, bounded, string-only
+// `debug models --bundled` output replaces the in-memory template table.
+// Concurrent catalog requests share one in-flight extraction; a failed run
+// keeps the previous good table and is not retried until retryIntervalMs.
+const REFRESH_EMPTY_ENV = { PATH: '/usr/bin:/bin', HOME: '/nonexistent', TMPDIR: '/tmp' };
+
+function installSignature(cli) {
+  try {
+    const real = realpathSync(cli);
+    const info = statSync(real);
+    if (!info.isFile()) return null;
+    // The nearest package.json under the resolved CLI's directory carries the
+    // package version; a missing one still lets a path change trigger refresh.
+    let version = '';
+    let dir = dirname(real);
+    for (let depth = 0; depth < 4; depth += 1) {
+      try {
+        const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+        if (pkg && typeof pkg.version === 'string' && pkg.version) { version = pkg.version; break; }
+      } catch {}
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return { real, version, mtimeMs: info.mtimeMs, size: info.size };
+  } catch {
+    return null;
+  }
+}
+
+function checkNullableString(value, label) {
+  if (value !== undefined && value !== null && typeof value !== 'string') {
+    throw new Error(`refresh_output_invalid: ${label}`);
+  }
+}
+
+// Strict speed-field validation: compatible with `null`/missing descriptions
+// (normalized later) but rejects non-string / malformed speed fields rather
+// than silently dropping invalid upstream data into the template table.
+function validateRefreshedSpeedFields(model) {
+  const fail = () => { throw new Error('refresh_output_invalid: speed'); };
+  if (model.service_tiers !== undefined && model.service_tiers !== null) {
+    if (!Array.isArray(model.service_tiers)) fail();
+    for (const tier of model.service_tiers) {
+      if (!tier || typeof tier !== 'object' || Array.isArray(tier)) fail();
+      if (typeof tier.id !== 'string' || tier.id.trim() === '') fail();
+      if (typeof tier.name !== 'string' || tier.name.trim() === '') fail();
+      checkNullableString(tier.description, 'service_tiers.description');
+    }
+  }
+  if (model.additional_speed_tiers !== undefined && model.additional_speed_tiers !== null) {
+    if (!Array.isArray(model.additional_speed_tiers)) fail();
+    if (model.additional_speed_tiers.some((entry) => typeof entry !== 'string' || entry.trim() === '')) fail();
+  }
+  if (model.default_service_tier !== undefined && model.default_service_tier !== null
+    && (typeof model.default_service_tier !== 'string' || model.default_service_tier.trim() === '')) fail();
+  // Accepted aliases in bundled Codex models.json (snake_case only).
+  for (const key of ['additional_speed_tiers', 'default_service_tier']) {
+    if (model[key] === null) delete model[key];
+  }
+  if (model.service_tiers === null) delete model.service_tiers;
+}
+
+function parseRefreshedModels(text) {
+  if (Buffer.byteLength(text, 'utf8') > (CONFIG.codexRefresh?.maxBytes ?? REFRESH_DEFAULTS.maxBytes)) {
+    throw new Error('refresh_output_too_large');
+  }
+  const parsed = JSON.parse(text);
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.models)
+    || parsed.models.length > REFRESH_MAX_MODELS) {
+    throw new Error('refresh_output_invalid');
+  }
+  const map = new Map();
+  for (const model of parsed.models) {
+    if (!model || typeof model !== 'object' || Array.isArray(model)) throw new Error('refresh_output_invalid');
+    if (typeof model.slug !== 'string' || !ID_RE.test(model.slug)) throw new Error('refresh_output_invalid');
+    if (map.has(model.slug)) throw new Error('refresh_output_invalid');
+    // display_name must be a non-empty string when present; wrong types or
+    // empty values reject the whole batch rather than silently dropping one.
+    if (model.display_name !== undefined
+      && (typeof model.display_name !== 'string' || model.display_name.trim() === '')) {
+      throw new Error('refresh_output_invalid: display_name');
+    }
+    if (model.description !== undefined && model.description !== null
+      && typeof model.description !== 'string') {
+      throw new Error('refresh_output_invalid: description');
+    }
+    if (model.description === null) delete model.description;
+    if (model.context_window != null
+      && (!Number.isSafeInteger(model.context_window) || model.context_window <= 0)) {
+      throw new Error('refresh_output_invalid: context_window');
+    }
+    const efforts = new Set();
+    if (model.supported_reasoning_levels !== undefined && model.supported_reasoning_levels !== null) {
+      if (!Array.isArray(model.supported_reasoning_levels)) throw new Error('refresh_output_invalid');
+      for (const level of model.supported_reasoning_levels) {
+        if (!level || typeof level !== 'object' || Array.isArray(level)) throw new Error('refresh_output_invalid');
+        if (!REASONING_EFFORTS.has(level.effort) || efforts.has(level.effort)) {
+          throw new Error('refresh_output_invalid: effort');
+        }
+        efforts.add(level.effort);
+        // description may be null in bundled output; normalize to '' below and
+        // never reject a template for it.
+        checkNullableString(level.description, 'reasoning_level.description');
+        if (level.description === undefined || level.description === null) level.description = '';
+      }
+    }
+    if (model.default_reasoning_level !== undefined && model.default_reasoning_level !== null
+      && !efforts.has(model.default_reasoning_level)) {
+      throw new Error('refresh_output_invalid: default_reasoning_level');
+    }
+    if (model.default_reasoning_level === null) delete model.default_reasoning_level;
+    if (model.supported_reasoning_levels === null) delete model.supported_reasoning_levels;
+    validateRefreshedSpeedFields(model);
+    map.set(model.slug, model);
+  }
+  if (map.size === 0) throw new Error('refresh_output_empty');
+  return map;
+}
+
+const REFRESH = {
+  successSig: null,
+  templates: null,
+  inflight: null,
+  lastFailureAt: 0,
+  failureSig: null,
+  generation: 0,
+};
+
+function killChildProcessGroup(child) {
+  // On POSIX the refresh CLI is spawned as its own process-group leader
+  // (detached: true), so a wrapper script and any helper children it started
+  // share one group. Killing the group cleans up the whole tree on timeout,
+  // output overflow, startup failure or request-budget cancellation.
+  if (!child || !child.pid) return;
+  if (process.platform !== 'win32') {
+    try { process.kill(-child.pid, 'SIGKILL'); return; } catch {}
+  }
+  try { child.kill('SIGKILL'); } catch {}
+}
+
+async function runCodexBundled(refresh) {
+  return await new Promise((resolve, reject) => {
+    // Include the running Node binary's directory so a trusted CLI whose
+    // shebang is `#!/usr/bin/env node` (for example a mise-installed Codex)
+    // resolves under this minimal, credential-free environment.
+    const nodeDir = dirname(process.execPath);
+    const path = REFRESH_EMPTY_ENV.PATH.split(':').includes(nodeDir)
+      ? REFRESH_EMPTY_ENV.PATH
+      : `${nodeDir}:${REFRESH_EMPTY_ENV.PATH}`;
+    // Resolve the static policy entry again at the spawn boundary; never use
+    // the configured path to spawn.
+    const trustedCli = resolveTrustedCodexCli(refresh.cli);
+    if (trustedCli === null) {
+      throw new Error('refresh_spawn_failed');
+    }
+    const child = spawn(trustedCli, ['debug', 'models', '--bundled'], {
+      env: { ...REFRESH_EMPTY_ENV, PATH: path },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      shell: false,
+      detached: process.platform !== 'win32',
+    });
+    const stdoutChunks = [];
+    let bytes = 0;
+    let settled = false;
+    let timer = null;
+    // `kill` is only set for the failure paths that must stop the child tree
+    // (timeout, output overflow, spawn failure): on a normal close the child
+    // has already exited and its PID may have been recycled, so never signal
+    // it again. The refresh timeout and maxBytes bound the shared extraction
+    // independently of any single catalog request's remaining budget.
+    const finish = (error, value, kill = false) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (kill) killChildProcessGroup(child);
+      if (error) reject(error); else resolve(value);
+    };
+    // Map the validated timeout to one of the fixed finite constants so the
+    // timer never takes an arbitrary duration from configuration.
+    const timerMs = refresh.timeoutMs === REFRESH_TIMEOUT_FAST_MS
+      ? REFRESH_TIMEOUT_FAST_MS : REFRESH_TIMEOUT_DEFAULT_MS;
+    timer = setTimeout(() => finish(new Error('refresh_timeout'), undefined, true), timerMs);
+    child.stdout.on('data', (chunk) => {
+      if (settled) return;
+      bytes += chunk.length;
+      if (bytes > refresh.maxBytes) {
+        finish(new Error('refresh_output_too_large'), undefined, true);
+        return;
+      }
+      stdoutChunks.push(chunk);
+    });
+    child.stderr.on('data', () => {});
+    child.once('error', () => finish(new Error('refresh_spawn_failed'), undefined, true));
+    child.once('close', (code) => {
+      if (code !== 0) return finish(new Error('refresh_exit_nonzero'));
+      try {
+        // Decode once after all chunks arrive: a multi-byte UTF-8 character
+        // split across chunks must not be converted piecewise.
+        finish(null, parseRefreshedModels(Buffer.concat(stdoutChunks).toString('utf8')));
+      } catch (error) {
+        finish(error);
+      }
+    });
+  });
+}
+
+function sameInstall(a, b) {
+  return Boolean(a && b && a.real === b.real && a.version === b.version);
+}
+
+// Cache key for already-loaded templates: include the file identity so an
+// in-place CLI update with an unchanged package version is still detected.
+function sameInstallSig(a, b) {
+  return sameInstall(a, b) && a.mtimeMs === b.mtimeMs && a.size === b.size;
+}
+
+function maybeRefreshCodex() {
+  const refresh = CONFIG.codexRefresh;
+  if (!refresh || refresh.enabled !== true) return;
+  const trustedCli = resolveTrustedCodexCli(refresh.cli);
+  if (trustedCli === null) return;
+  const sig = installSignature(trustedCli);
+  if (!sig) return;
+  // Success is keyed only by the install that actually produced the current
+  // templates. A failed upgrade keeps the old templates but never marks the
+  // new install as succeeded, so it remains eligible for retry.
+  if (REFRESH.templates && sameInstallSig(REFRESH.successSig, sig)) return;
+  if (REFRESH.inflight) {
+    // If the CLI changes while an extraction for the old install is running,
+    // its result is discarded and a fresh extraction starts afterwards.
+    if (!sameInstallSig(REFRESH.inflight.targetSig, sig)) REFRESH.inflight.state.stale = true;
+    return;
+  }
+  if (REFRESH.lastFailureAt && sameInstallSig(REFRESH.failureSig, sig)
+    && Date.now() - REFRESH.lastFailureAt < refresh.retryIntervalMs) return;
+  const generation = ++REFRESH.generation;
+  const targetSig = sig;
+  const state = { stale: false };
+  const promise = (async () => {
+    try {
+      const templates = await runCodexBundled(refresh);
+      const latest = installSignature(trustedCli);
+      if (state.stale || generation !== REFRESH.generation || !sameInstallSig(latest, targetSig)) return;
+      CONFIG.refreshedTemplates = templates;
+      REFRESH.templates = templates;
+      REFRESH.successSig = targetSig;
+      REFRESH.lastFailureAt = 0;
+      REFRESH.failureSig = null;
+    } catch {
+      // Keep previous good templates and the static baseCatalog; back off
+      // only for this failing install, leaving any other (upgraded) install
+      // free to try immediately.
+      if (!state.stale && generation === REFRESH.generation) {
+        REFRESH.lastFailureAt = Date.now();
+        REFRESH.failureSig = targetSig;
+      }
+    } finally {
+      if (REFRESH.inflight === promise) REFRESH.inflight = null;
+      // Also re-extract when the install changed while the child was running
+      // even if no request observed the change yet; its result was discarded
+      // by the signature check above.
+      const current = installSignature(trustedCli);
+      if (state.stale || !sameInstallSig(current, targetSig)) maybeRefreshCodex();
+    }
+  })();
+  promise.targetSig = targetSig;
+  promise.state = state;
+  REFRESH.inflight = promise;
+}
+
+async function awaitRefreshWithin(deadline) {
+  const pending = REFRESH.inflight;
+  if (!pending) return;
+  const left = deadline - Date.now();
+  if (left <= 0) return;
+  let timer;
+  try {
+    await Promise.race([pending, new Promise((resolve) => {
+      timer = setTimeout(resolve, left);
+      timer.unref?.();
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function send(res, status, body) {
@@ -788,6 +1327,10 @@ function startSupplement(route, token, deadline) {
   };
 }
 
+// Startup check as documented: begin one extraction if the configured CLI is
+// new or changed. The result is shared with concurrent catalog requests.
+maybeRefreshCodex();
+
 const server = http.createServer(async (req, res) => {
   const path = typeof req.url === 'string' ? req.url.split('?')[0] : '';
   const route = CONFIG.routes.get(path);
@@ -805,11 +1348,16 @@ const server = http.createServer(async (req, res) => {
     return log(401, 0);
   }
   const token = match[1];
+  // Start the request clock before checking the local CLI install, so any
+  // synchronous filesystem inspection for a refresh is charged to this
+  // request's shared budget rather than extending it.
   const startedAt = Date.now();
+  const deadline = startedAt + CONFIG.limits.totalBudgetMs;
+  // Only an authenticated catalog request can observe or trigger a refresh.
+  maybeRefreshCodex();
   // One deadline for the primary upstream, metadata and supplement. Optional
   // hops start only after authentication, so a rejected request never produces
   // an outbound call.
-  const deadline = startedAt + CONFIG.limits.totalBudgetMs;
   const metadata = route.metadata ? startMetadata(route.metadata, deadline) : null;
   const supplement = route.supplement ? startSupplement(route, token, deadline) : null;
   const nativeCatalog = route.nativeCatalog ? startNativeCatalog(route, token, deadline) : null;
@@ -871,6 +1419,8 @@ const server = http.createServer(async (req, res) => {
     metadata ? metadata.within() : new Map(),
     nativeCatalog ? nativeCatalog.within() : new Map(),
   ]);
+
+  await awaitRefreshWithin(deadline);
 
   let allIds = ids;
   let extras = 0;

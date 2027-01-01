@@ -199,3 +199,20 @@ test('CLI prints a JSON plan from two local snapshots and exits non-zero on reje
   const missingArgs = await runCli([]);
   assert.equal(missingArgs.code, 2);
 });
+
+test('preview accepts real Paseo agents.providers and wrapped snapshots', () => {
+  const provider = { extends: 'claude', models: [{ id: 'claude-opus-5-6', label: 'Opus 5.6', isDefault: true }] };
+  for (const doc of [
+    { agents: { providers: { 'claude-cchp': provider } } },
+    { config: { agents: { providers: { 'claude-cchp': provider } } } },
+  ]) {
+    const plan = previewProvider({
+      configSnapshot: doc,
+      upstreamSnapshot: { has_more: false, data: [{ id: 'claude-opus-5-6' }, { id: 'claude-new' }] },
+    });
+    assert.equal(plan.ok, true);
+    assert.equal(plan.action, 'would_update');
+    assert.deepEqual(plan.added, ['claude-new']);
+    assert.equal(plan.removed.length, 0);
+  }
+});

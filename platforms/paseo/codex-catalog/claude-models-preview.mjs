@@ -141,7 +141,12 @@ function validStoredModel(row) {
 }
 
 export function previewProvider({ configSnapshot, upstreamSnapshot, providerId = 'claude-cchp' }) {
-  const providers = configSnapshot?.config?.providers ?? configSnapshot?.providers;
+  // Accept real Paseo configs (agents.providers, optionally wrapped in config)
+  // as well as the legacy snapshot shapes (config.providers / providers).
+  const providers = configSnapshot?.agents?.providers
+    ?? configSnapshot?.config?.agents?.providers
+    ?? configSnapshot?.config?.providers
+    ?? configSnapshot?.providers;
   const provider = providers && typeof providers === 'object' ? providers[providerId] : null;
   if (!provider || typeof provider !== 'object' || provider.extends !== 'claude') {
     return { mode: 'preview', provider: providerId, ok: false, action: 'reject', reason: 'provider_invalid' };

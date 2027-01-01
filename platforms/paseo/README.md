@@ -10,7 +10,9 @@
 
 ## 目录适配器
 
-[`codex-catalog/`](codex-catalog/README.md) 是一个仅监听回环的目录适配器，把若干固定网关的模型目录转换成 Codex 的 `model_catalog_url` 格式，并显式表达按路由、按模型的思考档位与速度档位（Fast/Ultrafast 等）。它与本目录的 Paseo provider 示例配合使用：本目录管 provider/Profile，适配器管模型清单与能力声明。每条路由可选用配置固定的同源原生目录（含固定 `client_version`）并行补缺思考档，默认关闭；也支持按路由过滤 Claude 与 embedding 模型，默认关闭。部署、字段与回滚见该目录说明；同目录的 `claude-models-preview.mjs` 提供不联网、不写盘的 Claude 模型同步离线预览，自动写暂缓。
+[`codex-catalog/`](codex-catalog/README.md) 提供仅监听回环的 Codex 目录适配器。各路由可单独配置思考档、速度档、原生目录补缺、模型过滤和同系列低版本模板继承。Codex CLI 自动刷新和 Claude 远端同步默认关闭，启用时必须在安装副本的 `deployment-policy.mjs` 中分别登记受信 CLI 绝对路径和完整 HTTPS 地址。配置必须与清单精确匹配。
+
+`claude-models-preview.mjs` 提供只读离线预览。`claude-models-sync.mjs` 可定时运行，默认预览，显式 `--apply` 才追加模型。同步会保留未知字段和偏好，提供漂移检测、排他锁、原子写与备份恢复。仅支持无凭据配置。离线快照和恢复可使用默认的空清单。
 
 ## 固定来源
 
