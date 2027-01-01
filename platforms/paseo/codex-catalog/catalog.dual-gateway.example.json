@@ -1,0 +1,195 @@
+{
+  "listen": {
+    "host": "127.0.0.1",
+    "port": 18923
+  },
+  "baseCatalog": "/opt/codex-catalog/base-models.json",
+  "limits": {
+    "upstreamTimeoutMs": 4000,
+    "metadataTimeoutMs": 1200,
+    "totalBudgetMs": 4500,
+    "maxBodyBytes": 524288,
+    "maxMetadataBytes": 131072,
+    "maxModels": 200,
+    "nativeCatalogTimeoutMs": 4000
+  },
+  "codexRefresh": {
+    "enabled": false,
+    "cli": "/opt/codex-catalog/codex",
+    "timeoutMs": 3000,
+    "maxBytes": 4194304,
+    "retryIntervalMs": 30000
+  },
+  "routes": {
+    "/v1/models": {
+      "gatewayLabel": "Primary",
+      "upstream": "https://primary-gateway.example.invalid/v1/models",
+      "queryMode": "client_version",
+      "nativeCatalog": {
+        "url": "https://primary-gateway.example.invalid/v1/models",
+        "clientVersionFromQuery": true,
+        "timeoutMs": 4000
+      },
+      "inheritBaseTiers": true,
+      "inheritLowerFamilyTemplates": true,
+      "speedTierFilter": {
+        "dropDefaultServiceTier": true
+      },
+      "metadata": {
+        "url": "https://primary-public.example.invalid/api/public/catalog/models",
+        "timeoutMs": 1200
+      },
+      "modelFilter": {
+        "excludeClaude": true,
+        "excludeEmbedding": true
+      },
+      "modelRules": [
+        {
+          "pattern": "^(?:[a-z0-9_.-]+/)*deepseek-(?:v\\d+(?:\\.\\d+)*-)?flash(?:-(?:\\d{4}|\\d{8}|\\d{4}-\\d{2}-\\d{2}))?$",
+          "flags": "i",
+          "reasoningLevels": [
+            {
+              "effort": "none",
+              "description": "No extra reasoning; fastest responses"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "defaultReasoningLevel": "none"
+        }
+      ],
+      "models": {
+        "gpt-6.2-sol": {
+          "serviceTiers": [
+            {
+              "id": "priority",
+              "name": "Fast",
+              "description": "Faster responses"
+            },
+            {
+              "id": "ultrafast",
+              "name": "Ultrafast",
+              "description": "Fastest available responses"
+            }
+          ]
+        },
+        "gpt-6.2-astra": {
+          "serviceTiers": [
+            {
+              "id": "priority",
+              "name": "Fast",
+              "description": "Faster responses"
+            },
+            {
+              "id": "ultrafast",
+              "name": "Ultrafast",
+              "description": "Fastest available responses"
+            }
+          ]
+        }
+      },
+      "equivalenceMode": true,
+      "manualSpeedTiersReplace": false
+    },
+    "/cch/v1/models": {
+      "gatewayLabel": "Secondary",
+      "upstream": "https://secondary-gateway.example.invalid/v1/responses/models",
+      "queryMode": "client_version",
+      "inheritBaseTiers": true,
+      "inheritLowerFamilyTemplates": true,
+      "speedTierFilter": {
+        "allowServiceTierIds": [
+          "fast",
+          "priority"
+        ],
+        "allowServiceTierNames": [
+          "Fast"
+        ],
+        "allowAdditionalSpeedTiers": [
+          "Fast"
+        ],
+        "dropDefaultServiceTier": true
+      },
+      "modelFilter": {
+        "excludeClaude": true,
+        "excludeEmbedding": true
+      },
+      "modelRules": [
+        {
+          "pattern": "^(?:[a-z0-9_.-]+/)*deepseek-(?:v\\d+(?:\\.\\d+)*-)?flash(?:-(?:\\d{4}|\\d{8}|\\d{4}-\\d{2}-\\d{2}))?$",
+          "flags": "i",
+          "reasoningLevels": [
+            {
+              "effort": "none",
+              "description": "No extra reasoning; fastest responses"
+            },
+            {
+              "effort": "low",
+              "description": "Fast responses with lighter reasoning"
+            },
+            {
+              "effort": "high",
+              "description": "Greater reasoning depth for complex problems"
+            },
+            {
+              "effort": "max",
+              "description": "Maximum reasoning depth for the hardest problems"
+            }
+          ],
+          "defaultReasoningLevel": "none"
+        }
+      ],
+      "models": {
+        "gpt-6.2-sol": {
+          "serviceTiers": [
+            {
+              "id": "priority",
+              "name": "Fast",
+              "description": "Faster responses"
+            },
+            {
+              "id": "ultrafast",
+              "name": "Ultrafast",
+              "description": "Fastest available responses"
+            }
+          ]
+        },
+        "gpt-6.2-astra": {
+          "serviceTiers": [
+            {
+              "id": "priority",
+              "name": "Fast",
+              "description": "Faster responses"
+            },
+            {
+              "id": "ultrafast",
+              "name": "Ultrafast",
+              "description": "Fastest available responses"
+            }
+          ]
+        },
+        "gpt-6.3-astra": {
+          "serviceTiers": [
+            {
+              "id": "priority",
+              "name": "Fast",
+              "description": "2x speed, increased usage"
+            }
+          ]
+        }
+      },
+      "equivalenceMode": true,
+      "manualSpeedTiersReplace": true
+    }
+  }
+}

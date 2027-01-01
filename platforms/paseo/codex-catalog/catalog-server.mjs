@@ -43,7 +43,12 @@ const NATIVE_LEVELS_MAX = 16;
 const NATIVE_MODELS_MAX = 2000;
 // Same-family temporary inheritance only matches gpt-<numeric version>-<series>.
 const GPT_FAMILY_RE = /^gpt-(\d+(?:\.\d+)*)-([A-Za-z0-9][A-Za-z0-9._-]*)$/;
+const GPT_FAMILY_EQUIV_RE = /^gpt-(\d+(?:\.\d+)*)-([a-z][a-z0-9]*)$/;
 const FAST_SERVICE_TIER_IDS = new Set(['fast', 'priority']);
+const MODEL_OVERRIDE_KEYS = ['description', 'reasoningLevels', 'defaultReasoningLevel', 'serviceTiers',
+  'additionalSpeedTiers', 'defaultServiceTier'];
+const CLIENT_VERSION_RE = /^[A-Za-z0-9._-]{1,32}$/;
+const CLIENT_VERSION_QUERY_RE = /^client_version=([A-Za-z0-9._-]{1,32})$/;
 const REFRESH_DEFAULTS = { timeoutMs: 3000, maxBytes: 4194304, retryIntervalMs: 30000 };
 const REFRESH_MAX_MODELS = 5000;
 // Explicit finite timeout constants: configuration may only select one of
@@ -169,8 +174,7 @@ function checkTiers(tiers, label) {
 
 function normalizeModelOverride(raw, label) {
   if (!raw || typeof raw !== 'object') fatal(`${label}: expected an object`);
-  checkKeys(raw, ['description', 'reasoningLevels', 'defaultReasoningLevel', 'serviceTiers',
-    'additionalSpeedTiers', 'defaultServiceTier'], label);
+  checkKeys(raw, MODEL_OVERRIDE_KEYS, label);
   const out = {};
   if (raw.description !== undefined) {
     if (typeof raw.description !== 'string') fatal(`${label}.description: expected a string`);
@@ -206,7 +210,8 @@ function normalizeRoute(path, raw, limits) {
   }
   if (!raw || typeof raw !== 'object') fatal(`route ${path}: expected an object`);
   checkKeys(raw, ['gatewayLabel', 'upstream', 'inheritBaseTiers', 'inheritLowerFamilyTemplates', 'models',
-    'metadata', 'supplement', 'nativeCatalog', 'modelFilter', 'speedTierFilter'], `route ${path}`);
+    'metadata', 'supplement', 'nativeCatalog', 'modelFilter', 'speedTierFilter', 'queryMode',
+    'modelRules', 'equivalenceMode', 'manualSpeedTiersReplace'], `route ${path}`);
   if (typeof raw.gatewayLabel !== 'string' || raw.gatewayLabel === '') {
     fatal(`route ${path}: gatewayLabel is required`);
   }
@@ -220,6 +225,10 @@ function normalizeRoute(path, raw, limits) {
     inheritBaseTiers: raw.inheritBaseTiers === true,
     inheritLowerFamilyTemplates: raw.inheritLowerFamilyTemplates === true,
     speedTierFilter: null,
+    queryMode: 'ignore',
+    equivalenceMode: false,
+    manualSpeedTiersReplace: false,
+    modelRules: [],
     models: {},
     metadata: null,
     supplement: null,
@@ -283,34 +292,86 @@ function normalizeRoute(path, raw, limits) {
     if (!native || typeof native !== 'object' || Array.isArray(native)) {
       fatal(`route ${path}.nativeCatalog: expected an object`);
     }
-    checkKeys(native, ['url', 'query', 'timeoutMs'], `route ${path}.nativeCatalog`);
+    checkKeys(native, ['url', 'query', 'timeoutMs', 'clientVersionFromQuery'], `route ${path}.nativeCatalog`);
     if (native.query !== undefined) {
       fatal(`route ${path}.nativeCatalog.query: put the fixed query inside nativeCatalog.url instead`);
+    }
+    if (native.clientVersionFromQuery !== undefined && typeof native.clientVersionFromQuery !== 'boolean') {
+      fatal(`route ${path}.nativeCatalog.clientVersionFromQuery: expected a boolean`);
     }
     if (typeof native.url !== 'string') fatal(`route ${path}.nativeCatalog.url: expected a string`);
     const nativeUrl = checkUpstream(native.url, `route ${path}.nativeCatalog.url`);
     // The native catalog receives the same caller Bearer, so it must stay on
-    // the primary origin. Its query is fixed configuration, never caller input.
+    // the primary origin. Fixed mode uses configuration's client_version; the
+    // opt-in dynamic mode inserts only a validated caller client_version value.
     if (new URL(nativeUrl).origin !== new URL(route.upstream).origin) {
       fatal(`route ${path}.nativeCatalog.url: must share the origin of the route upstream`);
     }
     const parsed = new URL(nativeUrl);
-    for (const key of parsed.searchParams.keys()) {
-      if (key !== 'client_version') {
-        fatal(`route ${path}.nativeCatalog.url: only the fixed client_version query is allowed`);
+    if (native.clientVersionFromQuery === true) {
+      if (native.url.includes('?') || parsed.search !== '') {
+        fatal(`route ${path}.nativeCatalog.url: must not carry a query when clientVersionFromQuery is true`);
       }
-    }
-    const versions = parsed.searchParams.getAll('client_version');
-    if (versions.length !== 1 || !/^[A-Za-z0-9._-]{1,32}$/.test(versions[0])) {
-      fatal(`route ${path}.nativeCatalog.url: exactly one client_version value is required`);
+    } else {
+      for (const key of parsed.searchParams.keys()) {
+        if (key !== 'client_version') {
+          fatal(`route ${path}.nativeCatalog.url: only the fixed client_version query is allowed`);
+        }
+      }
+      const versions = parsed.searchParams.getAll('client_version');
+      if (versions.length !== 1 || !CLIENT_VERSION_RE.test(versions[0])) {
+        fatal(`route ${path}.nativeCatalog.url: exactly one client_version value is required`);
+      }
     }
     route.nativeCatalog = {
       url: nativeUrl,
+      clientVersionFromQuery: native.clientVersionFromQuery === true,
       timeoutMs: isPositiveInt(native.timeoutMs) ? native.timeoutMs : limits.nativeCatalogTimeoutMs,
     };
   }
   if (raw.inheritLowerFamilyTemplates !== undefined && typeof raw.inheritLowerFamilyTemplates !== 'boolean') {
     fatal(`route ${path}.inheritLowerFamilyTemplates: expected a boolean`);
+  }
+  for (const key of ['equivalenceMode', 'manualSpeedTiersReplace']) {
+    if (raw[key] !== undefined) {
+      if (typeof raw[key] !== 'boolean') fatal(`route ${path}.${key}: expected a boolean`);
+      route[key] = raw[key];
+    }
+  }
+  if (raw.queryMode !== undefined) {
+    if (raw.queryMode !== 'ignore' && raw.queryMode !== 'client_version') {
+      fatal(`route ${path}.queryMode: expected ignore or client_version`);
+    }
+    route.queryMode = raw.queryMode;
+  }
+  if (route.nativeCatalog?.clientVersionFromQuery === true && route.queryMode !== 'client_version') {
+    fatal(`route ${path}: nativeCatalog.clientVersionFromQuery requires queryMode client_version`);
+  }
+  if (raw.modelRules !== undefined) {
+    if (!Array.isArray(raw.modelRules)) fatal(`route ${path}.modelRules: expected an array`);
+    route.modelRules = raw.modelRules.map((rule, index) => {
+      const label = `route ${path}.modelRules[${index}]`;
+      if (!rule || typeof rule !== 'object' || Array.isArray(rule)) fatal(`${label}: expected an object`);
+      checkKeys(rule, ['pattern', 'flags', ...MODEL_OVERRIDE_KEYS], label);
+      if (typeof rule.pattern !== 'string' || rule.pattern.length < 2 || rule.pattern.length > 256
+        || !rule.pattern.startsWith('^') || !rule.pattern.endsWith('$')) {
+        fatal(`${label}.pattern: expected a ^-anchored, $-terminated regex string up to 256 chars`);
+      }
+      if (rule.flags !== undefined && rule.flags !== '' && rule.flags !== 'i') {
+        fatal(`${label}.flags: only empty string or i is allowed`);
+      }
+      let regex;
+      try {
+        regex = new RegExp(rule.pattern, rule.flags || '');
+      } catch {
+        fatal(`${label}.pattern: invalid regular expression`);
+      }
+      const fields = {};
+      for (const key of MODEL_OVERRIDE_KEYS) {
+        if (rule[key] !== undefined) fields[key] = rule[key];
+      }
+      return { regex, override: normalizeModelOverride(fields, label) };
+    });
   }
   if (raw.speedTierFilter !== undefined && raw.speedTierFilter !== null) {
     const stf = raw.speedTierFilter;
@@ -571,32 +632,58 @@ function cloneTemplate(template) {
 }
 
 // Refreshed CLI templates win by exact name; the static baseCatalog still
-// provides any model the refreshed bundle lacks.
-function exactTemplateFor(id) {
-  if (CONFIG.refreshedTemplates && CONFIG.refreshedTemplates.has(id)) {
-    return CONFIG.refreshedTemplates.get(id);
-  }
+// provides any model the refreshed bundle lacks. Contract-specific tables:
+// general routes read the general-normalized map, equivalence routes read the
+// original-shape map; the contract table is selected before gap-filling.
+function refreshTableFor(equivalenceMode) {
+  const tables = CONFIG.refreshedTemplates;
+  if (!tables) return null;
+  return equivalenceMode ? tables.equivalence : tables.general;
+}
+
+function exactTemplateFor(id, equivalenceMode = false) {
+  const refreshed = refreshTableFor(equivalenceMode);
+  if (refreshed && refreshed.has(id)) return refreshed.get(id);
   return CONFIG.baseCatalog.get(id) || null;
 }
 
 // Only the exact canonical template may borrow from a strictly lower version
 // of the same series. A same-version or higher version is never borrowed.
-function knownTemplates() {
+function knownTemplates(equivalenceMode = false) {
   const merged = new Map(CONFIG.baseCatalog);
-  if (CONFIG.refreshedTemplates) {
-    for (const [id, template] of CONFIG.refreshedTemplates) merged.set(id, template);
+  const refreshed = refreshTableFor(equivalenceMode);
+  if (refreshed) {
+    for (const [id, template] of refreshed) merged.set(id, template);
   }
   return merged;
 }
 
-function lowerFamilyTemplateFor(id) {
-  const match = GPT_FAMILY_RE.exec(id);
+function borrowCandidates(refreshFirst, equivalenceMode = false) {
+  if (!refreshFirst) return knownTemplates(equivalenceMode);
+  // Equivalence order mirrors the reference dynamicOfficial -> baseOfficial
+  // traversal: refreshed entries first (in their own insertion order), then
+  // base entries whose slug is not present in refreshed templates. Numeric
+  // version ties are therefore decided by the first (refreshed) entry.
+  const ordered = new Map();
+  const refreshed = refreshTableFor(equivalenceMode);
+  if (refreshed) {
+    for (const [slug, template] of refreshed) ordered.set(slug, template);
+  }
+  for (const [slug, template] of CONFIG.baseCatalog) {
+    if (!ordered.has(slug)) ordered.set(slug, template);
+  }
+  return ordered;
+}
+
+function lowerFamilyTemplateFor(id, strictSeries = false, equivalenceMode = false) {
+  const pattern = strictSeries ? GPT_FAMILY_EQUIV_RE : GPT_FAMILY_RE;
+  const match = pattern.exec(id);
   if (!match) return null;
   const target = match[1].split('.').map(Number);
   const series = match[2];
   let best = null;
-  for (const [candidateId, template] of knownTemplates()) {
-    const other = GPT_FAMILY_RE.exec(candidateId);
+  for (const [candidateId, template] of borrowCandidates(strictSeries, equivalenceMode)) {
+    const other = pattern.exec(candidateId);
     if (!other || other[2] !== series) continue;
     const parts = other[1].split('.').map(Number);
     if (compareVersion(parts, target) >= 0) continue;
@@ -617,7 +704,7 @@ function compareVersion(a, b) {
 // Borrow only reasoning levels, their default and the allowed Fast speed
 // options. The target id stays; context window, prompt, tools, Ultrafast and
 // default service tier are never copied.
-function applyLowerFamilyBorrow(model, template, includeSpeed) {
+function applyLowerFamilyBorrow(model, template, includeSpeed, equivalenceMode = false) {
   if (Array.isArray(template.supported_reasoning_levels)) {
     model.supported_reasoning_levels = cloneTemplate(template.supported_reasoning_levels);
   }
@@ -626,36 +713,58 @@ function applyLowerFamilyBorrow(model, template, includeSpeed) {
   }
   if (!includeSpeed) return;
   if (Array.isArray(template.service_tiers)) {
-    model.service_tiers = template.service_tiers
-      .filter((tier) => tier && typeof tier === 'object' && typeof tier.id === 'string'
-        && tier.name === 'Fast' && FAST_SERVICE_TIER_IDS.has(tier.id))
-      .map((tier) => ({ ...cloneTemplate(tier),
-        description: typeof tier.description === 'string' ? tier.description : '' }));
+    const tiers = template.service_tiers
+      .filter((tier) => equivalenceMode
+        ? (tier && typeof tier === 'object' && typeof tier.id === 'string'
+          && typeof tier.name === 'string'
+          && /^(fast|priority)$/i.test(tier.id) && /^fast$/i.test(tier.name))
+        : (tier && typeof tier === 'object' && typeof tier.id === 'string'
+          && tier.name === 'Fast' && FAST_SERVICE_TIER_IDS.has(tier.id)))
+      .map((tier) => equivalenceMode
+        ? { ...cloneTemplate(tier) }
+        : ({ ...cloneTemplate(tier),
+          description: typeof tier.description === 'string' ? tier.description : '' }));
+    if (tiers.length || !equivalenceMode) model.service_tiers = tiers;
   }
   if (Array.isArray(template.additional_speed_tiers)) {
     const fast = template.additional_speed_tiers
-      .filter((entry) => typeof entry === 'string' && entry === 'Fast');
+      .filter((entry) => equivalenceMode
+        ? (typeof entry === 'string' && /^fast$/i.test(entry))
+        : (typeof entry === 'string' && entry === 'Fast'));
     if (fast.length) model.additional_speed_tiers = fast;
+    else if (equivalenceMode) delete model.additional_speed_tiers;
   }
   delete model.default_service_tier;
 }
 
 // Route speed policy applies to template-derived fields before explicit route
 // declarations, so explicit model overrides always win. null means "no policy".
-function applySpeedTierFilter(model, filter) {
+function applySpeedTierFilter(model, filter, equivalenceMode = false) {
   if (!filter) return;
+  const matches = (value, allowed) => {
+    if (allowed === null) return true;
+    if (typeof value !== 'string') return false;
+    return equivalenceMode
+      ? allowed.some((entry) => entry.toLowerCase() === value.toLowerCase())
+      : allowed.includes(value);
+  };
   if (Array.isArray(model.service_tiers)) {
     model.service_tiers = model.service_tiers.filter((tier) => {
       if (!tier || typeof tier !== 'object') return false;
-      const idOk = filter.allowServiceTierIds === null || filter.allowServiceTierIds.includes(tier.id);
-      const nameOk = filter.allowServiceTierNames === null || filter.allowServiceTierNames.includes(tier.name);
-      return idOk && nameOk;
+      return matches(tier.id, filter.allowServiceTierIds) && matches(tier.name, filter.allowServiceTierNames);
     });
+    const allowListActive = filter.allowServiceTierIds !== null || filter.allowServiceTierNames !== null;
+    if (equivalenceMode && allowListActive && model.service_tiers.length === 0) {
+      delete model.service_tiers;
+    }
   }
   if (filter.allowAdditionalSpeedTiers !== null) {
     if (Array.isArray(model.additional_speed_tiers)) {
       model.additional_speed_tiers = model.additional_speed_tiers
-        .filter((entry) => typeof entry === 'string' && filter.allowAdditionalSpeedTiers.includes(entry));
+        .filter((entry) => typeof entry === 'string' && matches(entry, filter.allowAdditionalSpeedTiers));
+      if (equivalenceMode && model.additional_speed_tiers.length === 0) {
+        delete model.additional_speed_tiers;
+      }
     }
   }
   if (Array.isArray(model.service_tiers) && typeof model.default_service_tier === 'string'
@@ -665,15 +774,74 @@ function applySpeedTierFilter(model, filter) {
   if (filter.dropDefaultServiceTier) delete model.default_service_tier;
 }
 
+function mergedModelOverride(route, id) {
+  const matched = route.modelRules.find((rule) => rule.regex.test(id));
+  const exact = route.models[id] || null;
+  if (!matched) return exact;
+  const merged = { ...matched.override, ...exact };
+  // A rule's default never outlives a different exact levels/tiers list unless
+  // that exact declaration explicitly sets its own default too.
+  if (exact && exact.reasoningLevels !== undefined && exact.defaultReasoningLevel === undefined) {
+    delete merged.defaultReasoningLevel;
+  }
+  if (exact && exact.serviceTiers !== undefined && exact.defaultServiceTier === undefined) {
+    delete merged.defaultServiceTier;
+  }
+  return merged;
+}
+
+function applyModelOverride(model, override, manualSpeedTiersReplace = false, equivalenceMode = false) {
+  if (!override) return;
+  if (manualSpeedTiersReplace && override.serviceTiers !== undefined) {
+    delete model.service_tiers;
+    delete model.additional_speed_tiers;
+    delete model.default_service_tier;
+  }
+  if (!override) return;
+  if (override.description !== undefined) model.description = override.description;
+  if (override.reasoningLevels !== undefined) {
+    model.supported_reasoning_levels = override.reasoningLevels.map((l) => ({ ...l }));
+  }
+  if (override.defaultReasoningLevel !== undefined) {
+    model.default_reasoning_level = override.defaultReasoningLevel;
+  } else if (override.reasoningLevels !== undefined
+    && typeof model.default_reasoning_level === 'string'
+    && !model.supported_reasoning_levels.some((level) => level.effort === model.default_reasoning_level)) {
+    // Explicit reasoning levels replace the template/borrowed levels. Keep an
+    // inherited default only when the explicit list still contains it; an
+    // explicit defaultReasoningLevel above always wins, even when empty.
+    delete model.default_reasoning_level;
+  }
+  if (override.serviceTiers !== undefined) {
+    model.service_tiers = override.serviceTiers.map((tier) => equivalenceMode
+      ? { ...tier }
+      : ({ ...tier, description: typeof tier.description === 'string' ? tier.description : '' }));
+  }
+  if (override.additionalSpeedTiers !== undefined) {
+    model.additional_speed_tiers = [...override.additionalSpeedTiers];
+  }
+  if (override.defaultServiceTier !== undefined) {
+    model.default_service_tier = override.defaultServiceTier;
+  } else if (override.serviceTiers !== undefined && typeof model.default_service_tier === 'string'
+    && !model.service_tiers.some((tier) => tier && tier.id === model.default_service_tier)) {
+    delete model.default_service_tier;
+  }
+}
+
+// Refresh rows are pre-validated per contract and stored in contract-specific
+// tables; general routes consume the general-normalized Map and equivalence
+// routes the original-shape Map, selected before native gap-filling. There is
+// deliberately no post-hoc normalization or O(n) template identity scan here.
+
 function descriptor(id, meta, route, native = null) {
-  const bundled = exactTemplateFor(id);
+  const bundled = exactTemplateFor(id, route.equivalenceMode);
   const borrowing = !bundled && route.inheritLowerFamilyTemplates;
-  const borrowed = borrowing ? lowerFamilyTemplateFor(id) : null;
+  const borrowed = borrowing ? lowerFamilyTemplateFor(id, route.equivalenceMode, route.equivalenceMode) : null;
   const model = bundled
     ? cloneTemplate(bundled)
     : (borrowed ? (() => {
       const base = minimalDescriptor(id, route, meta);
-      applyLowerFamilyBorrow(base, borrowed, route.inheritBaseTiers);
+      applyLowerFamilyBorrow(base, borrowed, route.inheritBaseTiers, route.equivalenceMode);
       return base;
     })() : minimalDescriptor(id, route, meta));
 
@@ -684,37 +852,10 @@ function descriptor(id, meta, route, native = null) {
     delete model.additional_speed_tiers;
     delete model.default_service_tier;
   }
-  applySpeedTierFilter(model, route.speedTierFilter);
+  applySpeedTierFilter(model, route.speedTierFilter, route.equivalenceMode);
 
-  const override = route.models[id];
-  if (override?.description !== undefined) model.description = override.description;
-  if (override?.reasoningLevels !== undefined) {
-    model.supported_reasoning_levels = override.reasoningLevels.map((l) => ({ ...l }));
-  }
-  if (override?.defaultReasoningLevel !== undefined) {
-    model.default_reasoning_level = override.defaultReasoningLevel;
-  } else if (override?.reasoningLevels !== undefined
-    && typeof model.default_reasoning_level === 'string'
-    && !model.supported_reasoning_levels.some((level) => level.effort === model.default_reasoning_level)) {
-    // Explicit reasoning levels replace the template/borrowed levels. Keep an
-    // inherited default only when the explicit list still contains it; an
-    // explicit defaultReasoningLevel above always wins, even when empty.
-    delete model.default_reasoning_level;
-  }
-  if (override?.serviceTiers !== undefined) {
-    model.service_tiers = override.serviceTiers.map((tier) => ({ ...tier,
-      description: typeof tier.description === 'string' ? tier.description : '' }));
-  }
-  if (override?.additionalSpeedTiers !== undefined) {
-    model.additional_speed_tiers = [...override.additionalSpeedTiers];
-  }
-  if (override?.defaultServiceTier !== undefined) {
-    model.default_service_tier = override.defaultServiceTier;
-  } else if (override?.serviceTiers !== undefined && typeof model.default_service_tier === 'string'
-    && !model.service_tiers.some((tier) => tier && tier.id === model.default_service_tier)) {
-    delete model.default_service_tier;
-  }
-
+  const override = mergedModelOverride(route, id);
+  applyModelOverride(model, override, route.manualSpeedTiersReplace, route.equivalenceMode);
   if (!bundled && !override?.description) {
     const supplemental = route.supplement?.modelDescriptions?.[id];
     if (supplemental) model.description = supplemental;
@@ -726,7 +867,9 @@ function descriptor(id, meta, route, native = null) {
     model.service_tiers = model.service_tiers
       .filter((tier) => tier && typeof tier === 'object'
         && typeof tier.id === 'string' && typeof tier.name === 'string')
-      .map((tier) => ({ ...tier, description: typeof tier.description === 'string' ? tier.description : '' }));
+      .map((tier) => route.equivalenceMode
+        ? { ...tier }
+        : ({ ...tier, description: typeof tier.description === 'string' ? tier.description : '' }));
   } else {
     delete model.service_tiers;
   }
@@ -750,8 +893,10 @@ function descriptor(id, meta, route, native = null) {
       model.supported_reasoning_levels = native.levels.map((level) => ({ ...level }));
       const hasValidDefault = typeof native.defaultReasoningLevel === 'string'
         && native.levels.some((level) => level.effort === native.defaultReasoningLevel);
-      // Gap-fill only: an existing default (template or explicit) is kept.
-      if (!explicitDefault && model.default_reasoning_level === undefined && hasValidDefault) {
+      // General mode keeps an existing template default; equivalence mode
+      // mirrors native spread where a valid native default replaces a stale one.
+      if (!explicitDefault && hasValidDefault
+        && (route.equivalenceMode || model.default_reasoning_level === undefined)) {
         model.default_reasoning_level = native.defaultReasoningLevel;
       }
     }
@@ -826,15 +971,48 @@ function validateRefreshedSpeedFields(model) {
   if (model.service_tiers === null) delete model.service_tiers;
 }
 
-function parseRefreshedModels(text) {
-  if (Buffer.byteLength(text, 'utf8') > (CONFIG.codexRefresh?.maxBytes ?? REFRESH_DEFAULTS.maxBytes)) {
-    throw new Error('refresh_output_too_large');
+function refreshValidationMode() {
+  const routes = [...(CONFIG.routes?.values() || [])];
+  const eqCount = routes.filter((route) => route.equivalenceMode === true).length;
+  if (eqCount === 0) return 'general';
+  if (eqCount === routes.length) return 'equivalence';
+  return 'mixed';
+}
+
+// Equivalence refresh contract mirrors the reference validateOfficialModels:
+// 1..2000 unique slugs, speed fields must be arrays whenever present (null is
+// rejected, never normalized away), tier id/name strings, additional_speed_tiers
+// strings, non-empty effort strings and string/null default_reasoning_level.
+// Rows are stored without field mutation so original template shapes survive.
+function validateEquivRefreshedModel(m, seen) {
+  const fail = () => { throw new Error('refresh_output_invalid: equivalence'); };
+  if (!m || typeof m !== 'object' || Array.isArray(m)) fail();
+  if (typeof m.slug !== 'string' || !ID_RE.test(m.slug) || seen.has(m.slug)) fail();
+  if (m.display_name !== undefined && typeof m.display_name !== 'string') fail();
+  if (m.default_reasoning_level !== undefined && m.default_reasoning_level !== null
+    && typeof m.default_reasoning_level !== 'string') fail();
+  if (m.supported_reasoning_levels !== undefined) {
+    if (!Array.isArray(m.supported_reasoning_levels)) fail();
+    for (const level of m.supported_reasoning_levels) {
+      if (!level || typeof level !== 'object' || Array.isArray(level)
+        || typeof level.effort !== 'string' || !level.effort) fail();
+    }
   }
-  const parsed = JSON.parse(text);
-  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.models)
-    || parsed.models.length > REFRESH_MAX_MODELS) {
-    throw new Error('refresh_output_invalid');
+  if (m.service_tiers !== undefined) {
+    if (!Array.isArray(m.service_tiers)) fail();
+    for (const tier of m.service_tiers) {
+      if (!tier || typeof tier !== 'object' || Array.isArray(tier)
+        || typeof tier.id !== 'string' || typeof tier.name !== 'string') fail();
+    }
   }
+  if (m.additional_speed_tiers !== undefined) {
+    if (!Array.isArray(m.additional_speed_tiers)
+      || !m.additional_speed_tiers.every((x) => typeof x === 'string')) fail();
+  }
+  seen.add(m.slug);
+}
+
+function validateGeneralRefreshRows(parsed) {
   const map = new Map();
   for (const model of parsed.models) {
     if (!model || typeof model !== 'object' || Array.isArray(model)) throw new Error('refresh_output_invalid');
@@ -881,6 +1059,41 @@ function parseRefreshedModels(text) {
   }
   if (map.size === 0) throw new Error('refresh_output_empty');
   return map;
+}
+
+function parseRefreshedModels(text) {
+  if (Buffer.byteLength(text, 'utf8') > (CONFIG.codexRefresh?.maxBytes ?? REFRESH_DEFAULTS.maxBytes)) {
+    throw new Error('refresh_output_too_large');
+  }
+  const parsed = JSON.parse(text);
+  const mode = refreshValidationMode();
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.models)) {
+    throw new Error('refresh_output_invalid');
+  }
+  if (mode === 'general') {
+    if (parsed.models.length > REFRESH_MAX_MODELS) throw new Error('refresh_output_invalid');
+    const general = validateGeneralRefreshRows(parsed);
+    return { general, equivalence: null };
+  }
+  if (parsed.models.length < 1 || parsed.models.length > 2000) {
+    throw new Error('refresh_output_invalid');
+  }
+  const equivalence = new Map();
+  const seen = new Set();
+  for (const model of parsed.models) {
+    validateEquivRefreshedModel(model, seen);
+    equivalence.set(model.slug, model);
+  }
+  if (mode === 'mixed') {
+    // Mixed routes (some equivalenceMode true, some false) share one refresh
+    // batch: require the batch to pass BOTH contracts (stricter intersection).
+    // The returned general-normalized Map is kept for general routes; the
+    // original unmutated rows are kept for equivalence routes. Exact and
+    // borrowed lookups select the contract table before gap-filling.
+    const general = validateGeneralRefreshRows(structuredClone(parsed));
+    return { general, equivalence };
+  }
+  return { general: null, equivalence };
 }
 
 const REFRESH = {
@@ -1179,9 +1392,14 @@ function parseIdList(payload) {
 
 // allowIds and the route filter are applied before the maxModels cap, so
 // disallowed or filtered rows never consume the visible quota.
-function extractIds(payload, allowIds = null, filter = null) {
+function extractIds(payload, allowIds = null, filter = null, limitBeforeFilter = false) {
   const ids = parseIdList(payload);
   if (!ids) return null;
+  if (limitBeforeFilter) {
+    const capped = ids.slice(0, CONFIG.limits.maxModels);
+    const allowed = allowIds ? capped.filter((id) => allowIds.includes(id)) : capped;
+    return filterModelIds(allowed, filter);
+  }
   const allowed = allowIds ? ids.filter((id) => allowIds.includes(id)) : ids;
   const visible = filterModelIds(allowed, filter);
   return visible.slice(0, CONFIG.limits.maxModels);
@@ -1191,15 +1409,17 @@ function extractIds(payload, allowIds = null, filter = null) {
 // the caller Bearer and the request deadline, and can only gap-fill reasoning
 // levels for slugs the primary list already admitted. Any failure degrades to
 // an empty map; the primary list, order and status code are unaffected.
-function parseNativeEfforts(payload) {
+function parseNativeEfforts(payload, equivalenceMode = false) {
   let parsed;
   try {
     parsed = JSON.parse(payload);
   } catch {
     return new Map();
   }
+  // Equivalence mode keeps the native body bounded only by maxBodyBytes and the
+  // shared deadline (like the local reference), without a separate row cap.
   if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.models)
-    || parsed.models.length > NATIVE_MODELS_MAX) {
+    || (!equivalenceMode && parsed.models.length > NATIVE_MODELS_MAX)) {
     return new Map();
   }
   const bySlug = new Map();
@@ -1208,18 +1428,20 @@ function parseNativeEfforts(payload) {
     // Exact slug match, no trimming: a padded slug must never resolve to a
     // different primary id.
     const slug = typeof entry.slug === 'string' ? entry.slug : '';
-    if (!ID_RE.test(slug) || bySlug.has(slug)) continue;
+    if (!ID_RE.test(slug) || (!equivalenceMode && bySlug.has(slug))) continue;
     const rawLevels = entry.supported_reasoning_levels;
     if (!Array.isArray(rawLevels) || rawLevels.length === 0 || rawLevels.length > NATIVE_LEVELS_MAX) continue;
     const seen = new Set();
     const levels = [];
     for (const level of rawLevels) {
       if (!level || typeof level !== 'object' || Array.isArray(level)) continue;
-      const effort = typeof level.effort === 'string' ? level.effort.trim() : '';
+      const effort = typeof level.effort === 'string'
+        ? (equivalenceMode ? level.effort : level.effort.trim())
+        : '';
       if (!REASONING_EFFORTS.has(effort) || seen.has(effort)) continue;
       seen.add(effort);
       const rawDescription = typeof level.description === 'string' ? level.description.trim() : '';
-      levels.push({ effort, description: rawDescription || effort });
+      levels.push({ effort, description: equivalenceMode ? effort : (rawDescription || effort) });
     }
     if (levels.length === 0) continue;
     const rawDefault = typeof entry.default_reasoning_level === 'string'
@@ -1233,13 +1455,21 @@ function parseNativeEfforts(payload) {
   return bySlug;
 }
 
-function startNativeCatalog(route, token, deadline) {
+function startNativeCatalog(route, token, deadline, clientVersion = null) {
+  const dynamicVersion = route.nativeCatalog.clientVersionFromQuery === true;
+  if (dynamicVersion && !clientVersion) return null;
   const controller = new AbortController();
   const promise = (async () => {
     try {
       const left = deadline - Date.now();
       if (left <= 0) return new Map();
-      const response = await fetch(route.nativeCatalog.url, {
+      let targetUrl = route.nativeCatalog.url;
+      if (dynamicVersion) {
+        const u = new URL(route.nativeCatalog.url);
+        u.searchParams.set('client_version', clientVersion);
+        targetUrl = u.toString();
+      }
+      const response = await fetch(targetUrl, {
         method: 'GET',
         headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
         redirect: 'error',
@@ -1252,7 +1482,7 @@ function startNativeCatalog(route, token, deadline) {
         } catch {}
         return new Map();
       }
-      return parseNativeEfforts(await readLimited(response, CONFIG.limits.maxBodyBytes));
+      return parseNativeEfforts(await readLimited(response, CONFIG.limits.maxBodyBytes), route.equivalenceMode);
     } catch {
       return new Map();
     }
@@ -1332,11 +1562,23 @@ function startSupplement(route, token, deadline) {
 maybeRefreshCodex();
 
 const server = http.createServer(async (req, res) => {
-  const path = typeof req.url === 'string' ? req.url.split('?')[0] : '';
+  const rawUrl = typeof req.url === 'string' ? req.url : '';
+  const path = rawUrl.split('?')[0];
   const route = CONFIG.routes.get(path);
   if (!route) {
     send(res, 404, { error: 'not_found' });
     return log(404, 0);
+  }
+  let clientVersion = null;
+  if (route.queryMode === 'client_version') {
+    const qi = rawUrl.indexOf('?');
+    const q = qi < 0 ? '' : rawUrl.slice(qi + 1);
+    const qm = qi < 0 ? null : CLIENT_VERSION_QUERY_RE.exec(q);
+    if (rawUrl.length > 256 || rawUrl[0] !== '/' || (q !== '' && !qm)) {
+      send(res, 404, { error: 'not_found' });
+      return log(404, 0, null, route);
+    }
+    clientVersion = qm ? qm[1] : null;
   }
   if (req.method !== 'GET') {
     send(res, 405, { error: 'method_not_allowed' });
@@ -1360,7 +1602,7 @@ const server = http.createServer(async (req, res) => {
   // an outbound call.
   const metadata = route.metadata ? startMetadata(route.metadata, deadline) : null;
   const supplement = route.supplement ? startSupplement(route, token, deadline) : null;
-  const nativeCatalog = route.nativeCatalog ? startNativeCatalog(route, token, deadline) : null;
+  const nativeCatalog = route.nativeCatalog ? startNativeCatalog(route, token, deadline, clientVersion) : null;
   // A failed primary needs no optional hops: drop them instead of waiting.
   const abandonOptional = () => {
     nativeCatalog?.abort();
@@ -1399,7 +1641,7 @@ const server = http.createServer(async (req, res) => {
     return log(502, 0, null, route);
   }
   const filterActive = route.modelFilter.excludeClaude || route.modelFilter.excludeEmbedding;
-  const ids = extractIds(payload, null, route.modelFilter);
+  const ids = extractIds(payload, null, route.modelFilter, route.equivalenceMode);
   if (!ids) {
     abandonOptional();
     send(res, 502, { error: 'upstream_invalid' });
