@@ -164,11 +164,11 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
 
   originalAgent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${bodies.implement}\n`;
   info = await collectSessionInfo(base, "agent_1", context(root));
-  assert.equal(info.prompt.roleMatch, "trimmed");
-  assert.equal(info.prompt.roleMatchSource, "wrapped");
+  assert.equal(info.prompt.roleMatch, "mismatch");
+  assert.equal(info.prompt.roleMatchSource, "none");
   assert.equal(info.prompt.ok, true);
   assert.equal(info.prompt.profile?.match, "exact");
-  assert.match(info.prompt.note, /匹配（仅首尾空白不同，内部字节未改变）/);
+  assert.match(info.prompt.note, /不一致/);
   assert.equal(info.prompt.note.includes("基本"), false);
 
   originalAgent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${bodies.implement.replace("正文", "被改过")}`;
@@ -213,14 +213,14 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   assert.equal(sessionInfoSchema.safeParse(info).success, true);
   originalAgent.persistence = savedPersistence;
 
-  // 声明检测副本先去前导空白；全文仍保持原内容，仅判为 trimmed。
+  // 声明检测可识别角色，未登记的前导空白仍拒绝。
   originalAgent.persistence.metadata.systemPrompt = `\n  \n受管会话角色：任务执行。\n\n${bodies.implement}`;
   info = await collectSessionInfo(base, "agent_1", context(root));
   assert.equal(info.prompt.roleName, "任务执行");
   assert.equal(info.prompt.declaredRole, "任务执行");
-  assert.equal(info.prompt.roleMatch, "trimmed");
+  assert.equal(info.prompt.roleMatch, "mismatch");
   assert.equal(info.prompt.sourceForm, "wrapped");
-  assert.equal(info.prompt.roleMatchSource, "wrapped");
+  assert.equal(info.prompt.roleMatchSource, "none");
   assert.equal(info.prompt.profile?.match, "exact", "Profile 始终按声明包装比较，不受会话前导空白影响");
 
   // bare exact / trimmed（纯角色正文，无声明；不依赖 SDK 来源，declaredRole 必须为空）
@@ -234,10 +234,10 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
 
   originalAgent.persistence.metadata.systemPrompt = bodies.implement + "\n";
   info = await collectSessionInfo(base, "agent_1", context(root));
-  assert.equal(info.prompt.roleMatch, "trimmed");
+  assert.equal(info.prompt.roleMatch, "mismatch");
   assert.equal(info.prompt.sourceForm, "bare");
   assert.equal(info.prompt.declaredRole, null);
-  assert.match(info.prompt.note, /匹配（仅首尾空白不同，纯角色正文，未写入声明，内部字节未改变）/);
+  assert.match(info.prompt.note, /不一致/);
   assert.equal(info.prompt.note.includes("基本"), false);
 
   // 纯角色正文被截断或改动时不得按 trim 匹配放过（无声明且不匹配时按既有口径归为未找到）。
@@ -247,13 +247,13 @@ test("SI-04 角色六态：wrapped/bare 的 exact、trimmed、mismatch、missing
   assert.equal(info.prompt.sourceForm, "unknown");
   assert.equal(info.prompt.note, "未找到受管角色匹配（可能是普通会话）。");
 
-  // 纯正文带前导空白：仍按纯正文匹配，不产生声明角色。
+  // 纯正文前导空白不匹配，不产生声明角色。
   originalAgent.persistence.metadata.systemPrompt = "\n  " + bodies.implement;
   info = await collectSessionInfo(base, "agent_1", context(root));
   assert.equal(info.prompt.roleName, "任务执行");
   assert.equal(info.prompt.declaredRole, null);
   assert.equal(info.prompt.sourceForm, "bare");
-  assert.equal(info.prompt.roleMatch, "trimmed");
+  assert.equal(info.prompt.roleMatch, "mismatch");
 
   // no managed declaration, no bare match: ordinary session, still successful
   originalAgent.persistence.metadata.systemPrompt = "普通会话提示词";
@@ -366,17 +366,17 @@ test("SI-04 Profile 只按实际 provider 网关与精确 Profile ID 匹配；�
   info = await make([{ id: "cchp-review", name: "独立审查", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: BODY }]);
   assert.equal(info.prompt.profile, null);
 
-  // 仅首尾空白差异的 Profile 保留 trimmed 技术状态，不改变内部字节；会话在 Profile 之外仍按自身来源判定。
+  // Profile 与会话独立核验。
   agent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${BODY}`;
   info = await make([{ id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: ` 受管会话角色：任务执行。\n\n${BODY}\n` }]);
   assert.equal(info.prompt.roleMatch, "exact");
-  assert.equal(info.prompt.profile?.match, "trimmed");
+  assert.equal(info.prompt.profile?.match, "mismatch");
   assert.equal(info.prompt.profile?.systemPromptLength, ` 受管会话角色：任务执行。\n\n${BODY}\n`.length);
 
-  // 反向混合态：会话 trimmed，但 Profile 正文不一致，仍保留 Profile mismatch。
+  // 两者均不匹配。
   agent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${BODY}\n`;
   info = await make([{ id: "cchp-implement", name: "任务执行", provider: "codex-cchp", model: "m", modeId: "full-access", systemPrompt: "different" }]);
-  assert.equal(info.prompt.roleMatch, "trimmed");
+  assert.equal(info.prompt.roleMatch, "mismatch");
   assert.equal(info.prompt.profile?.match, "mismatch");
 });
 
@@ -956,11 +956,11 @@ test("历史版本判定只认受信共享配置里已确认部署过的原文�
   assert.equal(info.prompt.roleMatch, "older");
   assert.equal(info.prompt.roleMatchSource, "history");
 
-  // 当前 trimmed 仍然是正常成功匹配，不会被历史误判为较旧。
+  // 当前未登记的多余换行不匹配，也不是历史版本。
   agent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${current}\n`;
   info = await collectSessionInfo(base, "agent_1", context(root, { deployedRoleHistory: { implement: old } }));
-  assert.equal(info.prompt.roleMatch, "trimmed");
-  assert.equal(info.prompt.roleMatchSource, "wrapped");
+  assert.equal(info.prompt.roleMatch, "mismatch");
+  assert.equal(info.prompt.roleMatchSource, "none");
 
   // 当前部署与历史意外相同（或当前 were exact）仍优先当前 exact。
   agent.persistence.metadata.systemPrompt = `受管会话角色：任务执行。\n\n${current}`;

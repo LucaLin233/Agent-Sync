@@ -339,13 +339,20 @@ function readRoleSources(checkout: string): {
 }
 
 /** 与会话信息共用当前检出。新工作区只接受完整 Profile，历史版本仅供查看。 */
+function matchProfile(actual: string, source: RoleSource): "exact" | "trimmed" | "mismatch" {
+  if (actual === source.wrapper) return "exact";
+  // Only the dispatch source carries the SOUL line ending.
+  return source.key === "dispatch" && /[^\s]\n$/u.test(source.body) &&
+    actual === source.wrapper.slice(0, -1) ? "trimmed" : "mismatch";
+}
+
 export function inspectWorkspaceProfile(checkout: string, prompt?: string): {
   status: "matched" | "missing" | "mismatch" | "unavailable";
   role?: RoleKey;
 } {
   if (!prompt?.trim()) return { status: "missing" };
   const { sources, missing } = readRoleSources(checkout);
-  const source = sources.find(({ wrapper, body }) => body.trim() && wrapper.trim() === prompt.trim());
+  const source = sources.find(item => item.body.trim() && matchProfile(prompt, item) !== "mismatch");
   if (source) return { status: "matched", role: source.key };
   if (missing.length || sources.some(({ body }) => !body.trim())) return { status: "unavailable" };
   return { status: "mismatch" };
@@ -561,7 +568,7 @@ export async function collectSessionInfo(
       return;
     }
     // 保存的受管 Profile 始终按声明包装全文比较；持久化会话才允许正式 SDK 纯角色正文。
-    const profileResult = comparePrompt(profile.prompt, source.wrapper);
+    const profileResult = matchProfile(profile.prompt, source);
     profileMatch = {
       id: profile.id,
       name: profile.name,
@@ -631,7 +638,7 @@ export async function collectSessionInfo(
     } else {
       sourceFile = source.file;
       sourceLength = source.body.length;
-      roleMatch = comparePrompt(persistedPrompt, source.wrapper);
+      roleMatch = matchProfile(persistedPrompt, source);
       roleMatchSource = roleMatch === "exact" || roleMatch === "trimmed" ? "wrapped" : "none";
       compareProfile(source);
       if (roleMatch === "mismatch") {
@@ -644,7 +651,7 @@ export async function collectSessionInfo(
       promptNote = roleMatch === "exact"
         ? "保存的角色提示词与当前部署逐字节一致。"
         : roleMatch === "trimmed"
-          ? "保存的角色提示词与当前部署匹配（仅首尾空白不同，内部字节未改变）。"
+          ? "保存的总控提示词仅省略已登记的一个末尾 LF。"
           : roleMatch === "older"
             ? "保存的角色提示词与已确认部署的历史版本一致，当前部署已更新。"
             : "保存的角色提示词与当前部署不一致。";
@@ -682,13 +689,13 @@ export async function collectSessionInfo(
       roleName = source.name;
       sourceFile = source.file;
       sourceLength = source.body.length;
-      roleMatch = exact.length === 1 ? "exact" : "trimmed";
+      roleMatch = exact.length === 1 ? "exact" : "mismatch";
       sourceForm = "bare";
-      roleMatchSource = "bare";
+      roleMatchSource = roleMatch === "exact" ? "bare" : "none";
       compareProfile(source);
       promptNote = roleMatch === "exact"
         ? "保存的角色提示词与当前部署逐字节一致（纯角色正文，未写入声明）。"
-        : "保存的角色提示词与当前部署匹配（仅首尾空白不同，纯角色正文，未写入声明，内部字节未改变）。";
+        : "纯角色正文首尾空白与部署原文不一致。";
     } else if (sourceRead.missing.length > 0) {
       // 部分角色源缺失时不能把无匹配直接当普通会话。
       promptOk = false;

@@ -17,9 +17,9 @@ Paseo 的 Dim 入口按宿主规则操作。安装时分核各 provider 的私�
 
 先按 `luca-core` 核分工、授权与独审资格，完整读 `references/runtime-paseo.md`〔分支 paseo-startup〕及 同文件〔分支 paseo-evidence〕。仅总控调度派发，子会话不转派。用目标 daemon 可核的真实父子关系确认来源。权限与指令来源无法核实就停派。审批按该 daemon 原请求处理，不采信转述。跨宿主逐项核 serverId 支持，不用本机结果代替。
 
-1. 按父活线程 provider 确定网关与 Profile ID 前缀。codex-、claude- 后的网关作前缀。dim-cchp、dim-cch 分别用 cchp、cch 网关，前缀为完整 provider，默认只派给同一 provider。按前缀加连字符与 dispatch、implement 或 review 在 list_profiles 唯一匹配 ID。显示名分别用总控调度、任务执行、独立审查。核 list_providers 父子均启用可用，同网关，跨网关仅限用户明确指定且材料与接收范围均获准。不得按显示名或 notes 兜底。
+1. 按父活线程 provider 确定网关与 Profile ID 前缀。codex-、claude- 后的网关作前缀。dim-cchp、dim-cch 分别用 cchp、cch 网关，前缀为完整 provider，默认只派给同一 provider。按前缀加连字符与 dispatch、implement 或 review 在 list_profiles 唯一匹配 ID。声明使用总控调度、任务执行、独立审查四字名。显示名可带网关或 Dim 后缀，仅供展示。核 list_providers 父子均启用可用，同网关，跨网关仅限用户明确指定且材料与接收范围均获准。不得按显示名或 notes 兜底。
 2. 按实际目录、默认值和继承核目标模型、思考档、模式、沙箱、审批和选项。跨 provider 显式传已核默认模式，官方无模式才省略。无法核清或权限扩大就停。Claude 角色另读 `references/runtime-claude.md`〔分支 claude-install〕及其运行端前置。核授权工作区与版本，候选保持唯一写者。定位或创建工作区读 `references/runtime-paseo.md`〔分支 paseo-workspace〕，预计大上下文读 `references/runtime-paseo.md`〔分支 paseo-long〕。
-3. 优先 create_agent，显式 workspaceId，要求开工核报 cwd。按现场定义映射并原样传递 Profile 各字段值，featureValues 合并 options 后同键以后者为准，映射 settings.features，空对象保留。settings.systemPrompt 从精确 Profile 或已核渲染值完整传入，不手抄。仅在已证 trim 边界按其口径比对。截断重取，仍缺或冲突停派。initialPrompt 只放任务。SDK 选择、创建、验收或恢复另读 `references/runtime-paseo.md`〔分支 paseo-sdk〕。
+3. 优先 create_agent，显式 workspaceId，要求开工核报 cwd。按现场定义映射并原样传递 Profile 各字段值，featureValues 合并 options 后同键以后者为准，映射 settings.features，空对象保留。settings.systemPrompt 从精确 Profile 或已核渲染值完整传入，不手抄。仅接受对应通道已登记且实证的字节差异，不通用裁边。截断重取，仍缺或冲突停派。initialPrompt 只放任务。SDK 选择、创建、验收或恢复另读 `references/runtime-paseo.md`〔分支 paseo-sdk〕。
 4. 普通派发 detached=false，保持订阅。拟同步等待先读 `references/runtime-paseo.md`〔分支 paseo-wait〕。异步按回执核订阅，缺则 subscribe_agent。通知可能排队或因主动回报被抑制，按 guidance 继续独立工作或在后续轮接续，不轮询；跨父轮按已加载的 `luca-core/references/review.md`〔分支 delegation-lead〕及 同文件〔分支 supervision〕约定首检、复查与降级。需安排检查读 `references/runtime-paseo.md`〔分支 paseo-heartbeat〕。追问、断流或投递不明读 `references/runtime-paseo.md`〔分支 paseo-follow〕。
 5. 验收核原 agent、轮次、工作区、实际 provider/model、模式、指令来源及交付。独审另证有效指令与任务绑定同一线程，来源不足不采纳。
 <!-- END paseo-dispatch -->
@@ -39,7 +39,7 @@ Paseo 的 Dim 入口按宿主规则操作。安装时分核各 provider 的私�
 <!-- BEGIN paseo-sdk -->
 ## SDK 角色入口与验收
 
-合读派发、启动与取证分支。需稳定幂等键、避免长文转写或补强身份证据时，先核目标官方 SDK 能力。可信进程核工作区 ID 后用 client.workspaces.ref(workspaceId).agents.create 传真实 parent 和 Profile 的 config.provider、模型、modeId、thinkingOptionId、options。config.systemPrompt 程序直传完整 Profile 或正式受管原文，按相应形态验全文。只用一次 prompt 投递任务，异步核原生订阅。SDK 会话开工重读部署原文与 `luca-core`。
+合读派发、启动与取证分支。需稳定幂等键、避免长文转写或补强身份证据时，先核目标官方 SDK 能力。可信进程核工作区 ID 后用 client.workspaces.ref(workspaceId).agents.create 传真实 parent 和 Profile 的 config.provider、模型、modeId、thinkingOptionId、options。config.systemPrompt 程序直传完整 Profile 或正式受管原文，按相应形态验全文。只用一次 prompt 投递任务，异步核原生订阅。SDK 会话开工重读部署原文与 `luca-core`。身份建立阶段单独记录对应角色原文回读并计入成本，核来源、版本、完整字节和实际注入。身份未核不得执行任务，任务规则仍从 `luca-core` 开始。
 
 Codex 核原线程官方回执、线程 ID 与含附加文本的完整有效指令摘要，Claude 与 Dim 取等效证据，绑定同一任务。文件哈希、标签和自述不足。缺证不正式采纳。
 <!-- END paseo-sdk -->

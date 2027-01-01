@@ -193,7 +193,7 @@ CRLF 分行。先发密码，核 welcome JSON 的 result 为 Welcome to Surge CL
 <!-- BEGIN platform-compatibility -->
 ## 平台与协议门槛
 
-官方 Mac 6.11.0 build 12680 起资料，2026-11-14 按 6.12.0 build 12810 复核。仅此表用于 Controller 门槛。授权认证满足后，在线核验先跑 surge-cli --raw version，分核 App、Core、平台和 Protocol。所需协议未知或不足即停，不从发行版反推。离线帮助不连实例。
+官方 Mac 6.11.0 build 12680 起资料，2026-11-14 按 6.12.0 build 12810 复核。仅此表用于 Controller 门槛。仅使用 Controller 时，授权认证满足后在线核验先跑 surge-cli --raw version，分核 App、Core、平台和 Protocol。所需协议未知或不足即停，不从发行版反推。离线帮助不连实例。
 
 | 能力 | 最低 Controller Protocol | 平台 |
 |---|---|---|
