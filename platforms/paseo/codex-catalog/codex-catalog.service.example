@@ -1,0 +1,25 @@
+[Unit]
+Description=Codex model catalog server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=codex-catalog
+Group=codex-catalog
+WorkingDirectory=/etc/codex-catalog
+# Requires dedicated user codex-catalog; /etc/codex-catalog and its config and
+# /opt/codex-catalog (including deployment-policy.mjs) must be readable by and
+# NOT writable by codex-catalog. catalog-server.mjs writes nothing to disk.
+# Uses --config (or CATALOG_CONFIG); ignores CATALOG_PORT/BASE_CATALOG.
+ExecStart=/usr/bin/node /opt/codex-catalog/catalog-server.mjs --config /etc/codex-catalog/catalog.json
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

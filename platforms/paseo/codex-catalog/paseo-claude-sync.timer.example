@@ -1,0 +1,12 @@
+[Unit]
+Description=Paseo Claude model menu sync every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=15s
+Persistent=false
+Unit=paseo-claude-sync.service
+
+[Install]
+WantedBy=timers.target

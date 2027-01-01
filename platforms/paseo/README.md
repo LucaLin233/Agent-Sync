@@ -10,9 +10,13 @@
 
 ## 目录适配器
 
-[`codex-catalog/`](codex-catalog/README.md) 提供仅监听回环的 Codex 目录适配器。各路由可单独配置思考档、速度档、原生目录补缺、模型过滤和同系列低版本模板继承。Codex CLI 自动刷新和 Claude 远端同步默认关闭，启用时必须在安装副本的 `deployment-policy.mjs` 中分别登记受信 CLI 绝对路径和完整 HTTPS 地址。配置必须与清单精确匹配。
+[`codex-catalog/`](codex-catalog/README.md) 提供仅监听回环的 Codex 目录适配器。各路由可单独配置思考档、速度档、原生目录补缺、模型过滤和同系列低版本模板继承；可选开启 `queryMode: "client_version"`（严格校验调用方查询后才转发该单个值给原生补缺）与 `modelRules`（正则家族档位/速度规则），以及默认关闭的 `equivalenceMode` 等价对齐。Codex CLI 自动刷新和文件式 Claude 远端拉取默认关闭，启用时必须在安装副本的 `deployment-policy.mjs` 中分别登记受信 CLI 绝对路径和完整 HTTPS 地址（`TRUSTED_CLAUDE_SYNC_URLS`），配置必须与清单精确匹配。
 
-`claude-models-preview.mjs` 提供只读离线预览。`claude-models-sync.mjs` 可定时运行，默认预览，显式 `--apply` 才追加模型。同步会保留未知字段和偏好，提供漂移检测、排他锁、原子写与备份恢复。仅支持无凭据配置。离线快照和恢复可使用默认的空清单。
+`codex-catalog/` 内三个 Claude 模型工具边界不同，互不替代：
+
+- `claude-models-preview.mjs`：只读离线预览本地快照，不访问网络、不写文件、不接触 daemon。
+- `claude-models-sync.mjs`：可定时运行的**本地配置文件写入**同步。默认预览，显式 `--apply` 才原子写文件；远端拉取只走 `deployment-policy.mjs` 的静态 `TRUSTED_CLAUDE_SYNC_URLS` 白名单（无凭据请求），不读网关密钥、不连接或修改运行中的 daemon；保留已有行和未知字段、从不删除已下架模型；提供漂移检测、排他锁与备份，回滚用该工具自己的 `--restore`（离线快照和恢复可使用默认的空清单）。
+- `claude-daemon-sync.mjs`：可选的 **daemon RPC 精确同步**（配套 `exec-whitelist.py` 与 `paseo-claude-sync` timer/service 示例）。默认预览，只有 `apply` 严格为布尔 `true`（CLI `--apply`）才经官方 Paseo client 的 `getDaemonConfig`/`patchDaemonConfig` 修改运行中 daemon 的 `providers.<id>.models`。它不使用 `TRUSTED_CLAUDE_SYNC_URLS`：上游来源为配置内固定 HTTPS origin 或 `baseUrlEnv` 加可选 `originSha256` 固定摘要（并防 origin 碰撞），Bearer 密钥从指定环境变量经白名单包装器注入；上游返回完整响应（`has_more` 为布尔 `false`、非空且有 Claude 模型）时才精确同步并下架已移除 ID，单路缺密钥/部分/失败只保留该路旧行并记入顶层 `degraded`，另一路照常。它校验 pid 文件与 owner socket 属主、`serverId`、配置漂移、写后回读与基于内核 `flock` 的跨进程互斥锁（不删除/替换锁文件，进程退出由内核释放）；写后确认异常时按 `patch_failed`/`readback_failed`/`write_unverified` 报告并以退出码 1 结束，恢复靠预览核实和重跑幂等收敛（或事先备份 models 后经官方 RPC 恢复），**不能**用文件工具的 `--restore`。详见 [`codex-catalog/README.md`](codex-catalog/README.md)。
 
 ## 固定来源
 

@@ -1,0 +1,22 @@
+{
+  "pidFile": "/var/lib/paseo/paseo.pid",
+  "lockFile": "/var/lib/paseo-claude-sync/sync.lock",
+  "clientModule": "/opt/paseo-client/node_modules/@getpaseo/client/dist/node/index.js",
+  "clientId": "claude-daemon-sync",
+  "expectedUid": 0,
+  "staleLockMs": 240000,
+  "fetchTimeoutMs": 8000,
+  "providers": [
+    {
+      "provider": "claude-cchp",
+      "baseUrlEnv": "CCHP_BASE_URL",
+      "apiKeyEnv": "CCHP_LLM_KEY",
+      "originSha256": "0bbb359c51547a3bd7b5c7d4c3e256d7c5a908130a7161f56d7899d30ff652ae"
+    },
+    {
+      "provider": "claude-cch",
+      "origin": "https://secondary-gateway.example.invalid",
+      "apiKeyEnv": "CCH_LLM_KEY"
+    }
+  ]
+}

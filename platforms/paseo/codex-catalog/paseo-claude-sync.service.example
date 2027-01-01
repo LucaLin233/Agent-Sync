@@ -1,0 +1,20 @@
+[Unit]
+Description=Paseo Claude model menu sync (two gateways, daemon RPC)
+After=network-online.target paseo.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/paseo-claude-sync
+Environment=HOME=/root
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# Install claude-daemon-sync.mjs and exec-whitelist.py together in
+# /opt/paseo-claude-sync, create root-only /var/lib/paseo-claude-sync (0700) for
+# lockFile, and create /etc/paseo-claude-sync/sync.json (root-only 0600, 0640 ok).
+# fetchTimeoutMs is at most 15000 (example 8000) and routes fetch in parallel,
+# leaving budget inside TimeoutStartSec=30 for RPC, readback and lock release.
+# Omit --apply for preview-only runs. No secret is placed in argv.
+ExecStart=/usr/bin/zsh -lc 'exec /usr/bin/python3 -IBS /opt/paseo-claude-sync/exec-whitelist.py sync --config /etc/paseo-claude-sync/sync.json --apply'
+TimeoutStartSec=30
+Nice=10
