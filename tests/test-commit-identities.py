@@ -51,6 +51,15 @@ FAMILY_DECLS = (
     ('GPT', r'GPT(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|gpt-[a-z0-9][a-z0-9.-]*', 'noreply@openai.com'),
     ('DeepSeek', r'DeepSeek(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|deepseek-[a-z0-9][a-z0-9.-]*',
      'noreply@deepseek.com'),
+    ('Kimi', 'Kimi(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|kimi-[a-z0-9]+(?:[.-][a-z0-9]+)*', 'noreply@moonshot.ai'),
+    ('Gemini', 'Gemini(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|gemini-[a-z0-9]+(?:[.-][a-z0-9]+)*', 'noreply@google.com'),
+    ('Qwen', 'Qwen(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|qwen(?:[0-9]+(?:[.][0-9]+)*)?-[a-z0-9]+(?:[.-][a-z0-9]+)*', 'noreply@qwen.ai'),
+    ('GLM', 'GLM(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|glm-[a-z0-9]+(?:[.-][a-z0-9]+)*', 'noreply@z.ai'),
+    ('MiniMax', 'MiniMax(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|minimax-[a-z0-9]+(?:[.-][a-z0-9]+)*', 'noreply@minimax.io'),
+    ('Grok', 'Grok(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|grok-[a-z0-9]+(?:[.-][a-z0-9]+)*', 'noreply@x.ai'),
+    ('Mistral', 'Mistral(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|mistral-[a-z0-9]+(?:[.-][a-z0-9]+)*', 'noreply@mistral.ai'),
+    ('Llama', 'Llama(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|llama-[a-z0-9]+(?:[.-][a-z0-9]+)*', 'noreply@meta.com'),
+    ('Doubao', 'Doubao(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|doubao-[a-z0-9]+(?:[.-][a-z0-9]+)*', 'noreply@volcengine.com'),
 )
 
 
@@ -310,6 +319,15 @@ FAMILIES = (
     ('gpt-6.3-astra', 'noreply@openai.com'),
     ('DeepSeek V4 0.1', 'noreply@deepseek.com'),
     ('deepseek-flash', 'noreply@deepseek.com'),
+    ('kimi-k3.2-flash', 'noreply@moonshot.ai'),
+    ('gemini-2.5-pro', 'noreply@google.com'),
+    ('qwen3.5-coder', 'noreply@qwen.ai'),
+    ('glm-4.5', 'noreply@z.ai'),
+    ('minimax-m2', 'noreply@minimax.io'),
+    ('grok-4', 'noreply@x.ai'),
+    ('mistral-large', 'noreply@mistral.ai'),
+    ('llama-3.3', 'noreply@meta.com'),
+    ('doubao-seed-1.6', 'noreply@volcengine.com'),
 )
 
 
@@ -326,8 +344,27 @@ class FamilyTest(Base):
                           'subject\n\nCo-authored-by: %s <%s>\n' % pair, 0, ()))
         self.batch(cases)
 
+    def test_real_rules_bind_model_ids_to_one_family(self):
+        rules = T.read_rules(ROOT / T.DEFAULT_RULES)
+        for name, mail in FAMILIES:
+            with self.subTest(name=name):
+                self.assertTrue(T.admitted(rules, name.encode(), mail.encode()))
+                self.assertFalse(T.admitted(rules, name.encode(), b'other@example.invalid'))
+                for wrong in set(FAMILY_EMAILS.values()) - {mail}:
+                    self.assertFalse(T.admitted(rules, name.encode(), wrong.encode()))
+        for name, mail in [('kimi-k3.2-flash', 'noreply@google.com'),
+                           ('kimi-k3.2-flash ', 'noreply@moonshot.ai'),
+                           ('kimi--preview', 'noreply@moonshot.ai'),
+                           ('kimi-K3', 'noreply@moonshot.ai'),
+                           ('notkimi-k3', 'noreply@moonshot.ai'),
+                           ('qwen3-', 'noreply@qwen.ai'),
+                           ('qwen3..5-coder', 'noreply@qwen.ai'),
+                           ('unknown-1', 'noreply@google.com')]:
+            with self.subTest(reject=name):
+                self.assertFalse(T.admitted(rules, name.encode(), mail.encode()))
+
     def test_historical_branch_absorbs_capitalized_base_hyphen_lowercase(self):
-        # 规则草案明确列 DeepSeek-flash、GPT-6.3-astra 为“ID 大小写错误”，但四族声明里的
+        # 规则草案明确列 DeepSeek-flash、GPT-6.3-astra 为“ID 大小写错误”，但原有声明里的
         # 历史显示名分支（[ -] 分隔 + 混合大小写段）本就覆盖这类名称；以规则正文为准时二者
         # 经历史分支准入。真正被拒的大小写错误见下一用例（小写 ID 分支只收小写，历史分支须
         # 以原大写基名开头）。此用例仅固化规则正文的实际语义，不修改规则声明。
@@ -337,7 +374,7 @@ class FamilyTest(Base):
             with self.subTest(name=name):
                 self.batch([(name, (name, mail), FORGE, 'subject\n', 0, ())])
 
-    def test_names_outside_the_four_families_are_rejected(self):
+    def test_names_outside_registered_families_are_rejected(self):
         anthropic, openai, deepseek = 'noreply@anthropic.com', 'noreply@openai.com', 'noreply@deepseek.com'
         bad = (
             # 族内前缀/后缀额外字符与空后缀
@@ -627,20 +664,20 @@ class FamilyRulesTest(Base):
     run_rules = RulesTest.run_rules
 
     def test_missing_duplicate_or_malformed_families_fail_closed(self):
-        for base in ('Claude', 'Codex', 'GPT', 'DeepSeek'):
+        for base in FAMILY_EMAILS:
             with self.subTest(missing=base):
                 decl = family_decl(base)
                 self.assertIn(decl, rule_text())
                 self.verdict(self.run_rules(rule_text().replace(decl, '', 1)), 2, '缺少 ' + base)
-        for base in ('Claude', 'Codex', 'GPT', 'DeepSeek'):
+        for base in FAMILY_EMAILS:
             with self.subTest(dup=base):
                 decl = family_decl(base)
                 extra = '`%s Next(?:[ -]X)? <%s>`' % (base, FAMILY_DECLS[[n for n, _p, _m in FAMILY_DECLS].index(base)][2])
                 self.verdict(self.run_rules(rule_text().replace(decl, decl + '、' + extra, 1)),
                              2, '名称族重复')
-        self.verdict(self.run_rules(rule_text().replace('平台自动生成的合并提交保留平台身份。', '`Gemini(?:[ -]Next)? <noreply@example.invalid>`。\n\n平台自动生成的合并提交保留平台身份。', 1)),
+        self.verdict(self.run_rules(rule_text().replace('平台自动生成的合并提交保留平台身份。', '`UnknownVendor(?:[ -]Next)? <noreply@example.invalid>`。\n\n平台自动生成的合并提交保留平台身份。', 1)),
                      2, '未纳入')
-        for base in ('Claude', 'Codex', 'GPT', 'DeepSeek'):
+        for base in FAMILY_EMAILS:
             decl = family_decl(base)
             for badmail in ('noreply@example.invalid', 'noreply@openai.com'
                             if base not in ('Codex', 'GPT') else 'noreply@anthropic.com'):

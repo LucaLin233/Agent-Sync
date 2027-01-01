@@ -3,10 +3,10 @@
 （大小写敏感）等于规则文件〈Git 提交署名〉段登记的身份之一。
 
 - 身份只取自规则文件：整行标题 `## Git 提交署名` 下反引号内的完整声明 `Name <email>`。
-  人工/角色身份逐字节精确匹配；另四条受限名称族声明（名称位置为正则）按原始名称 ASCII 字节
-  区分大小写完整匹配，承接 Claude／Codex／GPT／DeepSeek 四族及各自固定公开邮箱，并兼容历史
+  人工/角色身份逐字节精确匹配；另有受限名称族声明（名称位置为正则）按原始名称 ASCII 字节
+  区分大小写完整匹配，按族配对固定署名邮箱，并兼容历史
   显示名与现役小写 model ID，不逐型号登记。
-  段、必需精确项或四族声明缺失/重复、邮箱非法、模式不可编译、非法同邮箱 → rc=2，不回退。
+  段、必需精确项或名称族声明缺失/重复、邮箱非法、模式不可编译、非法同邮箱 → rc=2，不回退。
 - 平台合并（≥2 父）与 squash（恰 1 父，仅 --allow-squash，供 push 到 main 使用）只在 committer
   为 `GitHub <noreply@github.com>` 且 web-flow 签名验证通过时跳过 author／committer 校验；
   Co-authored-by 仍逐条核对，squash 还须至少一条。验签只用随仓库的公钥与临时 GNUPGHOME，
@@ -33,10 +33,19 @@ DEFAULT_RULES = 'skills/luca-core/references/review.md'
 SECTION_TITLE = 'Git 提交署名'
 # 必需精确项（人工/角色及保留的旧身份）；AI 型号只走规则里的受限名称族，不在此硬编码。
 EXACT_NAMES = (b'LUNO', b'FORGE', b'LENS', b'LucaLin', b'LIN student')
-FAMILY_BASES = (b'Claude', b'Codex', b'GPT', b'DeepSeek')
 # 每族登记的固定公开邮箱；Codex/GPT 共用 OpenAI noreply，其余各族独立。
 FAMILY_EMAILS = {b'Claude': b'noreply@anthropic.com', b'Codex': b'noreply@openai.com',
-                 b'GPT': b'noreply@openai.com', b'DeepSeek': b'noreply@deepseek.com'}
+                 b'GPT': b'noreply@openai.com', b'DeepSeek': b'noreply@deepseek.com',
+                 b'Kimi': b'noreply@moonshot.ai',
+                 b'Gemini': b'noreply@google.com',
+                 b'Qwen': b'noreply@qwen.ai',
+                 b'GLM': b'noreply@z.ai',
+                 b'MiniMax': b'noreply@minimax.io',
+                 b'Grok': b'noreply@x.ai',
+                 b'Mistral': b'noreply@mistral.ai',
+                 b'Llama': b'noreply@meta.com',
+                 b'Doubao': b'noreply@volcengine.com'}
+FAMILY_BASES = tuple(FAMILY_EMAILS)
 IDENT_LINE = re.compile(rb'^(.*?) <([^<>]*)> (\d+) ([+-]\d{4})$')
 # 比 RFC 窄，拒绝方括号、空白等占位形态；域名可以无点（现役身份是不可路由的 `名@local`）。
 EMAIL = re.compile(

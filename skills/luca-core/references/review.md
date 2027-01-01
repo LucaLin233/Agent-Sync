@@ -99,6 +99,18 @@ MIT 精选改写，Copyright (c) 2026 OpenMinis，Copyright (c) 2026 Matt Pocock
 
 受限自动名称族声明为 `Claude(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|claude-[a-z0-9][a-z0-9.-]* <noreply@anthropic.com>`、`Codex(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|codex-[a-z0-9][a-z0-9.-]* <noreply@openai.com>`、`GPT(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|gpt-[a-z0-9][a-z0-9.-]* <noreply@openai.com>`、`DeepSeek(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|deepseek-[a-z0-9][a-z0-9.-]* <noreply@deepseek.com>`。
 
+以下新增名称族的邮箱只作本仓库署名标识，不代表厂商认证。
+
+- `Kimi(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|kimi-[a-z0-9]+(?:[.-][a-z0-9]+)* <noreply@moonshot.ai>`
+- `Gemini(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|gemini-[a-z0-9]+(?:[.-][a-z0-9]+)* <noreply@google.com>`
+- `Qwen(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|qwen(?:[0-9]+(?:[.][0-9]+)*)?-[a-z0-9]+(?:[.-][a-z0-9]+)* <noreply@qwen.ai>`
+- `GLM(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|glm-[a-z0-9]+(?:[.-][a-z0-9]+)* <noreply@z.ai>`
+- `MiniMax(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|minimax-[a-z0-9]+(?:[.-][a-z0-9]+)* <noreply@minimax.io>`
+- `Grok(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|grok-[a-z0-9]+(?:[.-][a-z0-9]+)* <noreply@x.ai>`
+- `Mistral(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|mistral-[a-z0-9]+(?:[.-][a-z0-9]+)* <noreply@mistral.ai>`
+- `Llama(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|llama-[a-z0-9]+(?:[.-][a-z0-9]+)* <noreply@meta.com>`
+- `Doubao(?:[ -][A-Za-z0-9]+(?:[ .-][A-Za-z0-9]+)*)?|doubao-[a-z0-9]+(?:[.-][a-z0-9]+)* <noreply@volcengine.com>`
+
 精确对逐字节匹配；名称族按原始名称 ASCII 字节区分大小写完整匹配，邮箱须与所属族逐字节一致，不裁剪、不按前缀或邮箱放行。
 
 普通提交末尾用 `Co-authored-by` 逐项列经运行元数据核实的实际参与模型 ID 与邮箱，按原始身份对去重；无法核实或不在准入范围就停。尾行块前逐项保留真实分工与模型 ID，含纯审查与代提交。不得用角色、别名或推测值，不倒填后续审查；机械检查不证明独立性或实际参与。规则仓库 squash 与推送前校验先完整加载 `luca-agent` 的同步流程。
