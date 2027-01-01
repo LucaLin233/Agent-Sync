@@ -129,6 +129,29 @@ enabled = false
 
 平时从同一已合并版本更新受管检出与需要变更的 Profile。角色正文变化时重新渲染对应 Profile，保存后按实际入口核生效。离线改配置须在授权窗口执行一次 `paseo reload`，已由在线入口生效则只按 `list_profiles` 回读。结果不明先核原请求和当前加载值，禁止靠再次重载验收。技能由各 provider 的原生目录发现，具体加载根与生效值按目标运行端核对。插件配置或代码变化按其安装来源更新，再重载同一运行 ID；分别回读 Profile、provider 原生技能发现和 MCP 装配。
 
+维护窗口内暂停受影响的新会话和派发。按本次部署清单固定同一 daemon、目标提交、全部受管 Profile 和各 provider 原生技能根，使用 tools/paseo-env-preflight.py convergence 做只读验收。由同一可信调用方按检查器请求重新获取 list_profiles，在内存中只传必要字段。仅旧版传播中或明确的瞬时读取失败按有界退避复查，不重复写入或重载。目标不全、身份或内容不符、超时或结果不明时保持暂停，核对当前与期望摘要及部署记录，按原恢复流程处理。确认目标版本全部一致后才进入已获准的新会话验收，行为验收通过后恢复派发。检查器不锁定 daemon，也不替代实际加载验证。
+
+```sh
+CHECKOUT="/path/to/managed-checkout"
+TARGET="<full-40-hex-target-commit>"
+SERVER_ID="<verified-server-id>"
+CODEX_SKILLS="/path/to/codex-skills-root"
+CLAUDE_SKILLS="/path/to/claude-skills-root"
+
+python3 -B tools/paseo-env-preflight.py convergence \
+  --checkout "$CHECKOUT" --target "$TARGET" --server-id "$SERVER_ID" \
+  --skills-root "codex=$CODEX_SKILLS" --skills-root "claude=$CLAUDE_SKILLS"
+```
+
+可选参数按需显式给出，不用空占位拼接：`--skills-root "dim-cch=/path"`、`--skills-root "dim-cchp=/path"`（现场启用 Dim 时）、`--prefix cchp`（可重复选择 Profile 组；省略为四组全选）、`--previous <完整旧提交SHA>`（仅显式旧版时）、`--timeout 30`、`--attempts 3`、`--backoff 0.5`。
+
+`--skills-root` 按实际调用方完整清单重复，须含 `codex` 与 `claude`，可另加 `dim-cch`、`dim-cchp`。同名重复、未知根名或缺少必需端是参数错误（`bad_args`，退出码 2）；不同根名指向同一实际路径是现场配置错误（`skills_roots_duplicate_path`，退出码 1）；根目录不存在为 `skills_root_missing`（退出码 1）。Profile 组与技能根清单相互独立，不按组推导根。
+
+受管角色正文按目标提交与 `--previous` 各自版本读取。总控的 `notes` 仅对 Dim 组按同版 `platforms/paseo/config.example.json` 的 `daemon.agentProfiles` 去 `dim-` 后按完整 ID 读取；非 Dim 组不要求该字段。任务执行与独立审查的 `notes` 取同版 `tools/sync-targets.json` 登记的 `description`。缺失、重复、旧值或错配均阻断，不输出正文。
+
+协议为每行一个 JSON 对象：检查器向 stdout 输出 `{"kind":"request","action":"list_profiles","serverId":…,"attempt":…}`，可信调用方每次收到请求后重新获取 `list_profiles`，在内存中只回送本轮 `{"serverId":…,"profiles":[{"id":…,"provider":…,"systemPrompt":…,"notes":…}]}`；禁止预送下一轮或附带多余输入（返回 `surplus_input`）。`transientError` 只接受 `daemon_busy`、`list_profiles_unavailable`、`read_failed`，其它值返回 `transient_error_unknown` 且不回显。退出码：`0` 目标一致，`1` 阻断（缺项、重复、provider 不符、内容不符、技能字节或链接不符、脏受管内容、未收敛或瞬时重试耗尽），`2` 参数不合法，`3` 硬超时（含无输入与半行不闭合）；单行上限 2 MiB。相同结果连续两次不重试；成功前后均复核 HEAD、受管内容与技能根，最后复核返回后再次判定预算，超时即按 `hard_timeout` 阻断，不放行。文件系统读写与遍历等阻塞不可抢占，返回后若已超预算仍判超时。专项：`sh tests/run-tests.sh case test-paseo-env-preflight.py`。
+
+
 #### 原生派发故障恢复
 
 原生派发不可用时，暂停受影响的派发。先核同一 daemon 的版本、`daemon.tools.groups.orchestration`、目标 provider 的启用与可用状态、`list_profiles` 的完整 Profile 和当前工具 schema；不足时再核 Profile 正文、模式与权限，按原会话 ID 和轮次查在途投递。状态未明不重派。不得退回 provider 自带子代理，也不得把 MCP 故障当成原生派发故障；MCP 故障只阻塞依赖该 MCP 的任务。由用户或已获授权的生产维护者在会话外用宿主官方 Paseo CLI 或设置恢复相关配置；缺授权时仅请求本次恢复授权或移交。
