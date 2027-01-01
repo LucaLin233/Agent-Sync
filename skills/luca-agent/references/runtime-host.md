@@ -2,9 +2,9 @@
 <!-- BEGIN host -->
 ## 宿主取值
 
-按获准配置与运行证据核用户、宿主、挂载、入口、依赖、实际 HOME，分核安装根、provider 家目录和技能发现根。仍依赖退役目录停切换。
+按获准配置和运行证据核用户、宿主、挂载、入口、依赖与 HOME。分核安装根、provider 家和技能根。依赖退役目录停切换。
 
-可信测试静态核清入口和依赖并核资源、权限与影响后可在合规原生环境执行。不可信代码须独立隔离，容器、root、最小环境均不证明隔离。禁借未授权服务、生产数据或 Docker socket。选址与重测试从 `luca-work` 入口加载。
+可信测试按核心测试准入核入口、依赖、权限、资源与影响后可原生执行。不可信代码须独立隔离。禁借未授权服务、生产数据或 Docker socket。选址与重测试从 `luca-work` 入口加载。
 
 临时秘密、安装或技能发现核验、远端工作目录、Surge 操作前完整读 `references/runtime-host.md`〔分支 host-operations〕。
 
@@ -14,7 +14,7 @@ provider env 和明文配置只放非秘密。禁读写用户认证环境文件�
 
 独立 CLI 不继承 Paseo 私人追加或记忆授权。Codex memories、Claude 自动记忆禁作经验读写源。经验操作走本技能记忆入口。官方默认提示词与私人追加的接收范围及维护规则见 `references/sync.md`〔分支 sync-host〕。
 
-压缩后从 `luca-core` 恢复必要原文。批间可提示用户手动 /compact，不代执行、不改设置。
+压缩后从 `luca-core` 恢复原文。仅按需提示 /compact，不代执行或改设置。
 <!-- END host -->
 
 <a id="branch-host-operations"></a>

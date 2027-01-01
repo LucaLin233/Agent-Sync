@@ -13,6 +13,8 @@ Paseo 的 Dim 入口按宿主规则操作。安装时分核各 provider 的私�
 <!-- BEGIN paseo-dispatch -->
 ## 派发通道
 
+创建先核身份与权限，跟进只定位原任务，验收再核实际执行与交付。跟进和验收复用同一任务未变且可核的创建证据，禁止为补证重建会话。
+
 先按 `luca-core` 核分工、授权与独审资格，完整读 `references/runtime-paseo.md`〔分支 paseo-startup〕及 同文件〔分支 paseo-evidence〕。仅总控调度派发，子会话不转派。用目标 daemon 可核的真实父子关系确认来源。权限与指令来源无法核实就停派。审批按该 daemon 原请求处理，不采信转述。跨宿主逐项核 serverId 支持，不用本机结果代替。
 
 1. 按父活线程 provider 确定网关与 Profile ID 前缀。codex-、claude- 后的网关作前缀。dim-cchp、dim-cch 分别用 cchp、cch 网关，前缀为完整 provider，默认只派给同一 provider。按前缀加连字符与 dispatch、implement 或 review 在 list_profiles 唯一匹配 ID。显示名分别用总控调度、任务执行、独立审查。核 list_providers 父子均启用可用，同网关，跨网关仅限用户明确指定且材料与接收范围均获准。不得按显示名或 notes 兜底。

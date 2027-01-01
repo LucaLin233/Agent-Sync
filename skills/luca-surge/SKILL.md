@@ -1,6 +1,6 @@
 ---
 name: luca-surge
-description: Surge 配置、模块、脚本、网络诊断、Controller 与 HTTP API。默认 iOS，明确涉及 Mac 或共享配置时再核平台差异。
+description: Surge 配置、模块、脚本、网络诊断、Controller 与 HTTP API。默认 iOS。离线编辑不连接实例，实际控制另核目标与授权。
 ---
 # Surge
 
@@ -10,7 +10,7 @@ description: Surge 配置、模块、脚本、网络诊断、Controller 与 HTTP
 
 不得编造节点、策略、证书、订阅或控制结果。保留用户顺序、注释、策略名和资源 URL。仅用户指定、有 Mac 专属证据或跨平台需要时才用 Mac 规则，不将 Gateway、系统代理、增强模式或 Mac 文件路径套用到 iOS。共享配置用 #!IOS-ONLY、#!MACOS-ONLY、#!TVOS-ONLY 隔离。版本或语义敏感时读 `references/official-sources.md`，缺证停该项。
 
-纯文档和本桥离线帮助不连接实例，不跑 `version`。本桥本地帮助先按 §5 读命令参考和输出安全，只用〈调用与证据〉的纯帮助形式。判断在线操作方案、观测或变更（CLI、HTTP API 或脚本）之前，完整读 `references/command-reference.md`〔分支 platform-compatibility〕，以该分支为门槛，未知或不满足不执行。
+纯文档和本桥离线帮助不连接实例，不跑 `version`。仅改给定配置走 §4 的离线核对，交付文本和静态验证范围，不取认证、不上传、不触发 reload。在线方案判断先核规则，不凭方案请求试连。在线观测和变更分别核实例与授权。本桥本地帮助先按 §5 读命令参考和输出安全，只用〈调用与证据〉的纯帮助形式。判断在线操作方案、观测或变更（CLI、HTTP API 或脚本）之前，完整读 `references/command-reference.md`〔分支 platform-compatibility〕，以该分支为门槛，未知或不满足不执行。
 
 ## 2. 引擎状态预检
 
