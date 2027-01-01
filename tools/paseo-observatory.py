@@ -1390,7 +1390,7 @@ def cmd_feedback(args, ctx):
                 state, _ = _feedback_receipt_state(data, job_id)
                 oi["writeState"] = state
             except Fail as exc:
-                if exc.rc in (RC_AUTH, RC_IDENTITY):
+                if exc.rc in (RC_AUTH, RC_IDENTITY) or exc.code in SHARED_ENV_GATES:
                     oi.update({"writeState": "unclear", "receiptCode": exc.code,
                                "verified": False, "status": "unverified",
                                "code": exc.code})
@@ -1459,7 +1459,7 @@ def cmd_feedback(args, ctx):
                         oi["code"] = "status_mismatch"
         except Fail as exc:
             gout["readbackState"] = exc.code
-            if exc.rc in (RC_AUTH, RC_IDENTITY):
+            if exc.rc in (RC_AUTH, RC_IDENTITY) or exc.code in SHARED_ENV_GATES:
                 if not write:
                     raise
                 gout["stopCode"] = stop_code or exc.code

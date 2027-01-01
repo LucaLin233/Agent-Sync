@@ -2055,6 +2055,40 @@ class BatchEnvironmentGateTest(Base):
             self.assertEqual(item["writeState"], "not_sent")
         self.assertEqual(self.calls(), [])
 
+    def test_shared_gate_during_write_or_readback_stops_batch(self):
+        original = M.run_bridge
+        for stage in ("write", "readback"):
+            for code in ("daemon_capability_missing", "node_unresolved"):
+                with self.subTest(stage=stage, code=code):
+                    events = []
+                    write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
+
+                    def spy(cli, target, server_id, calls, allow, timeout, node=None):
+                        method = calls[0][0]
+                        events.append(method)
+                        if len(events) == (2 if stage == "write" else 4):
+                            raise M.Fail(M.RC_ENV, code)
+                        return original(cli, target, server_id, calls, allow, timeout, node)
+
+                    M.run_bridge = spy
+                    try:
+                        rc, out = self.run_tool(
+                            "feedback", "apply",
+                            "--item", self.item("finding", "job-1", "f-1", "resolved"),
+                            "--item", self.item("finding", "job-1", "f-3", "resolved"),
+                            "--item", self.item("suggestion", "job-9", "a-1", "done"))
+                    finally:
+                        M.run_bridge = original
+                    self.assertEqual(rc, M.RC_ENV, out)
+                    payload = json.loads(out)
+                    self.assertEqual(payload["stopCode"], code)
+                    self.assertTrue(payload["groups"][1]["skipped"])
+                    report, feedback = "observatory.insights.report", "observatory.insights.feedback"
+                    self.assertEqual(events, [report] + [feedback] * (1 if stage == "write" else 2) + [report])
+                    self.assertEqual([i["writeState"] for i in payload["items"]],
+                                     ["unclear", "not_sent", "not_sent"] if stage == "write"
+                                     else ["sent", "sent", "not_sent"])
+
     def test_single_group_env_failure_does_not_stop_other_groups(self):
         write_scenario(self.sdk, base_scenario(writeOutcome="apply"))
         original = M.run_bridge
