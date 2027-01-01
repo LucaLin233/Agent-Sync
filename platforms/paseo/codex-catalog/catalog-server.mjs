@@ -30,6 +30,15 @@ const LOOPBACK_LISTEN_HOSTS = new Set(['127.0.0.1', '::1']);
 // WHATWG URL keeps the brackets on an IPv6 hostname, so the upstream check
 // needs the bracketed form that the listen check must not use.
 const LOOPBACK_UPSTREAM_HOSTS = new Set(['127.0.0.1', '[::1]']);
+// Optional model-family filter, enabled per route. Both patterns also match
+// namespaced ids such as `vendor/claude-x` or `text-embedding-3-small`.
+const CLAUDE_FAMILY_RE = /(^|[/.:_-])claude([/.:_-]|$)/i;
+const EMBEDDING_FAMILY_RE = /(^|[/.:_-])embeddings?([/.:_-]|$)/i;
+// Reasoning levels Codex can represent. Only these are copied from the
+// optional native catalog; anything else in an upstream body is ignored.
+const REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
+const NATIVE_LEVELS_MAX = 16;
+const NATIVE_MODELS_MAX = 2000;
 
 const DEFAULTS = {
   listen: { host: '127.0.0.1', port: 18923 },
@@ -37,6 +46,7 @@ const DEFAULTS = {
     upstreamTimeoutMs: 4000,
     metadataTimeoutMs: 1200,
     supplementTimeoutMs: 2500,
+    nativeCatalogTimeoutMs: 2500,
     totalBudgetMs: 4500,
     maxBodyBytes: 524288,
     maxMetadataBytes: 131072,
@@ -157,8 +167,8 @@ function normalizeRoute(path, raw, limits) {
     fatal(`route ${path}: route key must not contain ? or #`);
   }
   if (!raw || typeof raw !== 'object') fatal(`route ${path}: expected an object`);
-  checkKeys(raw, ['gatewayLabel', 'upstream', 'inheritBaseTiers', 'models', 'metadata', 'supplement'],
-    `route ${path}`);
+  checkKeys(raw, ['gatewayLabel', 'upstream', 'inheritBaseTiers', 'models', 'metadata', 'supplement',
+    'nativeCatalog', 'modelFilter'], `route ${path}`);
   if (typeof raw.gatewayLabel !== 'string' || raw.gatewayLabel === '') {
     fatal(`route ${path}: gatewayLabel is required`);
   }
@@ -173,6 +183,8 @@ function normalizeRoute(path, raw, limits) {
     models: {},
     metadata: null,
     supplement: null,
+    nativeCatalog: null,
+    modelFilter: { excludeClaude: false, excludeEmbedding: false },
     limits,
   };
   if (raw.models !== undefined) {
@@ -224,6 +236,53 @@ function normalizeRoute(path, raw, limits) {
       allowIds: checkIdList(sup.allowIds, `route ${path}.supplement.allowIds`),
       modelDescriptions: descriptions,
       timeoutMs: isPositiveInt(sup.timeoutMs) ? sup.timeoutMs : limits.supplementTimeoutMs,
+    };
+  }
+  if (raw.nativeCatalog !== undefined && raw.nativeCatalog !== null) {
+    const native = raw.nativeCatalog;
+    if (!native || typeof native !== 'object' || Array.isArray(native)) {
+      fatal(`route ${path}.nativeCatalog: expected an object`);
+    }
+    checkKeys(native, ['url', 'query', 'timeoutMs'], `route ${path}.nativeCatalog`);
+    if (native.query !== undefined) {
+      fatal(`route ${path}.nativeCatalog.query: put the fixed query inside nativeCatalog.url instead`);
+    }
+    if (typeof native.url !== 'string') fatal(`route ${path}.nativeCatalog.url: expected a string`);
+    const nativeUrl = checkUpstream(native.url, `route ${path}.nativeCatalog.url`);
+    // The native catalog receives the same caller Bearer, so it must stay on
+    // the primary origin. Its query is fixed configuration, never caller input.
+    if (new URL(nativeUrl).origin !== new URL(route.upstream).origin) {
+      fatal(`route ${path}.nativeCatalog.url: must share the origin of the route upstream`);
+    }
+    const parsed = new URL(nativeUrl);
+    for (const key of parsed.searchParams.keys()) {
+      if (key !== 'client_version') {
+        fatal(`route ${path}.nativeCatalog.url: only the fixed client_version query is allowed`);
+      }
+    }
+    const versions = parsed.searchParams.getAll('client_version');
+    if (versions.length !== 1 || !/^[A-Za-z0-9._-]{1,32}$/.test(versions[0])) {
+      fatal(`route ${path}.nativeCatalog.url: exactly one client_version value is required`);
+    }
+    route.nativeCatalog = {
+      url: nativeUrl,
+      timeoutMs: isPositiveInt(native.timeoutMs) ? native.timeoutMs : limits.nativeCatalogTimeoutMs,
+    };
+  }
+  if (raw.modelFilter !== undefined && raw.modelFilter !== null) {
+    const filter = raw.modelFilter;
+    if (!filter || typeof filter !== 'object' || Array.isArray(filter)) {
+      fatal(`route ${path}.modelFilter: expected an object`);
+    }
+    checkKeys(filter, ['excludeClaude', 'excludeEmbedding'], `route ${path}.modelFilter`);
+    for (const key of ['excludeClaude', 'excludeEmbedding']) {
+      if (filter[key] !== undefined && typeof filter[key] !== 'boolean') {
+        fatal(`route ${path}.modelFilter.${key}: expected a boolean`);
+      }
+    }
+    route.modelFilter = {
+      excludeClaude: filter.excludeClaude === true,
+      excludeEmbedding: filter.excludeEmbedding === true,
     };
   }
   return route;
@@ -388,7 +447,7 @@ function minimalDescriptor(id, route, meta) {
   };
 }
 
-function descriptor(id, meta, route) {
+function descriptor(id, meta, route, native = null) {
   const bundled = CONFIG.baseCatalog.get(id);
   const model = bundled ? { ...bundled } : minimalDescriptor(id, route, meta);
 
@@ -428,6 +487,27 @@ function descriptor(id, meta, route) {
     delete model.additional_speed_tiers;
   }
   if (typeof model.default_service_tier !== 'string') delete model.default_service_tier;
+
+  // Optional native catalog: exact slug only, gap-filling only. Never adds a
+  // model, changes the primary order, or touches speed tiers. Explicit route
+  // declarations (including an explicit empty array/default) always win, and a
+  // model that already has reasoning levels keeps its own default untouched.
+  if (native) {
+    const explicitLevels = override?.reasoningLevels !== undefined;
+    const explicitDefault = override?.defaultReasoningLevel !== undefined;
+    const currentLevels = Array.isArray(model.supported_reasoning_levels)
+      ? model.supported_reasoning_levels
+      : [];
+    if (!explicitLevels && currentLevels.length === 0 && native.levels.length > 0) {
+      model.supported_reasoning_levels = native.levels.map((level) => ({ ...level }));
+      const hasValidDefault = typeof native.defaultReasoningLevel === 'string'
+        && native.levels.some((level) => level.effort === native.defaultReasoningLevel);
+      // Gap-fill only: an existing default (template or explicit) is kept.
+      if (!explicitDefault && model.default_reasoning_level === undefined && hasValidDefault) {
+        model.default_reasoning_level = native.defaultReasoningLevel;
+      }
+    }
+  }
   return model;
 }
 
@@ -524,7 +604,21 @@ function startMetadata(metadata, deadline) {
   };
 }
 
-function extractIds(payload, allowIds = null) {
+// One predicate used for both hops; returns the input array untouched when
+// no filter is configured, so disabled behaviour stays identical to before.
+function isModelFilteredOut(id, filter) {
+  if (!filter) return false;
+  if (filter.excludeClaude && CLAUDE_FAMILY_RE.test(id)) return true;
+  if (filter.excludeEmbedding && EMBEDDING_FAMILY_RE.test(id)) return true;
+  return false;
+}
+
+function filterModelIds(ids, filter) {
+  if (!filter || (!filter.excludeClaude && !filter.excludeEmbedding)) return ids;
+  return ids.filter((id) => !isModelFilteredOut(id, filter));
+}
+
+function parseIdList(payload) {
   let parsed;
   try {
     parsed = JSON.parse(payload);
@@ -538,12 +632,110 @@ function extractIds(payload, allowIds = null) {
   for (const item of list) {
     const id = item && typeof item.id === 'string' ? item.id.trim() : '';
     if (!ID_RE.test(id) || seen.has(id)) continue;
-    if (allowIds && !allowIds.includes(id)) continue;
     seen.add(id);
     ids.push(id);
-    if (ids.length >= CONFIG.limits.maxModels) break;
   }
   return ids;
+}
+
+// allowIds and the route filter are applied before the maxModels cap, so
+// disallowed or filtered rows never consume the visible quota.
+function extractIds(payload, allowIds = null, filter = null) {
+  const ids = parseIdList(payload);
+  if (!ids) return null;
+  const allowed = allowIds ? ids.filter((id) => allowIds.includes(id)) : ids;
+  const visible = filterModelIds(allowed, filter);
+  return visible.slice(0, CONFIG.limits.maxModels);
+}
+
+// Optional native catalog for a route. Runs beside the primary call, shares
+// the caller Bearer and the request deadline, and can only gap-fill reasoning
+// levels for slugs the primary list already admitted. Any failure degrades to
+// an empty map; the primary list, order and status code are unaffected.
+function parseNativeEfforts(payload) {
+  let parsed;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    return new Map();
+  }
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.models)
+    || parsed.models.length > NATIVE_MODELS_MAX) {
+    return new Map();
+  }
+  const bySlug = new Map();
+  for (const entry of parsed.models) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    // Exact slug match, no trimming: a padded slug must never resolve to a
+    // different primary id.
+    const slug = typeof entry.slug === 'string' ? entry.slug : '';
+    if (!ID_RE.test(slug) || bySlug.has(slug)) continue;
+    const rawLevels = entry.supported_reasoning_levels;
+    if (!Array.isArray(rawLevels) || rawLevels.length === 0 || rawLevels.length > NATIVE_LEVELS_MAX) continue;
+    const seen = new Set();
+    const levels = [];
+    for (const level of rawLevels) {
+      if (!level || typeof level !== 'object' || Array.isArray(level)) continue;
+      const effort = typeof level.effort === 'string' ? level.effort.trim() : '';
+      if (!REASONING_EFFORTS.has(effort) || seen.has(effort)) continue;
+      seen.add(effort);
+      const rawDescription = typeof level.description === 'string' ? level.description.trim() : '';
+      levels.push({ effort, description: rawDescription || effort });
+    }
+    if (levels.length === 0) continue;
+    const rawDefault = typeof entry.default_reasoning_level === 'string'
+      ? entry.default_reasoning_level
+      : '';
+    // Only a valid upstream-provided default is passed through; missing or
+    // invalid values are never inferred from the model family.
+    const defaultReasoningLevel = seen.has(rawDefault) ? rawDefault : null;
+    bySlug.set(slug, { levels, defaultReasoningLevel });
+  }
+  return bySlug;
+}
+
+function startNativeCatalog(route, token, deadline) {
+  const controller = new AbortController();
+  const promise = (async () => {
+    try {
+      const left = deadline - Date.now();
+      if (left <= 0) return new Map();
+      const response = await fetch(route.nativeCatalog.url, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.any([controller.signal,
+          AbortSignal.timeout(Math.min(route.nativeCatalog.timeoutMs, left))]),
+      });
+      if (!response.ok) {
+        try {
+          await response.body?.cancel();
+        } catch {}
+        return new Map();
+      }
+      return parseNativeEfforts(await readLimited(response, CONFIG.limits.maxBodyBytes));
+    } catch {
+      return new Map();
+    }
+  })();
+  return {
+    abort: () => controller.abort(),
+    async within() {
+      const left = deadline - Date.now();
+      if (left <= 0) {
+        controller.abort();
+        return new Map();
+      }
+      let timer;
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), left);
+      });
+      const result = await Promise.race([promise, timeout]);
+      clearTimeout(timer);
+      if (result === null) controller.abort();
+      return result || new Map();
+    },
+  };
 }
 
 // Optional second catalog for a route. Runs beside the primary call and is
@@ -569,7 +761,7 @@ function startSupplement(route, token, deadline) {
         return [];
       }
       const ids = extractIds(await readLimited(response, CONFIG.limits.maxBodyBytes),
-        route.supplement.allowIds);
+        route.supplement.allowIds, route.modelFilter);
       return ids || [];
     } catch {
       return [];
@@ -620,8 +812,10 @@ const server = http.createServer(async (req, res) => {
   const deadline = startedAt + CONFIG.limits.totalBudgetMs;
   const metadata = route.metadata ? startMetadata(route.metadata, deadline) : null;
   const supplement = route.supplement ? startSupplement(route, token, deadline) : null;
-  // A failed primary needs no metadata: drop that hop instead of waiting for it.
+  const nativeCatalog = route.nativeCatalog ? startNativeCatalog(route, token, deadline) : null;
+  // A failed primary needs no optional hops: drop them instead of waiting.
   const abandonOptional = () => {
+    nativeCatalog?.abort();
     supplement?.abort();
     metadata?.abort();
   };
@@ -656,27 +850,43 @@ const server = http.createServer(async (req, res) => {
     send(res, 502, { error: 'upstream_error' });
     return log(502, 0, null, route);
   }
-  const ids = extractIds(payload);
+  const filterActive = route.modelFilter.excludeClaude || route.modelFilter.excludeEmbedding;
+  const ids = extractIds(payload, null, route.modelFilter);
   if (!ids) {
     abandonOptional();
     send(res, 502, { error: 'upstream_invalid' });
     return log(502, 0, null, route);
   }
+  // With an active filter an all-excluded primary must fail closed rather
+  // than publish an empty catalog; without a filter an empty primary keeps
+  // its previous 200 behaviour.
+  if (filterActive && ids.length === 0) {
+    abandonOptional();
+    send(res, 502, { error: 'upstream_no_codex_models' });
+    return log(502, 0, null, route);
+  }
+
+  const [supplementIds, meta, nativeMap] = await Promise.all([
+    supplement ? supplement.within() : [],
+    metadata ? metadata.within() : new Map(),
+    nativeCatalog ? nativeCatalog.within() : new Map(),
+  ]);
 
   let allIds = ids;
   let extras = 0;
-  if (supplement) {
-    for (const id of await supplement.within()) {
-      if (allIds.length >= CONFIG.limits.maxModels) break;
-      if (!allIds.includes(id)) {
-        allIds = [...allIds, id];
-        extras += 1;
-      }
+  for (const id of supplementIds) {
+    if (allIds.length >= CONFIG.limits.maxModels) break;
+    if (!allIds.includes(id)) {
+      allIds = [...allIds, id];
+      extras += 1;
     }
   }
 
-  const meta = metadata ? await metadata.within() : new Map();
-  const models = allIds.map((id) => descriptor(id, meta.get(id), route));
+  // Native reasoning levels are gap-filled only for ids the primary list
+  // admitted; ids that exist only because of the supplement are left alone.
+  const primaryIds = new Set(ids);
+  const models = allIds.map((id) => descriptor(id, meta.get(id), route,
+    primaryIds.has(id) ? (nativeMap.get(id) || null) : null));
   const enriched = models.filter((_, index) => meta.has(allIds[index])).length;
   send(res, 200, { models });
   const label = enriched ? `metadata_matched=${enriched}` : 'metadata_none';

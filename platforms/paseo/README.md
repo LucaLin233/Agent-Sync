@@ -10,7 +10,7 @@
 
 ## 目录适配器
 
-[`codex-catalog/`](codex-catalog/README.md) 是一个仅监听回环的目录适配器，把若干固定网关的模型目录转换成 Codex 的 `model_catalog_url` 格式，并显式表达按路由、按模型的思考档位与速度档位（Fast/Ultrafast 等）。它与本目录的 Paseo provider 示例配合使用：本目录管 provider/Profile，适配器管模型清单与能力声明。部署、字段与回滚见该目录说明。
+[`codex-catalog/`](codex-catalog/README.md) 是一个仅监听回环的目录适配器，把若干固定网关的模型目录转换成 Codex 的 `model_catalog_url` 格式，并显式表达按路由、按模型的思考档位与速度档位（Fast/Ultrafast 等）。它与本目录的 Paseo provider 示例配合使用：本目录管 provider/Profile，适配器管模型清单与能力声明。每条路由可选用配置固定的同源原生目录（含固定 `client_version`）并行补缺思考档，默认关闭；也支持按路由过滤 Claude 与 embedding 模型，默认关闭。部署、字段与回滚见该目录说明；同目录的 `claude-models-preview.mjs` 提供不联网、不写盘的 Claude 模型同步离线预览，自动写暂缓。
 
 ## 固定来源
 
@@ -118,6 +118,16 @@ enabled = false
 保留原有六条 Profile 和默认入口。获准增加 Rust Dim 时，先在隔离实例按实际插件目录验证 `dim-cchp` 与 `dim-cch`。按同名 provider 作渲染前缀，例如 `--render-paseo-profile-prompts dim-cchp dim-cch`。各自的三条 ID 为前缀加 `-dispatch`、`-implement`、`-review`。仅作示例比对时去掉 ID 的 `dim-`，例如 `dim-cchp-review` 对照 `cchp-review`。沿用上述正文、总控尾 LF 和专业角色描述判据，总控 notes 对照同版示例。写入和回读核完整 ID 与对应的 Dim provider。显示名可另标 Dim。禁止照搬其他运行端的模式或选项。
 
 每条入口单独核原生家目录、模型清单、Responses 路由及认证变量。核真实角色、追加指令、技能加载、MCP 调用和父子关系。拒绝原生委派与工作流，验证运行中断开能停止任务、释放临时工具且可恢复正确模型与角色。权限、凭据接收面或退出清理未通过时停切换。回退只撤本次新增项，复核旧入口与默认值，保留历史会话数据。
+
+### 双网关目录核对
+
+| 入口 | 示例目录路径 | 验收 |
+| --- | --- | --- |
+| Codex 主网关 | `/alpha/v1/models` | 比对上游声明、Codex 档位和 Paseo 的可选档位，另核全局偏好对预选值的影响 |
+| Codex 第二网关 | `/beta/v1/models` | 单独核对过滤后的模型顺序、显式档位和速度选项 |
+| Dim 两个入口 | 各自的模型目录 | 分别核对可用模型与思考选项，保留各自的默认值 |
+
+路径取自[目录样例](codex-catalog/catalog.example.json)。只在匹配的路由启用新选项。目录更新后，若 Codex 已显示新档位而 Paseo 仍显示旧列表，刷新对应工作区的 provider 快照再检查。不要把一端的目录覆盖到另一端。
 
 ## 合并、安装与迁移
 

@@ -20,7 +20,7 @@ Codex 允许 provider 用 `model_catalog_url` 拉取模型清单，但要求条�
 - 只接受 `GET` 和精确匹配的已配置路径；其余请求在发出任何出站请求前就返回 401/404/405。
 - 必须有调用方 `Bearer`；该令牌只转发给**该路由**配置的上游。令牌不记录、不落盘、不回显。
 - 不使用调用方提供的任何目的地址、查询值或额外头。客户端带来的查询参数（如 `client_version`）不会转发。
-- 所有上游调用都 `redirect: 'error'`（拒绝跟随重定向），响应体有长度上限；主 upstream、匿名 metadata 和 supplement 共用一个请求截止时间（`totalBudgetMs`），每跳同时受自身超时和剩余预算约束，合法配置的较大单项超时也不会让请求越过总预算。
+- 所有上游调用都 `redirect: 'error'`（拒绝跟随重定向），响应体有长度上限；主 upstream、匿名 metadata、supplement 和可选原生目录共用一个请求截止时间（`totalBudgetMs`），每跳同时受自身超时和剩余预算约束，合法配置的较大单项超时也不会让请求越过总预算。
 - 配置里的 URL 不得内嵌用户名或密码（`userinfo`），也不得带 `#fragment`；凭据只有调用方 `Bearer` 一个来源。
 - 需要同一个 `Bearer` 的补充目录必须与主目录**同源**；匿名元数据允许跨源，因为它不带凭据。
 
@@ -40,6 +40,10 @@ Codex 允许 provider 用 `model_catalog_url` 拉取模型清单，但要求条�
 | `routes.<path>.gatewayLabel` | 是 | 出现在未知模型的描述里，例如 `Listed by the <label> gateway.` |
 | `routes.<path>.upstream` | 是 | 主目录固定 URL；`https`，或指向回环 `127.0.0.1`/`[::1]` 的 `http` |
 | `routes.<path>.inheritBaseTiers` | 否 | 默认 `false`：不从 `baseCatalog` 继承 `service_tiers` 等速度字段 |
+| `routes.<path>.nativeCatalog.url` | 否 | 可选原生目录**完整** URL（固定带一个 `client_version` 查询值）；须与 `upstream` 同源，只按 slug 补缺思考档，见〈按路由补缺原生思考档〉 |
+| `routes.<path>.nativeCatalog.timeoutMs` | 否 | 覆盖 `limits.nativeCatalogTimeoutMs` |
+| `routes.<path>.modelFilter.excludeClaude` | 否 | 默认 `false`；设为 `true` 时过滤 IDs 中 Claude 家族的模型（含带命名空间前缀的 ID） |
+| `routes.<path>.modelFilter.excludeEmbedding` | 否 | 默认 `false`；设为 `true` 时过滤 embedding 模型 |
 | `routes.<path>.metadata.url` | 否 | 匿名公共元数据 URL，只补充数值，不增删模型 |
 | `routes.<path>.metadata.timeoutMs` | 否 | 覆盖 `limits.metadataTimeoutMs` |
 | `routes.<path>.supplement.url` | 否 | 补充目录**完整** URL（含固定 query）；须与 `upstream` 同源 |
@@ -48,11 +52,11 @@ Codex 允许 provider 用 `model_catalog_url` 拉取模型清单，但要求条�
 | `routes.<path>.supplement.timeoutMs` | 否 | 覆盖 `limits.supplementTimeoutMs` |
 | `routes.<path>.models.<id>.*` | 否 | 按模型覆盖，见〈模型元数据与档位〉 |
 
-`limits` 默认值：`upstreamTimeoutMs` 4000、`metadataTimeoutMs` 1200、`supplementTimeoutMs` 2500、`totalBudgetMs` 4500、`maxBodyBytes` 524288、`maxMetadataBytes` 131072、`maxModels` 200。
+`limits` 默认值：`upstreamTimeoutMs` 4000、`metadataTimeoutMs` 1200、`supplementTimeoutMs` 2500、`nativeCatalogTimeoutMs` 2500、`totalBudgetMs` 4500、`maxBodyBytes` 524288、`maxMetadataBytes` 131072、`maxModels` 200。
 
 Codex 用 5 秒预算刷新目录，所以主请求超时取 4 秒，`totalBudgetMs` 封顶 4.5 秒。补充与元数据请求与主请求**并行**发出，不累加延迟；超出预算即放弃该跳，主列表照常返回，metadata 缺席时按无 vendor metadata 降级。主请求自身失败时不再等待这两个可选跳。
 
-固定 query 必须写在 `supplement.url` 里，例如 `https://gateway.example.invalid/v1/models?api_type=openai`。服务不会自己拼接 `?`；单独写 `supplement.query` 会启动失败，以免出现「URL 已带 query 再拼一次」的歧义。
+固定 query 必须写在 `supplement.url` 里，例如 `https://gateway.example.invalid/v1/models?api_type=openai`。服务不会自己拼接 `?`；单独写 `supplement.query` 会启动失败，以免出现「URL 已带 query 再拼一次」的歧义。原生目录同理：`client_version` 只能作为 `nativeCatalog.url` 中唯一且固定的一项查询参数，调用方请求里的 `client_version` 或其他参数绝不参与拼接，也不会透传。
 
 ## 模型元数据与档位
 
@@ -88,6 +92,53 @@ Codex 用 5 秒预算刷新目录，所以主请求超时取 4 秒，`totalBudge
 上游返回的其他 ID 一律丢弃，已在主列表中的不重复追加。补充请求的 500、解析失败、重定向、超时都只让补充项缺席，主列表与状态码不受影响；主请求自身的错误语义（401/403 透传，其余 502）保持不变。
 
 匿名 `metadata` 与补充目录不同：它不带凭据，可跨源，只用于给主列表已有 ID 补充厂商数值。
+
+## 按路由补缺原生思考档
+
+某些网关的主目录只返回模型 ID，思考档要另查带版本号的**原生目录**（`models[].slug` 与 `supported_reasoning_levels`）。在路由里配置 `nativeCatalog` 即可在主请求**并行**补查，默认关闭：
+
+- 仅在配置后发出该请求；与主目录同源、复用调用方的 `Bearer`、`redirect: 'error'`、受 `maxBodyBytes` 与共享 `totalBudgetMs` 约束；响应体或状态异常只让该跳缺席，主列表与状态码不变。
+- 主列表 `data[].id` 决定原始顺序和可见范围，`supplement` 仍可按白名单追加。原生目录只能按 `slug` **精确匹配**主列表已有 ID 来补缺，不新增模型、不改变顺序、不影响 supplement 与速度档位。
+- 只补缺：仅当该模型在路由配置中没有显式 `reasoningLevels`，模板也没有任何思考档时，才写入原生目录提供的 `supported_reasoning_levels`（每项 `{effort, description}`）；默认档仅在原生目录给出**合法** `default_reasoning_level`（属于该模型档位之一）且没有显式 `defaultReasoningLevel` 时才写入。缺失或非法值一律不推断、不硬编码。已有档位的模型，其档位与默认值都保持不动。
+- 仅主列表中已有的 ID 会被补缺；只因 `supplement.allowIds` 追加的 ID 不会被补。
+- 原生目录中不合法的 effort（白名单 `none/minimal/low/medium/high/xhigh/max/ultra/persistent`）、重复项、非对象项会被丢弃；非法 `default_reasoning_level` 被忽略。
+
+Kimi 的 `low/medium/high/xhigh/max` 五档和默认 `max` 是上游原生目录正确返回时的实测结果，服务不按模型名推断或补写：若上游省略或写错默认档，响应中就不会出现 `default_reasoning_level`。DeepSeek Flash 继续使用路由 `models` 中逐路由声明的四档模板，不因开启原生目录而改变。GPT 能力只按确切证据（模板或路由显式声明），不跨版本猜测继承。
+
+## 可选模型过滤
+
+默认不过滤，保持与旧版一致。需要隐藏 Claude 或 embedding 模型时，按路由设置 `modelFilter.excludeClaude` 或 `modelFilter.excludeEmbedding`：
+
+- 匹配 `(^|[/.:_-])claude([/.:_-]|$)` 与 `(^|[/.:_-])embeddings?([/.:_-]|$)`，同时覆盖 `vendor/claude-x`、`text-embedding-3-small` 这类带前缀的 ID；
+- 过滤在 `maxModels` 截断**之前**执行，被排除的条目不会占用可见配额；主列表与 supplement 的过滤规则一致；
+- 仅当过滤开关启用且主列表过滤后为空时，返回 `502 {"error":"upstream_no_codex_models"}`（fail closed，避免误配把全部模型隐藏后仍发布空目录）；过滤关闭时的空列表仍按原行为返回 200 空目录。
+- 只影响目录可见性，不改变鉴权、上游请求或任何模型能力字段。
+
+## Claude 模型同步离线预览
+
+`claude-models-preview.mjs` 是一个独立的**只读**预览工具，不访问网络、不读取凭据、不写入任何文件。它读取操作者提供的两份本地快照（Paseo 配置片段与 Anthropic 风格 `/v1/models` 原始响应），严格校验上游响应后，计算合并后的 Claude 模型列表并输出计划 JSON。以下两个文件均为最小示例。
+
+```json
+{"providers":{"claude-cchp":{"extends":"claude","models":[{"id":"claude-example","isDefault":true}]}}}
+```
+
+```json
+{"has_more":false,"data":[{"id":"claude-example"},{"id":"claude-new"}]}
+```
+
+```sh
+node platforms/paseo/codex-catalog/claude-models-preview.mjs \
+  --config config.snapshot.json --upstream models.snapshot.json --provider claude-cchp
+```
+
+安全约束：
+
+- 上游响应必须显式 `has_more: false`，非空、不超过 200 行、每行结构严格；任一不满足即整体拒绝（退出码 1），旧列表不被修改；
+- 只保留严格 `claude-*` ID。合并结果对每个条目只投影 `id`、`label`、`description`、`thinkingOptions`、`isDefault` 这几个字段；既有项的其他字段不会进入结果，列表按上游顺序排列，新项只生成 `id` 和 `label`，并保留原默认项（缺失时取首个 Opus，再退首个模型）。因此这里只是风险预览：若上游缺少某个已有 ID，它会出现在 `removed` 中提示可能被移除，而不是自动确认删除。
+- 拒绝不完整响应、字段类型异常与提供者形状不符（非 `extends: "claude"`）；`stableModels` 不会把真实的默认项变化当成未变。
+- 输入快照由操作者准备，必须是不含敏感字段的本地 JSON 文件（不得包含凭据、令牌、私有地址或完整生产配置）；工具只读取这两份本地文件并向 stdout 打印计划 JSON，不访问网络、不读取环境变量、不写任何文件。
+
+**自动写暂缓**：自动写 daemon 配置还需要与现场核对配置漂移检测、并发写锁和崩溃恢复，当前不在本工具中提供，也不引入任何新凭据或写入示例。确认现场后可按同目录回归测试约束再评估自动化。
 
 ## 服务启动
 
@@ -163,7 +214,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18923/alpha/v1/models
 ## 运维与回滚
 
 - 改配置后重启服务（`systemctl restart`）；配置非法会直接以退出码 2 失败，不会带着错误配置运行。
-- 回滚：恢复上一版配置文件并重启。建议把配置放在版本化目录，并保留上一版文件。
+- 关闭单项功能时移除对应路由的 `nativeCatalog` 或 `modelFilter`，重启目录服务，核对模型顺序和原有档位。回退软件时一并恢复旧配置，旧版会拒绝新字段。保留上版脚本与配置以便恢复。
 - 本服务只读目录、不写业务数据；回滚不涉及数据迁移。
 
 ## 测试
@@ -174,4 +225,6 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18923/alpha/v1/models
 node --test platforms/paseo/codex-catalog/test/*.test.mjs
 ```
 
-覆盖：路由与鉴权隔离（未通过鉴权的请求零出站调用）、不转发客户端查询、配置里固定的 query 原样送达且不被二次拼接、补充目录的同源/白名单/失败降级与 `maxModels` 上限、主请求错误语义、按路由区分的思考档位与速度档位、继承模板档位的字符串归一与畸形档位剔除、匿名元数据不带凭据、URL 内嵌凭据/`#fragment`/未知字段/跨源补充被拒、非回环监听被拒、日志不含令牌或上游 URL。这些是配置与协议层的行为测试，不证明任何真实网关的能力。
+覆盖：路由与鉴权隔离（未通过鉴权的请求零出站调用）、不转发客户端查询、配置里固定的 query 原样送达且不被二次拼接、补充目录的同源/白名单/失败降级与 `maxModels` 上限、主请求错误语义、按路由区分的思考档位与速度档位、继承模板档位的字符串归一与畸形档位剔除、匿名元数据不带凭据、URL 内嵌凭据/`#fragment`/未知字段/跨源补充被拒、非回环监听被拒、日志不含令牌或上游 URL；可选原生目录的同源/固定 `client_version`/并行/预算/失败降级/只补缺（含显式空值与已有档位反例、slug 精确匹配、不推断默认值、不补 supplement-only ID、不改速度档），以及可选的 Claude/embedding 过滤与过滤后 `maxModels` 配额、空集 fail closed。这些是配置与协议层的行为测试，不证明任何真实网关的能力。
+
+`claude-models-preview.mjs` 是独立的离线只读预览工具（见上文〈Claude 模型同步离线预览〉），其回归也在同一目录。
