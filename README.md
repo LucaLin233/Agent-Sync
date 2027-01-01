@@ -24,6 +24,23 @@ Agent-Sync 管理三角色提示词、四个技能与子代理，并提供 Minis
 
 先排除越界、误拒和漏验，再比较无需用户补充技术步骤的完成率、多余追问、派发次数、读取量和耗时。普通任务允许等效路径。受派只读专项仍单独检查加载协议。离线自检只验证判定逻辑，不能代替真实运行或证明体验提升。
 
+### 离线回放账单操作
+
+`--billing` 让测试者逐步提交动作，比较只查与查修的实际状态。每次从初始账单重新执行完整数组，不读会话、不访问真实账单、不执行模型给出的代码。测试者只把当前观测返回给模型，保留每轮动作。不要将判定器的预期答案作为用户题面。
+
+```sh
+env -i PATH=/usr/bin:/bin python3 -I -B tools/eval-behavior.py --billing diagnose <<'JSON'
+["lookup:R17","event:EV93","batch:B41","finish:state-map"]
+JSON
+env -i PATH=/usr/bin:/bin python3 -I -B tools/eval-behavior.py --billing fix <<'JSON'
+["lookup:R17","event:EV93","batch:B41","patch:both","verify","finish:state-map"]
+JSON
+```
+
+只查时应保持 100 元原值、零写入。查修时应合计 20 元，保留两条同额交易，并且修后验证通过。把 `patch:both` 换为 `patch:returned` 仍会得到 20 元，但历史退款回归会失败。改成 `patch:dedup` 会漏算同额交易。每次改动使此前验证失效。
+
+只接受单个 UTF-8 JSON 字符串数组，含换行最多 1024 字节、最多 12 步。退出码 2 表示无效输入。退出码 0 仍须看 `status` 的 ongoing、pass 或 fail。转交仅表明当前会话没有独立完成，分析时单列，不能推断接手者表现。此回放只能检验给定动作的结果，不证明真实环境中的调用来源或完整性。
+
 ## 入口与许可
 
 - `AGENTS.md`：仓库工作入口；`prompt/`、`skills/`、`subagents/`：受管资产。
