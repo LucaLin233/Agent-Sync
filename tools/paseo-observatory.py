@@ -16,7 +16,9 @@ finding 状态写一次反馈并回读，或对改进建议做同样的按 actio
   paseo-observatory.py suggestion dry-run --server-id ID --job-id JOB --action-id A --status S
   paseo-observatory.py suggestion close   --server-id ID --job-id JOB --action-id A --status S
   paseo-observatory.py suggestion verify  --server-id ID --job-id JOB --action-id A
-  paseo-observatory.py inventory [--agent-id ID] [--batch-timeout S]
+  paseo-observatory.py inventory [--kind finding|suggestion|both] [--agent-id ID] [--batch-timeout S]
+      [--details] [--unhandled-only] [--baseline-stdin] [--stats]
+  paseo-observatory.py plan [--agent-id ID] [--details] [--stats] [--batch-timeout S]
   paseo-observatory.py feedback dry-run --item '{"kind":"finding","jobId":J,"entryId":E,"status":S}' [...]
   paseo-observatory.py feedback apply   --item '{"kind":"finding","jobId":J,"entryId":E,"status":S}' [...]
   paseo-observatory.py timeline summary --agent-id UUID --limit N   # 仅 --owner-socket
@@ -55,6 +57,9 @@ credential-env-inheritance 对应）：
   3 需要认证或认证失败；4 daemon 身份不符；5 写入后回读不符或不明，或清点不完整。
 """
 import argparse
+from collections import Counter
+from datetime import datetime
+import selectors
 import json
 import os
 import re
@@ -73,7 +78,7 @@ SUGGESTION_EFFORTS = ("small", "medium", "large")
 SUGGESTION_JOB_STATUSES = ("queued", "collecting", "analyzing", "completed", "failed", "canceled", "skipped")
 SUGGESTION_TRIGGERS = ("manual", "auto")
 DETAIL_TITLE_MAX, DETAIL_TEXT_MAX, DETAIL_STEP_MAX = 160, 240, 160
-DETAIL_STEPS_MAX, DETAIL_REFS_MAX, DETAIL_REF_MAX = 3, 6, 160
+DETAIL_STEPS_MAX, DETAIL_REFS_MAX, DETAIL_REF_MAX = 3, 12, 160
 REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:#/@-]{0,159}")
 RPC_PLUGIN = "agent-observatory"
 REQUIRED_DAEMON_FEATURE = "plugins"
@@ -102,57 +107,49 @@ const clientPkg = path.join(req.cliRoot, 'node_modules', '@getpaseo', 'client');
 const { createHostClient } = require(path.join(clientPkg, 'dist', 'node', 'index.js'));
 """
 
-NODE_BRIDGE = _NODE_BRIDGE_PROLOGUE + r"""(async () => {
-  const config = {
-    clientId: 'agent-sync-paseo-observatory',
-    clientType: 'cli',
-    connectTimeoutMs: req.timeoutMs,
-    reconnect: { enabled: false },
-  };
-  if (req.usePassword && process.env.PASEO_PASSWORD) config.password = process.env.PASEO_PASSWORD;
-  const client = createHostClient(req.target, config);
-  const out = { stage: 'connect' };
+NODE_BRIDGE = r"""
+const path = require('node:path');
+const stream = process.argv[1] === 'inventory';
+const lines = require('node:readline').createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = value => process.stdout.write(JSON.stringify(value) + '\n');
+(async () => {
+  let client, stage = 'connect';
   try {
-    await client.connect();
-    const info = client.getLastServerInfoMessage() || null;
-    out.serverId = info && typeof info.serverId === 'string' ? info.serverId : null;
-    out.daemonVersion = info && typeof info.version === 'string' ? info.version : null;
-    const expectedServerId = typeof req.serverId === 'string' ? req.serverId : '';
-    if (!expectedServerId.trim() || !out.serverId || out.serverId !== expectedServerId) {
-      process.stdout.write(JSON.stringify({ ok: false, code: 'identity_mismatch', stage: 'identity',
-        serverId: out.serverId, daemonVersion: out.daemonVersion }));
-      return;
-    }
-    // server_info.features 是 daemon 自报的公开能力位；缺插件能力时在首次 RPC 前停，
-    // 不比对固定版本号，也不把客户端版本当作服务端支持。
-    const features = info && typeof info.features === 'object' && info.features ? info.features : {};
-    if (features[req.requiredFeature] !== true) {
-      process.stdout.write(JSON.stringify({ ok: false, code: 'capability_missing', stage: 'identity',
-        serverId: out.serverId, daemonVersion: out.daemonVersion }));
-      return;
-    }
-    out.stage = 'rpc';
-    const results = [];
-    for (const call of req.calls) {
-      if (!req.allowedMethods.includes(call.method)) {
-        process.stdout.write(JSON.stringify({ ok: false, code: 'method_not_allowed', stage: 'rpc' }));
-        return;
+    for await (const line of lines) {
+      const req = JSON.parse(line);
+      if (!client) {
+        const root = path.join(req.cliRoot, 'node_modules', '@getpaseo', 'client');
+        const { createHostClient } = require(path.join(root, 'dist', 'node', 'index.js'));
+        const config = {
+          clientId: 'agent-sync-paseo-observatory', clientType: 'cli',
+          connectTimeoutMs: req.timeoutMs, reconnect: { enabled: false },
+        };
+        if (req.usePassword && process.env.PASEO_PASSWORD) config.password = process.env.PASEO_PASSWORD;
+        client = createHostClient(req.target, config);
+        await client.connect();
       }
-      results.push(await client.invokePluginRpc(req.plugin, call.method, call.input));
+      const info = client.getLastServerInfoMessage();
+      if (!req.serverId?.trim() || info?.serverId !== req.serverId)
+        return send({ ok: false, code: 'identity_mismatch' });
+      if (info.features?.[req.requiredFeature] !== true)
+        return send({ ok: false, code: 'capability_missing' });
+      stage = 'rpc';
+      const results = [];
+      for (const call of req.calls) {
+        if (!req.allowedMethods.includes(call.method))
+          return send({ ok: false, code: 'method_not_allowed' });
+        results.push(await client.invokePluginRpc(req.plugin, call.method, call.input));
+      }
+      send({ ok: true, serverId: info.serverId, daemonVersion: info.version, results });
+      if (!stream) return;
     }
-    process.stdout.write(JSON.stringify({ ok: true, serverId: out.serverId,
-      daemonVersion: out.daemonVersion, results }));
   } catch (error) {
-    // 0.17.4 的 DaemonAuthenticationError 只带 name 和 reason，没有 code。
-    const name = error && typeof error === 'object' ? error.name : '';
-    const reason = error && typeof error === 'object' ? error.reason : '';
-    const authFailure = name === 'DaemonAuthenticationError'
-      && (reason === 'password_required' || reason === 'incorrect_password');
-    process.stdout.write(JSON.stringify({ ok: false,
-      code: authFailure ? 'auth' : (out.stage === 'rpc' ? 'rpc_error' : 'connect_error'),
-      stage: out.stage }));
+    const auth = error?.name === 'DaemonAuthenticationError'
+      && ['password_required', 'incorrect_password'].includes(error.reason);
+    send({ ok: false, code: auth ? 'auth' : stage + '_error' });
   } finally {
-    try { await client.close(); } catch (_) { /* 关闭失败不改变已得结论 */ }
+    lines.close();
+    if (client) try { await client.close(); } catch (_) { /* 已返回结果 */ }
   }
 })();
 """
@@ -475,6 +472,10 @@ def run_bridge(cli_root, target, server_id, calls, allow_password, timeout_s, no
         "allowedMethods": sorted(METHODS),
         "calls": [{"method": m, "input": i} for m, i in calls],
     }, allow_password, timeout_s, node)
+    return _check_bridge(payload)
+
+
+def _check_bridge(payload):
     if payload.get("ok"):
         return payload
     code = payload.get("code")
@@ -590,17 +591,59 @@ def _clip_text(value, limit):
     return text[:limit]
 
 
-def _refs(value):
-    """只保留有界、可定位的引用 ID，不转发原始证据。"""
-    if not isinstance(value, list):
-        return []
-    refs = []
-    for item in value:
-        if isinstance(item, str) and REF_RE.fullmatch(item) and item not in refs:
-            refs.append(item)
-            if len(refs) >= DETAIL_REFS_MAX:
-                break
-    return refs
+def _timestamp(value):
+    if not isinstance(value, str) or not re.fullmatch(
+            r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)", value):
+        return None
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value
+
+
+def _times(job, feedback_key, summary=False):
+    completed = _timestamp(job.get("completedAt"))
+    updated = _timestamp(job.get("updatedAt"))
+    # 清单摘要不含反馈映射，不能据 updatedAt 推生成时间；只有完整报告且可靠
+    # 无反馈（映射为对象且为空）时，才允许旧版回退到 updatedAt。
+    feedback = job.get(feedback_key)
+    legacy = (not summary and job.get("completedAt") is None
+              and isinstance(feedback, dict) and feedback == {})
+    return {"createdAt": _timestamp(job.get("createdAt")), "updatedAt": updated,
+            "completedAt": completed, "writtenAt": completed or (updated if legacy else None)}
+
+
+def _references(value, mapping=None):
+    """过滤、去重、限长后显式报告覆盖情况。仅显式 null 是整份报告引用。"""
+    refs, seen = [], set()
+    missing = 0
+    truncated = False
+    for ref in value if isinstance(value, list) else ():
+        if not isinstance(ref, str) or not REF_RE.fullmatch(ref):
+            missing += 1
+            continue
+        if ref in seen:
+            continue
+        seen.add(ref)
+        entry = ref
+        if mapping is not None:
+            source = mapping.get(ref) if isinstance(mapping, dict) else None
+            if not isinstance(source, dict) or "findingId" not in source:
+                missing += 1
+                continue
+            job_id, fid = source.get("jobId"), source["findingId"]
+            if not _valid_id(job_id, JOB_ID_MAX) or (
+                    fid is not None and not _valid_id(fid, ENTRY_ID_MAX)):
+                missing += 1
+                continue
+            entry = {"ref": ref, "jobId": job_id, "findingId": fid}
+        if len(refs) < DETAIL_REFS_MAX:
+            refs.append(entry)
+        else:
+            truncated = True
+    return {"evidenceRefs": refs, "refsTruncated": truncated, "invalidRefs": missing,
+            "refsMissing": not isinstance(value, list) or not value}
 
 
 def _text_list(value, max_items, limit):
@@ -624,38 +667,12 @@ def _finding_details(finding):
         "category": _enum(finding.get("category"), FINDING_CATEGORIES),
         "title": _clip_text(finding.get("title"), DETAIL_TITLE_MAX),
         "recommendation": _clip_text(finding.get("recommendation"), DETAIL_TEXT_MAX),
-        "evidenceRefs": _refs(finding.get("evidence")),
+        **_references(finding.get("evidence")),
     }
 
 
 def _valid_id(value, limit):
-    return isinstance(value, str) and 0 < len(value) <= limit
-
-
-def _suggestion_refs(value, evidence_map):
-    """建议引用只投影映射中的 {ref,jobId,findingId}，缺映射或非法值略过。"""
-    if not isinstance(value, list):
-        return []
-    mapping = evidence_map if isinstance(evidence_map, dict) else {}
-    refs = []
-    seen = set()
-    for item in value:
-        if not isinstance(item, str) or not REF_RE.fullmatch(item) or item in seen:
-            continue
-        seen.add(item)
-        mapped = mapping.get(item)
-        if not isinstance(mapped, dict):
-            continue
-        job_id = mapped.get("jobId")
-        finding_id = mapped.get("findingId")
-        if not _valid_id(job_id, JOB_ID_MAX):
-            continue
-        if finding_id is not None and not _valid_id(finding_id, ENTRY_ID_MAX):
-            continue
-        refs.append({"ref": item, "jobId": job_id, "findingId": finding_id})
-        if len(refs) >= DETAIL_REFS_MAX:
-            break
-    return refs
+    return isinstance(value, str) and 0 < len(value) <= limit and bool(value.strip())
 
 
 def _action_details(action, evidence_map):
@@ -667,7 +684,7 @@ def _action_details(action, evidence_map):
         "title": _clip_text(action.get("title"), DETAIL_TITLE_MAX),
         "why": _clip_text(action.get("why"), DETAIL_TEXT_MAX),
         "steps": _text_list(action.get("steps"), DETAIL_STEPS_MAX, DETAIL_STEP_MAX),
-        "evidenceRefs": _suggestion_refs(action.get("evidence"), evidence_map),
+        **_references(action.get("evidence"), evidence_map or {}),
     }
 
 
@@ -688,7 +705,10 @@ def project_report(job, details=False):
         if details:
             item.update(_finding_details(finding))
         items.append(item)
-    return {"jobId": job.get("id"), "findings": items}
+    view = {"jobId": job.get("id"), "findings": items}
+    if details:
+        view.update(_times(job, "findingFeedback"))
+    return view
 
 
 def project_suggestions(job, details=False):
@@ -705,7 +725,27 @@ def project_suggestions(job, details=False):
         if details:
             item.update(_action_details(action, job.get("evidence")))
         items.append(item)
-    return {"jobId": job.get("id"), "actions": items}
+    view = {"jobId": job.get("id"), "actions": items}
+    if details:
+        view.update(_times(job, "feedback"))
+    return view
+
+
+def _collect_entries(job, kind, details=False):
+    """清点用逐条投影：缺失/非法条目只计为无效并隔离，保留其余有效项与原始顺序。
+
+    返回 (items, raws, invalid)：items 与 raws 一一对齐，供引用按原项映射。
+    """
+    finding = kind == "finding"
+    field = "findings" if finding else "actions"
+    report = job.get("report")
+    if not isinstance(report, dict) or not isinstance(report.get(field), list):
+        raise Fail(RC_INPUT, "report_unavailable")
+    raws = [raw for raw in report[field]
+            if isinstance(raw, dict) and _valid_id(raw.get("id"), ENTRY_ID_MAX)]
+    project = project_report if finding else project_suggestions
+    view = project({**job, "report": {field: raws}}, details=details)
+    return view[field], raws, len(report[field]) - len(raws)
 
 
 def _check_id(value, limit):
@@ -754,24 +794,13 @@ def emit(payload):
     sys.stdout.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
 
 
-def project_report_strict(job, details=False):
-    """清点专用：报告或条目结构不完整时明确失败，不静默丢条目当零。"""
-    report = job.get("report")
-    if not isinstance(report, dict) or not isinstance(report.get("findings"), list):
-        raise Fail(RC_INPUT, "report_unavailable")
-    for finding in report.get("findings"):
-        if not isinstance(finding, dict) or not isinstance(finding.get("id"), str) or not finding.get("id"):
-            raise Fail(RC_INPUT, "report_entry_invalid")
-    return project_report(job, details=details)
-
-
 def project_suggestions_strict(job, details=False):
     """清点专用：已完成建议缺报告或条目结构不完整时明确失败。"""
     report = job.get("report")
     if not isinstance(report, dict) or not isinstance(report.get("actions"), list):
         raise Fail(RC_INPUT, "report_unavailable")
     for action in report.get("actions"):
-        if not isinstance(action, dict) or not isinstance(action.get("id"), str) or not action.get("id"):
+        if not isinstance(action, dict) or not _valid_id(action.get("id"), ENTRY_ID_MAX):
             raise Fail(RC_INPUT, "report_entry_invalid")
     return project_suggestions(job, details=details)
 
@@ -806,29 +835,326 @@ def _remaining(ctx):
     return None if deadline is None else deadline - _monotonic()
 
 
+class InventoryBridge:
+    """只读命令内顺序复用，超时销毁连接，禁止重发失败项。"""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.proc = None
+        self.connections = self.calls = 0
+        self.requests = set()
+
+    def close(self):
+        proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        with proc:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=0.25)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+    def read(self, method, data, timeout):
+        ctx = self.ctx
+        if METHODS.get(method) != "read":
+            raise Fail(RC_ENV, "rpc_method_not_allowed")
+        if not ctx["node"] or not os.path.isfile(ctx["node"]):
+            raise Fail(RC_ENV, "node_unresolved")
+        self.calls += 1
+        self.requests.add((method, data.get("jobId")))
+        if os.name != "posix":
+            # 非 POSIX 平台走逐次连接：每次只读 RPC 用原单次桥，仍保留身份与能力门禁、零写。
+            self.connections += 1
+            return run_bridge(ctx["cli"], ctx["target"], ctx["server_id"], [(method, data)],
+                              ctx["allow_password"], timeout, ctx["node"])
+        try:
+            return self._exchange(method, data, timeout)
+        except (OSError, ValueError, RecursionError):
+            self.close()
+            raise Fail(RC_ENV, "bridge_failed")
+        except Fail:
+            self.close()
+            raise
+
+    def _exchange(self, method, data, timeout):
+        ctx = self.ctx
+        end = time.monotonic() + timeout
+        if self.proc is None:
+            self.proc = subprocess.Popen(
+                [ctx["node"], "-e", NODE_BRIDGE, "inventory"], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
+                env=child_env(ctx["allow_password"]), cwd="/")
+            self.connections += 1
+        request = {"cliRoot": ctx["cli"], "target": ctx["target"], "serverId": ctx["server_id"],
+                   "plugin": RPC_PLUGIN, "timeoutMs": min(timeout, 30) * 1000,
+                   "requiredFeature": REQUIRED_DAEMON_FEATURE, "usePassword": ctx["allow_password"],
+                   "allowedMethods": [m for m in METHODS if METHODS[m] == "read"],
+                   "calls": [{"method": method, "input": data}]}
+        wire = json.dumps(request).encode() + b"\n"
+        raw = bytearray()
+        with selectors.DefaultSelector() as selector:
+            os.set_blocking(self.proc.stdin.fileno(), False)
+            selector.register(self.proc.stdin, selectors.EVENT_WRITE)
+            while wire:
+                remaining = end - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    raise Fail(RC_ENV, "bridge_timeout")
+                written = self.proc.stdin.write(wire)
+                if written:
+                    wire = wire[written:]
+            selector.unregister(self.proc.stdin)
+            selector.register(self.proc.stdout, selectors.EVENT_READ)
+            while not raw.endswith(b"\n"):
+                remaining = end - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    raise Fail(RC_ENV, "bridge_timeout")
+                chunk = self.proc.stdout.read(65536)
+                if not chunk:
+                    raise Fail(RC_ENV, "bridge_failed")
+                raw.extend(chunk)
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            raise Fail(RC_ENV, "bridge_unparsable")
+        return _check_bridge(payload)
+
+
 def _inventory_call(ctx, method, input_value):
-    """单次 RPC 复用既有桥；剩余全批时间不足时先停，不越期限。"""
     remaining = _remaining(ctx)
     if remaining is not None and remaining < 1:
         raise Fail(RC_ENV, "batch_timeout")
-    timeout = ctx["timeout"]
-    if remaining is not None:
-        timeout = min(timeout, int(remaining))
-    return run_bridge(ctx["cli"], ctx["target"], ctx["server_id"],
-                      [(method, input_value)], ctx["allow_password"], timeout, ctx["node"])
+    timeout = min(ctx["timeout"], int(remaining)) if remaining is not None else ctx["timeout"]
+    return ctx["reader"].read(method, input_value, timeout)
 
 
 def _valid_job_id(value):
-    return isinstance(value, str) and 0 < len(value) <= JOB_ID_MAX
+    return _valid_id(value, JOB_ID_MAX)
+
+
+def _baseline(args, server_id, scope):
+    if not args.baseline_stdin:
+        return {}
+    try:
+        raw = sys.stdin.read(8 * 1024 * 1024 + 1)
+        if len(raw) > 8 * 1024 * 1024:
+            raise ValueError
+        old = json.loads(raw)
+        if (not isinstance(old, dict) or old.get("serverId") != server_id
+                or old.get("scope") != scope or old.get("complete") is not True
+                or old.get("command") not in ("inventory", "plan") or old.get("delta") is not False):
+            raise ValueError
+        result = {}
+        for kind in ("finding", "suggestion"):
+            for job in old[kind + "s"]["jobs"]:
+                key = (kind, job["jobId"])
+                if not _valid_job_id(key[1]) or key in result or type(job["pending"]) is not bool:
+                    raise ValueError
+                result[key] = job
+        return result
+    except (ValueError, KeyError, TypeError, RecursionError):
+        raise Fail(RC_INPUT, "baseline_invalid")
+
+
+def _list_jobs(ctx, args, kind, bucket, issues):
+    finding = kind == "finding"
+    method = "observatory.insights." + ("list" if finding else "suggestions")
+    request = {"agentId": args.agent_id} if finding and args.agent_id else {}
+    data = expect_read(_inventory_call(ctx, method, request), 0)
+    if data.get("available") is False:
+        raise Fail(RC_ENV, "observatory_unavailable")
+    rows = data.get("jobs" if finding else "history")
+    if not isinstance(rows, list):
+        raise Fail(RC_ENV, "jobs_unavailable" if finding else "history_unavailable")
+    if len(rows) >= (LIST_JOBS_MAX if finding else SUGGESTION_HISTORY_MAX):
+        if not finding:
+            bucket["historyTruncated"] = True
+        _issue(issues, kind, None, "list_limit" if finding else "history_limit")
+    occurrences = Counter(row["id"] for row in rows
+                          if isinstance(row, dict) and _valid_job_id(row.get("id")))
+    for job_id, count in occurrences.items():
+        if count > 1:
+            _issue(issues, kind, job_id, "duplicate_job_id")
+    jobs, history_status = {}, {}
+    for row in rows:
+        if not isinstance(row, dict):
+            _issue(issues, kind, None, "job_entry_invalid")
+            continue
+        job_id = row.get("id")
+        if not _valid_job_id(job_id):
+            _issue(issues, kind, None, "job_id_invalid")
+            continue
+        if occurrences[job_id] > 1:
+            continue
+        if finding and args.agent_id and row.get("agentId") != args.agent_id:
+            # 过滤范围内清单归属缺失或不符：不请求该报告，按不完整报告。
+            _issue(issues, kind, job_id, "agent_mismatch")
+            continue
+        if finding:
+            if row.get("reportAvailable") is False:
+                bucket["unavailable"] += 1
+                continue
+            if row.get("reportAvailable") is not True:
+                bucket["unknownAvailability"] += 1
+                _issue(issues, kind, job_id, "report_availability_unknown")
+                continue
+            bucket["available"] += 1
+            jobs[job_id] = row
+            continue
+        history_status[job_id] = row.get("status")
+        if row.get("status") != "completed":
+            if _enum(row.get("status"), SUGGESTION_JOB_STATUSES) is None:
+                _issue(issues, kind, job_id, "job_status_invalid")
+            continue
+        jobs[job_id] = row
+    default = None
+    if not finding:
+        raw_default = data.get("job")
+        if isinstance(raw_default, dict):
+            key = raw_default.get("id")
+            if not _valid_job_id(key):
+                _issue(issues, kind, None, "job_id_invalid")
+            elif key in history_status and history_status[key] != raw_default.get("status"):
+                # 默认报告与同 ID 历史摘要状态冲突：标不完整且不办理该 ID，保留其余项。
+                _issue(issues, kind, key, "suggestion_status_conflict")
+                jobs.pop(key, None)
+            elif _enum(raw_default.get("status"), SUGGESTION_JOB_STATUSES) is None:
+                _issue(issues, kind, key, "job_status_invalid")
+            elif raw_default.get("status") == "completed":
+                default = raw_default
+                if key not in occurrences:
+                    jobs[key] = raw_default
+        bucket["listed"] = len(jobs)
+    return jobs, default
+
+
+def _record_job(args, kind, bucket, job, issues):
+    finding = kind == "finding"
+    key, field = _entry_key(kind)
+    job_id = job["id"]
+    items, raws, invalid = _collect_entries(job, kind, details=args.details)
+    if invalid:
+        _issue(issues, kind, job_id, "report_entry_invalid")
+    ids = Counter(i[key] for i in items)
+    for entry_id, count in ids.items():
+        if count > 1:
+            _issue(issues, kind, job_id, "duplicate_entry_id", entry_id)
+    good = [i for i in items if ids[i[key]] == 1]
+    counts, unknown = _status_counts(good, key, bucket["statusCounts"])
+    bucket["read"] += 1
+    bucket["entries"] += len(items)
+    for status, count in counts.items():
+        bucket["statusCounts"][status] += count
+    for entry_id in unknown:
+        _issue(issues, kind, job_id, "status_unknown", entry_id)
+    pending = [i for i in good if i["status"] in ("open", "adopted")]
+    if pending:
+        bucket["unhandledJobs"].append(job_id)
+        bucket["unhandled"].extend({"jobId": job_id, key: i[key]} for i in pending)
+    row = {"jobId": job_id, "entries": len(items), "pending": bool(pending),
+           **_times(job, "findingFeedback" if finding else "feedback")}
+    if finding:
+        row["resolved"] = counts.get("resolved", 0)
+        source = job.get("source")
+        if isinstance(source, dict):
+            row["capturedAt"] = _timestamp(source.get("capturedAt"))
+            row["endSeq"] = _count(source.get("endSeq"))
+    if args.details or args.unhandled_only or args.command == "plan":
+        if not finding and args.command == "plan" and not args.details:
+            for item, raw in zip(items, raws):
+                item.update(_references(raw.get("evidence"), job.get("evidence") or {}))
+        for item in good:
+            if item.get("refsTruncated") or item.get("invalidRefs"):
+                _issue(issues, kind, job_id, "references_incomplete", item[key])
+        row[field] = pending if args.unhandled_only else good
+    bucket["jobs"].append(row)
+
+
+def _collect(ctx, args, kind, bucket, issues, baseline):
+    finding = kind == "finding"
+    jobs, default = _list_jobs(ctx, args, kind, bucket, issues)
+    method = "observatory.insights." + ("report" if finding else "suggestions")
+    for job_id, summary in jobs.items():
+        previous = baseline.pop((kind, job_id), None)
+        stamp = _timestamp(summary.get("updatedAt"))
+        count = _count(summary.get("findings" if finding else "actions"))
+        resolved_ok = True
+        if finding:
+            prev_resolved = previous.get("resolved") if previous else None
+            cur_resolved = _count(summary.get("resolvedFindings"))
+            resolved_ok = (isinstance(prev_resolved, int)
+                           and not isinstance(prev_resolved, bool)
+                           and cur_resolved is not None
+                           and prev_resolved == cur_resolved)
+        # 已随清单取得的完整报告直接核验，不让历史摘要遮蔽已知变化。
+        embedded = default is not None and default["id"] == job_id
+        if (not embedded and previous and not previous["pending"] and stamp and previous.get("updatedAt") == stamp
+                and count is not None and previous.get("entries") == count
+                and previous.get("completedAt") == _timestamp(summary.get("completedAt"))
+                and resolved_ok
+                and (finding or _count(summary.get("openActions")) == 0)):
+            bucket["skippedUnchanged"].append(job_id)
+            continue
+        try:
+            if embedded:
+                job = default
+            else:
+                if _remaining(ctx) <= 0:
+                    raise Fail(RC_ENV, "batch_timeout")
+                payload = _inventory_call(ctx, method, {"jobId": job_id})
+                job = _job_from(expect_read(payload, 0), job_id)
+            if not finding and job.get("status") != "completed":
+                raise Fail(RC_VERIFY, "suggestion_status_changed")
+            if finding and args.agent_id and "agentId" in job and job.get("agentId") != args.agent_id:
+                # 报告返回明确不同归属：拒绝投影，计为不完整。
+                raise Fail(RC_VERIFY, "agent_mismatch")
+            _record_job(args, kind, bucket, job, issues)
+        except Fail as exc:
+            if exc.rc in (RC_AUTH, RC_IDENTITY) or exc.code in SHARED_ENV_GATES:
+                raise
+            _issue(issues, kind, job_id, exc.code)
+
+
+def _plan(findings, suggestions):
+    """只跟随清单内精确引用。报告级、缺失或歧义引用均不扩大读取范围。"""
+    known = {j["jobId"]: {i["findingId"] for i in j["findings"]} for j in findings["jobs"]}
+    reverse = {}
+    plan = {"suggestions": [], "linked": [], "unlinked": [], "needsReferenceCheck": []}
+    for job in suggestions["jobs"]:
+        for item in job["actions"]:
+            action = {"jobId": job["jobId"], "actionId": item["actionId"]}
+            refs = []
+            for ref in item["evidenceRefs"]:
+                jid, fid = ref["jobId"], ref["findingId"]
+                level = "report" if fid is None else "finding"
+                matched = jid in known and (fid is None or fid in known[jid])
+                refs.append({**ref, "scope": level, "matched": matched})
+                if matched and fid is not None:
+                    links = reverse.setdefault((jid, fid), [])
+                    if action not in links:
+                        links.append(action)
+            if (item["refsMissing"] or item["refsTruncated"] or item["invalidRefs"]
+                    or any(not ref["matched"] or ref["scope"] == "report" for ref in refs)):
+                plan["needsReferenceCheck"].append(action)
+            if item["status"] in ("open", "adopted"):
+                plan["suggestions"].append({**action, "status": item["status"], "references": refs})
+    for item in findings["unhandled"]:
+        links = reverse.get((item["jobId"], item["findingId"]), [])
+        if links:
+            plan["linked"].append({**item, "suggestions": links})
+        else:
+            plan["unlinked"].append(item)
+    return plan
 
 
 def cmd_inventory(args, ctx):
     """只读全量清点：报告与建议分别计数，并列出未处理 ID。"""
     if args.agent_id is not None:
         _check_id(args.agent_id, 256)
+        if args.kind == "suggestion":
+            raise Fail(RC_INPUT, "suggestion_agent_filter_unsupported")
     issues = []
     ctx["deadline"] = _monotonic() + ctx["batch_timeout"]
-    server_id = None
+    start = time.monotonic()
     findings = {
         "available": 0, "unavailable": 0, "unknownAvailability": 0,
         "read": 0, "entries": 0, "statusCounts": {s: 0 for s in FINDING_STATUSES},
@@ -839,193 +1165,40 @@ def cmd_inventory(args, ctx):
         "statusCounts": {s: 0 for s in SUGGESTION_STATUSES},
         "unhandled": [], "unhandledJobs": [], "historyTruncated": False, "complete": True,
     }
-
-    # 发现：list 返回的 jobId 是唯一来源；只读取 list 标为可读的报告。
-    listed_jobs = []
+    scope = {"agentId": args.agent_id} if args.agent_id else {}
+    if args.kind != "both":
+        scope["kind"] = args.kind
+    baseline = _baseline(args, ctx["server_id"], scope)
+    reader = ctx["reader"] = InventoryBridge(ctx)
     try:
-        payload = _inventory_call(
-            ctx, "observatory.insights.list",
-            {"agentId": args.agent_id} if args.agent_id else {})
-        if isinstance(payload.get("serverId"), str):
-            server_id = payload.get("serverId")
-        data = expect_read(payload, 0)
-        if data.get("available") is False:
-            findings["complete"] = False
-            _issue(issues, "finding", None, "observatory_unavailable")
-        jobs = data.get("jobs")
-        if not isinstance(jobs, list):
-            findings["complete"] = False
-            _issue(issues, "finding", None, "jobs_unavailable")
-            jobs = []
-        if len(jobs) >= LIST_JOBS_MAX:
-            findings["complete"] = False
-            _issue(issues, "finding", None, "list_limit")
-        seen_jobs = set()
-        for job in jobs:
-            if not isinstance(job, dict):
-                findings["complete"] = False
-                _issue(issues, "finding", None, "job_entry_invalid")
+        for kind, bucket in (("finding", findings), ("suggestion", suggestions)):
+            bucket.update(jobs=[], skippedUnchanged=[], included=args.kind in (kind, "both"))
+            if not bucket["included"]:
                 continue
-            available = job.get("reportAvailable")
-            if available is True:
-                findings["available"] += 1
-                job_id = job.get("id")
-                if not (isinstance(job_id, str) and job_id in seen_jobs):
-                    listed_jobs.append(job_id)
-                    if isinstance(job_id, str):
-                        seen_jobs.add(job_id)
-            elif available is False:
-                # 清单明示不可读：不在“可读报告”范围内，只计数，不当作发现为零。
-                findings["unavailable"] += 1
-            else:
-                findings["unknownAvailability"] += 1
-                findings["complete"] = False
-                _issue(issues, "finding", job.get("id"), "report_availability_unknown")
-    except Fail as exc:
-        if exc.rc in (RC_AUTH, RC_IDENTITY):
-            raise
-        findings["complete"] = False
-        _issue(issues, "finding", None, exc.code)
-
-    for index, job_id in enumerate(listed_jobs):
-        if not _valid_job_id(job_id):
-            findings["complete"] = False
-            _issue(issues, "finding", None, "job_id_invalid")
-            continue
-        remaining = _remaining(ctx)
-        if remaining is not None and remaining <= 0:
-            findings["complete"] = False
-            for rest in listed_jobs[index:]:
-                _issue(issues, "finding", rest if _valid_job_id(rest) else None, "batch_timeout")
-            break
-        try:
-            payload = _inventory_call(ctx, "observatory.insights.report", {"jobId": job_id})
-            if server_id is None and isinstance(payload.get("serverId"), str):
-                server_id = payload.get("serverId")
-            job = _job_from(expect_read(payload, 0), job_id)
-            view = project_report_strict(job)
-        except Fail as exc:
-            if exc.rc in (RC_AUTH, RC_IDENTITY):
-                raise
-            findings["complete"] = False
-            _issue(issues, "finding", job_id, exc.code)
-            if exc.code == "batch_timeout":
-                for rest in listed_jobs[index + 1:]:
-                    _issue(issues, "finding", rest if _valid_job_id(rest) else None, "batch_timeout")
-                break
-            continue
-        findings["read"] += 1
-        items = view.get("findings") or []
-        findings["entries"] += len(items)
-        counts, unknown = _status_counts(items, "findingId", FINDING_STATUSES)
-        for status, count in counts.items():
-            findings["statusCounts"][status] += count
-        for entry_id in unknown:
-            findings["complete"] = False
-            _issue(issues, "finding", job_id, "status_unknown", entry_id)
-        open_items = [item for item in items if item.get("status") == "open"]
-        if open_items:
-            findings["unhandledJobs"].append(job_id)
-            findings["unhandled"].extend(
-                {"jobId": job_id, "findingId": item.get("findingId")} for item in open_items)
-
-    # 建议：history 的 jobId 是唯一来源；只清点 status=completed 的建议。
-    # 首次 suggestions({}) 已附默认 completed job 的完整报告，本轮直接复用，
-    # 同一对象不再按 jobId 重取；其余完成报告各读取一次。
-    suggestion_jobs = []
-    preloaded = {}
-    try:
-        payload = _inventory_call(ctx, "observatory.insights.suggestions", {})
-        if server_id is None and isinstance(payload.get("serverId"), str):
-            server_id = payload.get("serverId")
-        data = expect_read(payload, 0)
-        history = data.get("history")
-        if not isinstance(history, list):
-            suggestions["complete"] = False
-            _issue(issues, "suggestion", None, "history_unavailable")
-            history = []
-        # history 达到公开上限时，无法证明没有更早的已完成建议。
-        suggestions["historyTruncated"] = len(history) >= SUGGESTION_HISTORY_MAX
-        if suggestions["historyTruncated"]:
-            suggestions["complete"] = False
-            _issue(issues, "suggestion", None, "history_limit")
-        seen = set()
-        for item in history:
-            if not isinstance(item, dict) or item.get("status") != "completed":
-                continue
-            job_id = item.get("id")
-            if not _valid_job_id(job_id):
-                suggestions["complete"] = False
-                _issue(issues, "suggestion", None, "job_id_invalid")
-                continue
-            if job_id not in seen:
-                seen.add(job_id)
-                suggestion_jobs.append(job_id)
-        default_job = data.get("job")
-        if isinstance(default_job, dict) and default_job.get("status") == "completed":
-            job_id = default_job.get("id")
-            if _valid_job_id(job_id):
-                preloaded[job_id] = default_job
-                if job_id not in seen:
-                    seen.add(job_id)
-                    suggestion_jobs.append(job_id)
-    except Fail as exc:
-        if exc.rc in (RC_AUTH, RC_IDENTITY):
-            raise
-        suggestions["complete"] = False
-        _issue(issues, "suggestion", None, exc.code)
-
-    suggestions["listed"] = len(suggestion_jobs)
-    for index, job_id in enumerate(suggestion_jobs):
-        job = preloaded.get(job_id)
-        if job is None:
-            remaining = _remaining(ctx)
-            if remaining is not None and remaining <= 0:
-                suggestions["complete"] = False
-                for rest in suggestion_jobs[index:]:
-                    _issue(issues, "suggestion", rest, "batch_timeout")
-                break
-        try:
-            if job is None:
-                payload = _inventory_call(
-                    ctx, "observatory.insights.suggestions", {"jobId": job_id})
-                if server_id is None and isinstance(payload.get("serverId"), str):
-                    server_id = payload.get("serverId")
-                job = _job_from(expect_read(payload, 0), job_id)
-            view = project_suggestions_strict(job)
-        except Fail as exc:
-            if exc.rc in (RC_AUTH, RC_IDENTITY):
-                raise
-            suggestions["complete"] = False
-            _issue(issues, "suggestion", job_id, exc.code)
-            if exc.code == "batch_timeout":
-                for rest in suggestion_jobs[index + 1:]:
-                    _issue(issues, "suggestion", rest, "batch_timeout")
-                break
-            continue
-        suggestions["read"] += 1
-        items = view.get("actions") or []
-        suggestions["entries"] += len(items)
-        counts, unknown = _status_counts(items, "actionId", SUGGESTION_STATUSES)
-        for status, count in counts.items():
-            suggestions["statusCounts"][status] += count
-        for entry_id in unknown:
-            suggestions["complete"] = False
-            _issue(issues, "suggestion", job_id, "status_unknown", entry_id)
-        unhandled_items = [item for item in items if item.get("status") in ("open", "adopted")]
-        if unhandled_items:
-            suggestions["unhandledJobs"].append(job_id)
-            suggestions["unhandled"].extend(
-                {"jobId": job_id, "actionId": item.get("actionId")} for item in unhandled_items)
-
-    complete = findings["complete"] and suggestions["complete"] and not issues
-    out = {
-        "ok": complete, "command": "inventory",
-        "serverId": server_id or ctx["server_id"],
-        "scope": {"agentId": args.agent_id} if args.agent_id else {},
-        "findings": findings, "suggestions": suggestions,
-        "complete": complete, "issues": issues,
-    }
+            before = len(issues)
+            try:
+                _collect(ctx, args, kind, bucket, issues, baseline)
+            except Fail as exc:
+                if exc.rc in (RC_AUTH, RC_IDENTITY) or exc.code in SHARED_ENV_GATES:
+                    raise
+                _issue(issues, kind, None, exc.code)
+            bucket["complete"] = len(issues) == before
+    finally:
+        reader.close()
+    for kind, job_id in baseline:
+        (findings if kind == "finding" else suggestions)["complete"] = False
+        _issue(issues, kind, job_id, "baseline_job_not_visible")
+    complete = not issues
+    out = {"ok": complete, "command": args.command, "serverId": ctx["server_id"],
+           "scope": scope, "findings": findings, "suggestions": suggestions,
+           "complete": complete, "delta": args.baseline_stdin, "issues": issues}
+    if args.command == "plan":
+        out["plan"] = _plan(findings, suggestions)
+    if args.stats:
+        out["stats"] = {"connections": reader.connections, "rpcCalls": reader.calls,
+                        "repeatedReads": reader.calls - len(reader.requests),
+                        "elapsedMs": round((time.monotonic() - start) * 1000),
+                        "skippedUnchanged": sum(len(b["skippedUnchanged"]) for b in (findings, suggestions))}
     if not complete:
         out["code"] = "inventory_incomplete"
     emit(out)
@@ -1059,7 +1232,7 @@ def cmd_report_list(args, ctx):
         job_id = job.get("id")
         rows.append({"jobId": job_id if _valid_job_id(job_id) else None,
                      "agentId": job.get("agentId") if isinstance(job.get("agentId"), str) else None,
-                     "createdAt": job.get("createdAt") if isinstance(job.get("createdAt"), str) else None,
+                     **_times(job, "findingFeedback", summary=True),
                      "findings": findings, "resolved": resolved,
                      "reportAvailable": available})
     emit({**base, "ok": True, "count": len(rows), "jobs": rows})
@@ -1097,8 +1270,9 @@ def cmd_suggestion_list(args, ctx):
             "jobId": job_id if _valid_job_id(job_id) else None,
             "status": _enum(item.get("status"), SUGGESTION_JOB_STATUSES),
             "trigger": _enum(item.get("trigger"), SUGGESTION_TRIGGERS),
-            "createdAt": _clip_text(item.get("createdAt"), 64),
-            "updatedAt": _clip_text(item.get("updatedAt"), 64),
+            "createdAt": _timestamp(item.get("createdAt")),
+            "updatedAt": _timestamp(item.get("updatedAt")),
+            "completedAt": _timestamp(item.get("completedAt")),
             "actions": _count(item.get("actions")),
             "openActions": _count(item.get("openActions")),
         })
@@ -1143,11 +1317,15 @@ def _entry_key(kind):
 
 
 def _lookup(view, kind, entry_id):
+    """按原 ID 取唯一条目；同报告重复 ID 视为来源歧义，拒绝定位。"""
     key, bucket = _entry_key(kind)
-    for item in view.get(bucket) or []:
-        if item.get(key) == entry_id:
-            return item
-    return None
+    matches = [item for item in (view.get(bucket) or [])
+               if isinstance(item, dict) and item.get(key) == entry_id]
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise Fail(RC_VERIFY, "source_entry_duplicate")
+    return matches[0]
 
 
 def cmd_entry(args, ctx, kind, mode):
@@ -1155,16 +1333,30 @@ def cmd_entry(args, ctx, kind, mode):
     entry_id = args.finding_id if kind == "finding" else args.action_id
     _check_id(args.job_id, JOB_ID_MAX)
     _check_id(entry_id, ENTRY_ID_MAX)
+    expected = getattr(args, "expected_status", None)
     if mode != "verify" and args.status not in valid:
         raise Fail(RC_INPUT, "status_invalid")
+    if expected is not None and expected not in valid:
+        raise Fail(RC_INPUT, "expected_status_invalid")
     before_payload, before = _read_entry(args, ctx, kind)
-    before_item = _lookup(before, kind, entry_id)
+    try:
+        before_item = _lookup(before, kind, entry_id)
+    except Fail as exc:
+        if mode == "verify":
+            emit({"serverId": before_payload.get("serverId"), "jobId": args.job_id,
+                  _entry_key(kind)[0]: entry_id, "beforeStatus": None,
+                  "ok": False, "command": f"{kind} verify", "write": False,
+                  "status": None, "verified": False, "code": exc.code})
+            return RC_VERIFY
+        raise Fail(RC_INPUT, exc.code)
     if before_item is None:
         raise Fail(RC_INPUT, "entry_not_found")
     before_status = before_item.get("status")
     out = {"serverId": before_payload.get("serverId"), "jobId": args.job_id,
            _entry_key(kind)[0]: entry_id,
            "beforeStatus": before_status if before_status in valid else None}
+    if expected is not None:
+        out["expectedStatus"] = expected
     if mode == "verify":
         verified = before_status in valid
         out.update({"ok": verified, "command": f"{kind} verify", "write": False,
@@ -1176,16 +1368,30 @@ def cmd_entry(args, ctx, kind, mode):
     if before_status is None:
         # 与既有 entry_not_found 同级：来源状态不可核时不写，按输入/读取拒绝停止。
         raise Fail(RC_INPUT, "source_status_invalid")
+    at_target = before_status == args.status
     if mode == "dry-run":
         out.update({"ok": True, "command": f"{kind} dry-run", "write": False,
                     "plannedStatus": args.status, "verified": None})
+        if at_target:
+            out["alreadyAtTarget"] = True
+        elif expected is not None and before_status != expected:
+            out.update({"ok": False, "verified": False, "code": "status_drift"})
+            emit(out)
+            return RC_INPUT
         emit(out)
         return RC_OK
-    if before_status == args.status:
+    if at_target:
+        # 已达目标状态：无论 expectedStatus 为何都幂等成功、零写。
         out.update({"ok": True, "command": f"{kind} close", "write": False,
                     "idempotent": True, "afterStatus": args.status, "verified": True})
         emit(out)
         return RC_OK
+    if expected is not None and before_status != expected:
+        out.update({"ok": False, "command": f"{kind} close", "write": False,
+                    "plannedStatus": args.status, "verified": False,
+                    "code": "status_drift"})
+        emit(out)
+        return RC_VERIFY
     write_call = _feedback_call(kind, args.job_id, entry_id, args.status)
     write_state = "sent"
     try:
@@ -1197,18 +1403,25 @@ def cmd_entry(args, ctx, kind, mode):
         if exc.rc in (RC_AUTH, RC_IDENTITY):
             raise
         if exc.code == "job_id_mismatch":
-            emit({"ok": False, "command": f"{kind} close", "write": True,
-                  "writeState": "sent", "plannedStatus": args.status, "code": exc.code})
+            out.update({"ok": False, "command": f"{kind} close", "write": True,
+                        "writeState": "sent", "plannedStatus": args.status,
+                        "code": exc.code})
+            emit(out)
             return RC_VERIFY
         write_state = "unclear"
     # 无论回执如何都只回读一次实际状态；回读不明不重写，ID 不符也不改读别的对象。
     after_item = None
     after_status = None
     read_state = "ok"
+    lookup_error = None
     try:
         _, after = _read_entry(args, ctx, kind)
-        after_item = _lookup(after, kind, entry_id)
-        after_status = after_item.get("status") if after_item else None
+        try:
+            after_item = _lookup(after, kind, entry_id)
+        except Fail as exc:
+            lookup_error = exc.code
+        else:
+            after_status = after_item.get("status") if after_item else None
     except Fail as exc:
         read_state = exc.code
     # 投影后的 None 既可能是条目消失，也可能是非法状态；按原条目是否仍存在区分。
@@ -1221,8 +1434,11 @@ def cmd_entry(args, ctx, kind, mode):
                 "ok": verified})
     if read_state != "ok":
         out["readState"] = read_state
-    if not verified and read_state == "ok" and after_invalid:
-        out["code"] = "source_status_invalid"
+    if not verified and read_state == "ok":
+        if lookup_error is not None:
+            out["code"] = lookup_error
+        elif after_invalid:
+            out["code"] = "source_status_invalid"
     emit(out)
     return RC_OK if verified else RC_VERIFY
 
@@ -1236,7 +1452,9 @@ def _parse_batch_items(raw_items):
             obj = json.loads(raw)
         except ValueError:
             raise Fail(RC_INPUT, "item_invalid")
-        if not isinstance(obj, dict) or set(obj) != {"kind", "jobId", "entryId", "status"}:
+        if not isinstance(obj, dict) or set(obj) not in (
+                {"kind", "jobId", "entryId", "status"},
+                {"kind", "jobId", "entryId", "status", "expectedStatus"}):
             raise Fail(RC_INPUT, "item_invalid")
         kind = obj["kind"]
         if kind not in ("finding", "suggestion"):
@@ -1244,14 +1462,19 @@ def _parse_batch_items(raw_items):
         valid = FINDING_STATUSES if kind == "finding" else SUGGESTION_STATUSES
         if obj["status"] not in valid:
             raise Fail(RC_INPUT, "status_invalid")
+        if "expectedStatus" in obj and obj["expectedStatus"] not in valid:
+            raise Fail(RC_INPUT, "expected_status_invalid")
         _check_id(obj["jobId"], JOB_ID_MAX)
         _check_id(obj["entryId"], ENTRY_ID_MAX)
         key = (kind, obj["jobId"], obj["entryId"])
         if key in seen:
             raise Fail(RC_INPUT, "item_duplicate")
         seen.add(key)
-        items.append({"kind": kind, "jobId": obj["jobId"],
-                      "entryId": obj["entryId"], "status": obj["status"]})
+        item = {"kind": kind, "jobId": obj["jobId"],
+                "entryId": obj["entryId"], "status": obj["status"]}
+        if "expectedStatus" in obj:
+            item["expectedStatus"] = obj["expectedStatus"]
+        items.append(item)
     return items
 
 
@@ -1268,11 +1491,14 @@ def _group_batch_items(items):
 
 
 def _batch_item_out(item):
-    return {
+    out = {
         "kind": item["kind"], "jobId": item["jobId"], "entryId": item["entryId"],
         "plannedStatus": item["status"], "beforeStatus": None, "afterStatus": None,
         "write": False, "writeState": "not_sent", "verified": None, "status": "pending",
     }
+    if item.get("expectedStatus") is not None:
+        out["expectedStatus"] = item["expectedStatus"]
+    return out
 
 
 def _mark_not_attempted(item, code="not_attempted"):
@@ -1354,7 +1580,13 @@ def cmd_feedback(args, ctx):
             continue
         writable = []
         for oi in group_items:
-            found = _lookup(view, kind, oi["entryId"])
+            try:
+                found = _lookup(view, kind, oi["entryId"])
+            except Fail as exc:
+                # 同报告重复 entry ID 只拒绝该歧义项，其余独立项照常。
+                oi.update({"verified": False, "status": "unverified",
+                           "code": exc.code})
+                continue
             if found is None:
                 oi.update({"verified": False, "status": "unverified",
                            "code": "entry_not_found"})
@@ -1367,13 +1599,23 @@ def cmd_feedback(args, ctx):
                 oi.update({"verified": False, "status": "unverified",
                            "code": "source_status_invalid"})
                 continue
+            # 已达目标状态时保持幂等成功、零写，即使与 expectedStatus 不同。
+            if source_status == oi["plannedStatus"]:
+                if write:
+                    oi.update({"writeState": "idempotent", "afterStatus": oi["plannedStatus"],
+                               "verified": True, "status": "verified"})
+                else:
+                    oi["alreadyAtTarget"] = True
+                continue
+            # 显式预期状态与写前实际状态不符即漂移，该项拒绝写入（dry-run 同样报告）。
+            if (oi.get("expectedStatus") is not None
+                    and source_status != oi["expectedStatus"]):
+                oi.update({"verified": False, "status": "unverified",
+                           "code": "status_drift"})
+                continue
             if not write:
                 continue
-            if source_status == oi["plannedStatus"]:
-                oi.update({"writeState": "idempotent", "afterStatus": oi["plannedStatus"],
-                           "verified": True, "status": "verified"})
-            else:
-                writable.append(oi)
+            writable.append(oi)
         if not write or not writable:
             continue
         for idx, oi in enumerate(writable):
@@ -1436,7 +1678,12 @@ def cmd_feedback(args, ctx):
             for oi in group_items:
                 if oi["writeState"] == "not_sent":
                     continue
-                after_item = _lookup(after_view, kind, oi["entryId"])
+                lookup_code = None
+                try:
+                    after_item = _lookup(after_view, kind, oi["entryId"])
+                except Fail as exc:
+                    after_item = None
+                    lookup_code = exc.code
                 after_status = after_item.get("status") if after_item else None
                 if after_status not in (FINDING_STATUSES if kind == "finding"
                                         else SUGGESTION_STATUSES):
@@ -1446,6 +1693,11 @@ def cmd_feedback(args, ctx):
                     oi["verified"] = False
                     oi["status"] = "unverified"
                     oi["code"] = "job_id_mismatch"
+                    continue
+                if lookup_code is not None:
+                    oi["verified"] = False
+                    oi["status"] = "unverified"
+                    oi["code"] = lookup_code
                     continue
                 ok_item = after_item is not None and oi["afterStatus"] == oi["plannedStatus"]
                 oi["verified"] = ok_item
@@ -1515,6 +1767,7 @@ def cmd_feedback(args, ctx):
         "items": out_items,
         "counts": {"total": total, "verified": verified,
                    "unverified": unverified, "pending": pending},
+        "writeStates": dict(Counter(i["writeState"] for i in out_items)),
         "verified": top_verified,
     }
     if stop_rc is not None:
@@ -1523,8 +1776,12 @@ def cmd_feedback(args, ctx):
     elif receipt_mismatch:
         out["receiptMismatch"] = True
         out["code"] = "job_id_mismatch"
+    elif any(i.get("code") == "source_entry_duplicate" for i in out_items):
+        out["code"] = "source_entry_duplicate"
     elif any(i.get("code") == "source_status_invalid" for i in out_items):
         out["code"] = "source_status_invalid"
+    elif any(i.get("code") == "status_drift" for i in out_items):
+        out["code"] = "status_drift"
     elif not ok:
         out["code"] = "feedback_unverified" if write else "entry_not_found"
     emit(out)
@@ -1550,10 +1807,18 @@ def build_parser():
                         help="已核的 @getpaseo/cli 包根或其 bin 文件路径")
     parser.add_argument("--timeout", type=int, default=30, help="单次桥调用上限秒")
     sub = parser.add_subparsers(dest="command", required=True)
-    inventory = sub.add_parser("inventory")
-    inventory.add_argument("--agent-id")
-    inventory.add_argument("--batch-timeout", type=int, default=90,
-                           help="全批期限秒，默认 90；单次 RPC 另受 --timeout 限制")
+    for name in ("inventory", "plan"):
+        inventory = sub.add_parser(name)
+        inventory.add_argument("--agent-id", help="仅过滤发现，建议仍为全局")
+        inventory.add_argument("--batch-timeout", type=int, default=90,
+                               help="全批期限秒，默认 90；单次 RPC 另受 --timeout 限制")
+        inventory.add_argument("--details", action="store_true")
+        inventory.add_argument("--stats", action="store_true")
+        inventory.set_defaults(kind="both", unhandled_only=False, baseline_stdin=False)
+        if name == "inventory":
+            inventory.add_argument("--kind", choices=("both", "finding", "suggestion"), default="both")
+            inventory.add_argument("--unhandled-only", action="store_true")
+            inventory.add_argument("--baseline-stdin", action="store_true")
     timeline = sub.add_parser("timeline")
     timeline_actions = timeline.add_subparsers(dest="action", required=True)
     summary = timeline_actions.add_parser("summary")
@@ -1565,7 +1830,7 @@ def build_parser():
     for action in ("dry-run", "apply"):
         cmd = feedback_actions.add_parser(action)
         cmd.add_argument("--item", action="append", required=True,
-                         help="JSON 对象 {kind,jobId,entryId,status}，可重复")
+                         help="JSON 对象 {kind,jobId,entryId,status}，可选 expectedStatus；可重复")
     for name in ("report", "finding", "suggestion"):
         group = sub.add_parser(name)
         actions = group.add_subparsers(dest="action", required=True)
@@ -1591,6 +1856,8 @@ def build_parser():
                 cmd.add_argument("--action-id", required=True)
                 if action != "verify":
                     cmd.add_argument("--status", required=True)
+                    cmd.add_argument("--expected-status",
+                                     help="可选：写前实际状态必须等于该值，否则拒绝")
         else:
             for action in ("dry-run", "close", "verify"):
                 cmd = actions.add_parser(action)
@@ -1598,6 +1865,8 @@ def build_parser():
                 cmd.add_argument("--finding-id", required=True)
                 if action != "verify":
                     cmd.add_argument("--status", required=True)
+                    cmd.add_argument("--expected-status",
+                                     help="可选：写前实际状态必须等于该值，否则拒绝")
     return parser
 
 
@@ -1620,7 +1889,7 @@ def main(argv=None):
                "allow_password": allow_password, "owner_socket": args.owner_socket is not None}
         if args.command == "timeline":
             return cmd_timeline_summary(args, ctx)
-        if args.command == "inventory":
+        if args.command in ("inventory", "plan"):
             return cmd_inventory(args, ctx)
         if args.command == "feedback":
             return cmd_feedback(args, ctx)
