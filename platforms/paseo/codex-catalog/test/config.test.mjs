@@ -197,6 +197,9 @@ describe('published example config', () => {
     for (const url of urls.filter(Boolean)) {
       assert.match(new URL(url).hostname, /(\.example\.invalid|example\.com)$/, url);
     }
+    // Optional refresh example must stay opt-in with a documentation-only CLI path.
+    assert.equal(sample.codexRefresh?.enabled, false);
+    assert.equal(typeof sample.codexRefresh?.cli, 'string');
   });
 
   test('fixtures never hand the client a port fetch() refuses', async () => {

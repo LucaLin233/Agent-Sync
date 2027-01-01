@@ -14,6 +14,13 @@
     "maxModels": 200,
     "nativeCatalogTimeoutMs": 2500
   },
+  "codexRefresh": {
+    "enabled": false,
+    "cli": "/opt/codex-catalog/codex",
+    "timeoutMs": 3000,
+    "maxBytes": 4194304,
+    "retryIntervalMs": 30000
+  },
   "routes": {
     "/alpha/v1/models": {
       "gatewayLabel": "Alpha",

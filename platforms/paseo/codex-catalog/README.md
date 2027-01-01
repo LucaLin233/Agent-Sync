@@ -39,7 +39,9 @@ Codex 允许 provider 用 `model_catalog_url` 拉取模型清单，但要求条�
 | `routes.<path>` | 是 | 路由键就是客户端请求路径，必须精确匹配且以 `/` 开头；含 `?` 或 `#` 的路由键启动即拒绝 |
 | `routes.<path>.gatewayLabel` | 是 | 出现在未知模型的描述里，例如 `Listed by the <label> gateway.` |
 | `routes.<path>.upstream` | 是 | 主目录固定 URL；`https`，或指向回环 `127.0.0.1`/`[::1]` 的 `http` |
-| `routes.<path>.inheritBaseTiers` | 否 | 默认 `false`：不从 `baseCatalog` 继承 `service_tiers` 等速度字段 |
+| `routes.<path>.inheritBaseTiers` | 否 | 默认 `false`：不从 `baseCatalog` 继承 `service_tiers` 等速度字段；对同系列借用也控制是否借用 Fast 速度档 |
+| `routes.<path>.inheritLowerFamilyTemplates` | 否 | 默认 `false`：匹配不到同名模板时，只借用同系列严格较低版本模板的思考档及其默认值和允许的 Fast 选项，见〈同系列较低版本临时继承〉 |
+| `routes.<path>.speedTierFilter` | 否 | 按路由筛选模板继承来的速度档，见〈逐路由速度筛选〉 |
 | `routes.<path>.nativeCatalog.url` | 否 | 可选原生目录**完整** URL（固定带一个 `client_version` 查询值）；须与 `upstream` 同源，只按 slug 补缺思考档，见〈按路由补缺原生思考档〉 |
 | `routes.<path>.nativeCatalog.timeoutMs` | 否 | 覆盖 `limits.nativeCatalogTimeoutMs` |
 | `routes.<path>.modelFilter.excludeClaude` | 否 | 默认 `false`；设为 `true` 时过滤 IDs 中 Claude 家族的模型（含带命名空间前缀的 ID） |
@@ -50,7 +52,13 @@ Codex 允许 provider 用 `model_catalog_url` 拉取模型清单，但要求条�
 | `routes.<path>.supplement.allowIds` | 是 | 允许从补充目录追加的精确 ID 白名单，非空 |
 | `routes.<path>.supplement.modelDescriptions` | 否 | 为补充模型给出明确描述 |
 | `routes.<path>.supplement.timeoutMs` | 否 | 覆盖 `limits.supplementTimeoutMs` |
-| `routes.<path>.models.<id>.*` | 否 | 按模型覆盖，见〈模型元数据与档位〉 |
+| `routes.<path>.models.<id>.*` | 否 | 按模型覆盖，见〈模型元数据与档位〉；显式覆盖优先于模板继承、同系列借用和路由速度筛选 |
+| `codexRefresh` | 否 | 可选的可信本地 Codex CLI 模板刷新，见〈刷新内置模板〉 |
+| `codexRefresh.enabled` | 否 | 默认 `false`（缺省或 `false` 均不开启）；只有显式 `true` 才启动本地 CLI 刷新 |
+| `codexRefresh.cli` | 是（启用时） | 受信 Codex CLI 的**绝对路径**（如 mise 安装的可执行入口）；必须是操作者预先核实的可信程序 |
+| `codexRefresh.timeoutMs` | 否 | 单次提取超时，默认 `3000` |
+| `codexRefresh.maxBytes` | 否 | 单次提取 stdout 上限（字节），默认 `4194304`（4 MiB） |
+| `codexRefresh.retryIntervalMs` | 否 | 同一安装提取失败后的重试间隔，默认 `30000` |
 
 `limits` 默认值：`upstreamTimeoutMs` 4000、`metadataTimeoutMs` 1200、`supplementTimeoutMs` 2500、`nativeCatalogTimeoutMs` 2500、`totalBudgetMs` 4500、`maxBodyBytes` 524288、`maxMetadataBytes` 131072、`maxModels` 200。
 
@@ -85,6 +93,67 @@ Codex 用 5 秒预算刷新目录，所以主请求超时取 4 秒，`totalBudge
 
 若提供 `baseCatalog`，未覆盖的字段沿用上游模板里的官方能力（例如 `context_window`、`input_modalities`）。未知模型只输出最小的结构必填项，不推断上下文窗口或提示词正文。
 
+## 可选能力：模板刷新、同系列借用与逐路由速度筛选
+
+以下三项均默认关闭。启用后，模板只能补充能力，不改变鉴权、模型顺序或可见范围。刷新时如发现上下文窗口不是正整数、思考档未知或重复、默认思考档不在列表中，服务会拒绝整批模板并保留上一版。
+
+**旧配置升级注意事项**。即使三项都关闭，显式配置的 `reasoningLevels` 或 `serviceTiers` 如果排除了模板默认项，新版也会清除继承来的对应默认值。例如 `serviceTiers: []` 会移除继承的 `priority` 默认速度。手动指定的 `defaultReasoningLevel` 和 `defaultServiceTier` 仍优先。升级前请核对这些默认值。
+
+### 刷新内置模板
+
+在顶层配置 `codexRefresh` 并设置 `enabled: true` 后，服务在启动时以及每个带有效 `Bearer` 的目录请求前检查 `codexRefresh.cli` 解析后的真实路径与包版本（从 CLI 解析路径向上查找最近的 `package.json`）：
+
+- 路径、包版本、文件修改时间和大小均未变化时复用内存缓存；
+- 变化时调用该 CLI 执行 `debug models --bundled`；并发目录请求共用同一次进行中的提取，不会重复拉起子进程；
+- 子进程不经过 Shell，直接以最小白名单环境启动（无继承的网关凭据；`PATH` 含运行本服务的 Node 目录，使 `#!/usr/bin/env node` 的受信 CLI 在最小环境中也能定位 `node`），stdout 按字节收齐后再统一解码为 UTF-8。POSIX 上子进程作为独立进程组启动；超时、输出超限或启动失败时向整个进程组发 `SIGKILL`，连同 `#!/usr/bin/env node` 包装脚本和它派生的辅助子进程一起清理（正常 `close` 后不会再次对已退出 PID 发信号，避免 PID 回收误杀）；
+- 单次提取受自己的 `timeoutMs` 与 `maxBytes` 约束：超时、超限、非零退出、非法 JSON、缺 `models`、条目结构或速度字段不合法时保留上次有效模板和静态 `baseCatalog`，返回 200 且不附带错误字段。校验兼容 `null` 或缺省的 `description`/速度字段（归一为缺省），但拒绝 `display_name` 类型错误或空串、空 `effort`、空 `id`/`name` 等无效条目——整批拒绝，不会只丢弃坏条目；
+- 请求计时在检查本地 CLI 安装之前开始，共用同一个 `totalBudgetMs` 截止时间；某个目录请求耗尽预算只停止等待，不会取消其他请求共用的在途提取，该提取继续在自己的 `timeoutMs` 内完成或被清理，后续请求可看到结果；
+- 输出通过严格校验后才原子替换内存模板表。刷新出的同名条目优先于 `baseCatalog`；刷新表缺项时仍回退静态基线；
+- 同一安装失败后间隔 `retryIntervalMs` 再试；升级后安装签名变化不受旧安装退避影响。成功签名只记录实际生成当前模板的安装，升级后的新安装首次失败会保留旧模板并在下次请求重试，不会因为旧模板仍在而被误判为已成功；
+- 若提取期间 CLI 安装再次变化，在途结果被丢弃并重新提取。
+
+新模板也可匹配静态基线之外的模型，但模板本身不会向菜单添加 ID。服务从本地安装读取包版本。请将 CLI 路径和静态基线固定在受信目录，确保调用方无法修改。
+
+### 同系列较低版本临时继承
+
+路由设置 `inheritLowerFamilyTemplates: true` 后，若主列表中的模型 ID 精确匹配 `gpt-<点分数字版本>-<系列>`、且当前模板表（刷新后或静态 `baseCatalog`）没有它的同名精确模板，就临时借用同一系列（系列名精确相同）中**严格低于**目标版本的最高版本模板。版本逐段按数字比较，缺位补零（如 6.9 < 6.10 < 6.11）。没有严格较低的同系列版本时不借用，保持最小描述；同名模板出现后立即停止借用。
+
+借用只复制以下内容，目标 `slug` 保持不变：
+
+- `supported_reasoning_levels` 与对应的 `default_reasoning_level`；
+- 当路由还开启 `inheritBaseTiers: true` 时，`service_tiers` 中名称精确为 `Fast` 且 ID 为 `fast` 或 `priority` 的项（大小写敏感；不借 Ultrafast、Flex 或其他 ID/名称），以及 `additional_speed_tiers` 中精确为 `Fast` 的项；
+- 不复制上下文窗口、`base_instructions`、工具、图片能力、`default_service_tier` 或任何其他字段。
+
+模板赋值先完成，随后应用路由速度筛选，再应用路由 `models.<id>` 的显式声明；显式声明永远优先（包括显式空档位数组与显式默认档）。无论继承来自同系列借用还是同系列精确模板，显式给出 `reasoningLevels` 时都会检查继承来的默认档：若同时未给出 `defaultReasoningLevel` 且显式档位不包含该默认档，则移除它；显式给出的 `defaultReasoningLevel` 始终保留。显式给出 `serviceTiers` 时同样检查继承来的 `default_service_tier`，不在显式档位列表中则移除；显式给出的 `defaultServiceTier` 始终保留。已有继承档位的模型不会再被原生目录补缺覆盖。借用的档位仍需在目标网关实测确认；`nativeCatalog` 的精确补缺只在没有借用档位时才填补空档。
+
+### 逐路由速度筛选
+
+路由设置 `speedTierFilter` 后，只对模板继承（`inheritBaseTiers` 或同系列借用）得到的速度字段做筛选：
+
+| 字段 | 说明 |
+| --- | --- |
+| `allowServiceTierIds` | 字符串数组；只保留 `id` 在此列表中的 `service_tiers` |
+| `allowServiceTierNames` | 字符串数组；只保留 `name` 在此列表中的 `service_tiers` |
+| `allowAdditionalSpeedTiers` | 字符串数组；只保留此列表中的 `additional_speed_tiers` |
+| `dropDefaultServiceTier` | 默认 `false`；设为 `true` 时移除模板/借用的 `default_service_tier`，让 Normal 成为隐式默认 |
+
+两个 `service_tiers` 白名单同时满足才保留；未写的白名单字段不限制该维度。默认速度档对应的 tier 被筛掉时，`default_service_tier` 自动移除。筛选先于显式模型声明，因此 `routes.<path>.models.<id>` 中手动写出的 `serviceTiers`、`additionalSpeedTiers`、`defaultServiceTier` 原样生效，可用于已验证的个别模型例外。
+
+每条路由独立配置 `inheritBaseTiers`、`inheritLowerFamilyTemplates` 与 `speedTierFilter`。未配置筛选器时不额外过滤，显式覆盖仍会清除失效的继承默认值。
+
+### 迁移核对
+
+旧配置可以继续使用。请先按上文核对默认档位，再按下表启用所需能力。
+
+| 场景 | 通用版配置 |
+| --- | --- |
+| Codex 升级后重载内置模板 | `codexRefresh: { enabled: true, cli: <可信 CLI 绝对路径> }` |
+| 网关先上架新版本 GPT | 路由 `inheritLowerFamilyTemplates: true`（速度还需 `inheritBaseTiers: true`） |
+| 按路由筛选模板速度档 | 路由 `inheritBaseTiers: true` + `speedTierFilter` |
+| 个别模型手动例外 | `routes.<path>.models.<id>` 显式声明，始终优先 |
+
+迁移前记录每条路由的模型顺序、思考档和默认值、两种速度字段及默认速度。用同一个模型分别测试多条路由，再测试无同名模板、同系列借用、手动例外和上游撤销档位。分别核对目录返回值与 Paseo 选中值（客户端偏好可能改变界面默认项）。无法复现原有策略时保留原服务，按下文回滚步骤恢复接入。
+
 ## 补充目录
 
 补充请求与主请求共用调用方的 `Bearer`，因此 `supplement.url` 必须与 `upstream` 同源。只追加 `supplement.allowIds` 中精确匹配的 ID，配置见 [catalog.example.json](catalog.example.json)。
@@ -114,12 +183,17 @@ Kimi 的 `low/medium/high/xhigh/max` 五档和默认 `max` 是上游原生目录
 - 仅当过滤开关启用且主列表过滤后为空时，返回 `502 {"error":"upstream_no_codex_models"}`（fail closed，避免误配把全部模型隐藏后仍发布空目录）；过滤关闭时的空列表仍按原行为返回 200 空目录。
 - 只影响目录可见性，不改变鉴权、上游请求或任何模型能力字段。
 
-## Claude 模型同步离线预览
+## Claude 模型目录同步
 
-`claude-models-preview.mjs` 是一个独立的**只读**预览工具，不访问网络、不读取凭据、不写入任何文件。它读取操作者提供的两份本地快照（Paseo 配置片段与 Anthropic 风格 `/v1/models` 原始响应），严格校验上游响应后，计算合并后的 Claude 模型列表并输出计划 JSON。以下两个文件均为最小示例。
+同目录提供两个独立工具，都不读取环境变量、不使用凭据、不接触网关鉴权：
+
+- `claude-models-preview.mjs`：只读离线预览。读取操作者提供的本地配置快照与 Anthropic 风格 `/v1/models` 响应快照，严格校验后输出合并计划 JSON，不访问网络、不写任何文件。
+- `claude-models-sync.mjs`：可定时调用的完整单次流程。一次调用完成读取同步配置、拉取（或读取离线快照）、计算合并、预览或原子写入。默认只预览，只有显式 `--apply` 才写目标配置；`--restore` 用备份恢复。**不支持也不提供删除旧模型的能力**（没有 `--prune` 之类的开关），已有模型行始终保留。
+
+### 离线预览
 
 ```json
-{"providers":{"claude-cchp":{"extends":"claude","models":[{"id":"claude-example","isDefault":true}]}}}
+{"agents":{"providers":{"claude-cchp":{"extends":"claude","models":[{"id":"claude-example","isDefault":true}]}}}}
 ```
 
 ```json
@@ -131,14 +205,56 @@ node platforms/paseo/codex-catalog/claude-models-preview.mjs \
   --config config.snapshot.json --upstream models.snapshot.json --provider claude-cchp
 ```
 
-安全约束：
+配置快照同时接受 Paseo 真实的 `agents.providers` 布局（含 `config.agents.providers` 包装）以及旧快照的 `config.providers`/`providers` 形状。上游响应必须显式 `has_more: false`，非空、不超过 200 行、每行结构严格；任一不满足即整体拒绝（退出码 1），旧列表不被修改。只保留严格 `claude-*` ID。拒绝不完整响应、字段类型异常与提供者形状不符（非 `extends: "claude"`）；`stableModels` 不会把真实的默认项变化当成未变。
 
-- 上游响应必须显式 `has_more: false`，非空、不超过 200 行、每行结构严格；任一不满足即整体拒绝（退出码 1），旧列表不被修改；
-- 只保留严格 `claude-*` ID。合并结果对每个条目只投影 `id`、`label`、`description`、`thinkingOptions`、`isDefault` 这几个字段；既有项的其他字段不会进入结果，列表按上游顺序排列，新项只生成 `id` 和 `label`，并保留原默认项（缺失时取首个 Opus，再退首个模型）。因此这里只是风险预览：若上游缺少某个已有 ID，它会出现在 `removed` 中提示可能被移除，而不是自动确认删除。
-- 拒绝不完整响应、字段类型异常与提供者形状不符（非 `extends: "claude"`）；`stableModels` 不会把真实的默认项变化当成未变。
-- 输入快照由操作者准备，必须是不含敏感字段的本地 JSON 文件（不得包含凭据、令牌、私有地址或完整生产配置）；工具只读取这两份本地文件并向 stdout 打印计划 JSON，不访问网络、不读取环境变量、不写任何文件。
+注意两种工具的预览语义不同：**旧离线预览**（`claude-models-preview.mjs`）把合并结果投影为 `id`、`label`、`description`、`thinkingOptions`、`isDefault` 并输出完整 `models`，按上游顺序丢弃已下架项，只用于核对计划；**同步工具**（`claude-models-sync.mjs`）的合并保留全部已有行及未知字段，只追加新 ID 的 `{id, label}`，其默认预览只输出不带 `models` 的摘要、不做删除，真正写入时也按此规则追加，二者结果不能互相替代。
 
-**自动写暂缓**：自动写 daemon 配置还需要与现场核对配置漂移检测、并发写锁和崩溃恢复，当前不在本工具中提供，也不引入任何新凭据或写入示例。确认现场后可按同目录回归测试约束再评估自动化。
+### 定时同步与原子写入
+
+同步配置是操作者提供的固定 JSON 文件（见 [`claude-sync.example.json`](claude-sync.example.json)），字段严格：
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `target` | 是 | 目标 Paseo 配置 JSON 的**绝对路径** |
+| `provider` | 是 | 目标 Claude provider ID（该 provider 必须 `extends: "claude"` 且有合法 `models` 数组） |
+| `upstream` | 是 | 固定可信的 **HTTPS** 完整目录端点；拒绝 `http`、URL userinfo、`#fragment` 以及**任何查询串**（含空 `?`），请求前即以 `upstream_query_forbidden` 拒绝且不回显 URL |
+| `timeoutMs` | 否 | 拉取超时，默认 `8000` |
+| `maxBytes` | 否 | 上游响应体与本地快照的大小上限，默认 `524288` |
+| `backup` | 否 | 备份绝对路径，默认 `<target>.bak`；不得等于 `target`，也不得与 `target`/锁路径互为别名 |
+
+同步配置与目标配置都必须是不含凭据的配置：任何层级出现 `api_key`、`token`、`secret`、`password`、`authorization`、`credential`、`private_key` 等字段名（以及 provider `env` 中类似 `*_KEY`/`*_TOKEN` 的键）都会整体拒绝，且不写入、不打印敏感值。工具不读取环境变量（`ANTHROPIC_API_KEY` 等不会生效），不向端点发送任何认证头，只用 `GET`、`accept: application/json`、`redirect: 'error'`。**真实模型目录端点通常需要认证**：本工具不接收也不使用认证信息，因此要同步真实目录，应由外部受信组件用其既有授权把目录导出成**不含秘密的本地快照**，再以离线快照输入（`--snapshot`）运行；快照文件与同步配置一样属于受信输入，只放模型 ID/显示名，不放凭据、令牌、私有地址或完整生产配置。`--snapshot` 指定的是一个显式有效文件，可与 `--apply` 一起使用以把离线快照按完整写入流程落地；选项解析严格，`--snapshot` 后紧跟 `--apply` 等选项会被视为缺少文件名（退出码 2），不会被误当成名为 `--apply` 的快照；`--snapshot` 不能与 `--restore` 同用。
+
+一次调用：
+
+```sh
+# 预览（默认，零写入；可用 --snapshot 读取离线响应文件）
+node platforms/paseo/codex-catalog/claude-models-sync.mjs --config sync.json
+node platforms/paseo/codex-catalog/claude-models-sync.mjs --config sync.json --snapshot models.snapshot.json
+# 显式启用写入（直接从配置的 HTTPS 端点拉取）
+node platforms/paseo/codex-catalog/claude-models-sync.mjs --config sync.json --apply
+# 显式离线快照配合写入（先预览确认，再 --apply）
+node platforms/paseo/codex-catalog/claude-models-sync.mjs --config sync.json --snapshot models.snapshot.json --apply
+# 从备份恢复
+node platforms/paseo/codex-catalog/claude-models-sync.mjs --config sync.json --restore
+```
+
+计划调用：由 cron、systemd timer 或等价调度器按固定间隔执行同一条命令（例如每 6 小时一次 `--apply`，或先只跑预览核对计划）。一次调用即完成一轮全部步骤，不需要常驻进程。
+
+行为与安全约束（全部离线回归覆盖）：
+
+- **默认预览、摘要输出**：不带 `--apply` 时不创建锁、不写备份、不修改目标，只向 stdout 输出**摘要** JSON（字段限于 `mode`、`action`、`ok`、`provider`、`reason`、计数、`added` 等；已不提供删除功能，`removed` 恒为空），**不回显完整 `models` 列表或未知字段/偏好值**；退出码 0 表示计划成功、1 表示拒绝、2 表示参数错误。
+- **保留未知字段与偏好**：目标是完整 JSON 文档时，只替换指定 provider 的 `models` 数组；其余顶层字段（含 `$schema`、`daemon` 等）、其他 provider、`env`、`disallowedTools` 等原样保留。已有模型行按原对象原样保留（含未知字段、`label`/`description`/`thinkingOptions`/`isDefault` 等偏好及原顺序），只在上游出现新 ID 时追加 `{id, label}`，标签取上游 `display_name` 或回退生成。**不默认删除旧模型，也不提供删除开关**；上游目录缺少某个已有 ID 时该行继续保留。
+- **完整目录校验**：上游必须显式 `has_more: false`、非空、不超过 200 行且结构严格；不完整、空集、404/5xx、超大响应、非法 JSON、超时、重定向一律拒绝并保持目标不变。
+- **路径与别名保护**：`target`、`backup`、`<target>.lock` 任一为软链即拒绝；三者规范化后必须互不相同（包括备份指向锁路径、备份等于目标、已有硬链接共享同一 inode）否则以 `path_alias_forbidden` 拒绝。`--restore` 同样拒绝软链与别名。
+- **漂移检测（两次）**：初始读取后、备份前重读目标并比较 SHA-256，被外部改动则 `target_drift` 拒绝且不写备份；写入备份后再重读目标一次，仍有变化同样拒绝（报告 `backupWritten: true`，目标保持外部内容）。写入完成后回读并比对期望字节；如果此时已被其他写者改动，回报 `target_drift` / `targetState: "diverged"` 且**不会覆盖**对方内容。
+- **并发锁**：写操作在 `<target>.lock` 上用 `O_CREAT|O_EXCL` 排他创建锁（记录工具标识、PID、目标路径与时间）；并发运行中另一个进程返回 `lock_busy` 且不写目标。**任何已存在的锁一律视为占用**：活进程锁、外来锁、畸形锁和“记录 PID 已不存在”的陈锁都不自动检查、抢占或删除，因此不会出现两个进程同时回收同一陈锁而误删对方新锁的情况。遇到 `lock_busy` 时，部署方应先停止该目标的定时调度，确认没有同步进程在运行，再由操作者手工删除锁文件；恢复后下一次调用即可正常写入。`atomicWrite` 只删除本次调用自己创建的独占临时文件，从不按 `.tmp-` 前缀通配删除其他文件；遗留临时文件不会在后续运行中被自动删除。
+- **原子写与恢复**：同目录排他创建临时文件，写入、`fsync`、关闭后 `rename` 覆盖目标，继承原权限；本工具自己的失败会删除该临时文件与锁。替换前把原始字节原样写入备份（默认 `<target>.bak`，`0600`）。`--restore` 在持锁下先确认当前目标可读、结构合法且无凭据，再写回备份，最后**真实回读比对 SHA-256 成功才报告成功**；目标当前不可读（如缺失或软链）直接拒绝，不重建。备份写入失败不修改目标。
+- **异常安全与写失败恢复**：写入抛错后，仅当目标当前哈希仍等于本次写入的内容时才回退到原始字节，并在回读确认后报告 `targetState: "restored"`；若目标已是其他写者的内容则报告 `targetState: "diverged"` 且不覆盖；无法读取则报告 `unknown`。进程被杀可能留下锁与它自己的独占临时文件：后续运行遇到遗留锁只返回 `lock_busy`，不自动清理，由操作者确认无进程后手工删除；不按前缀批量清理遗留临时文件（`atomicWrite` 只删除本次调用自己创建的临时文件），遗留物由操作者确认归属后处理。
+- **输出大小与回读一致**。最终 UTF-8 内容超过 4 MiB 时，工具返回 `target_too_large` 并释放本次取得的锁，目标和备份保持不变。`--restore` 读取的备份超过 4 MiB 时，在写回前返回 `backup_too_large`。
+- **数值保真**：写前扫描目标文本中的 JSON 数字字面量，凡不能经解析再序列化保持原值的（超过安全整数范围的大整数、高位精度小数、溢出为非有限值等）一律以 `target_number_not_lossless` 拒绝且不写任何文件、不回显数值，防止未知字段被重序列化悄悄改写。
+- **选项解析**：未知选项、重复选项（如两个 `--apply` 或两个 `--config`）以及把后续选项当作 `--config`/`--snapshot` 值的情况都以退出码 2 拒绝。
+
+**协调限制**：锁是协作式的，只约束本工具对同一 `target` 的并发调用。Paseo daemon、其他编辑器或手写配置不会获取该锁；两次漂移检查能发现绝大多数竞态，而且失败恢复不会覆盖其他写者的字节，但在最后一次比对到 `rename` 之间的窄窗口内无法阻止外部同时写入。**请勿在同步执行期间编辑目标配置**，并在写入后按 Paseo 实际入口重载/回读（本工具不调用 daemon、不重载服务）。若其他自动化也会写同一配置文件，应由部署方串行化或指定单一写者，本工具不提供跨工具锁或合并语义。
 
 ## 服务启动
 
@@ -214,7 +330,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18923/alpha/v1/models
 ## 运维与回滚
 
 - 改配置后重启服务（`systemctl restart`）；配置非法会直接以退出码 2 失败，不会带着错误配置运行。
-- 关闭单项功能时移除对应路由的 `nativeCatalog` 或 `modelFilter`，重启目录服务，核对模型顺序和原有档位。回退软件时一并恢复旧配置，旧版会拒绝新字段。保留上版脚本与配置以便恢复。
+- 关闭单项功能时移除对应路由的 `nativeCatalog`、`modelFilter`、`inheritLowerFamilyTemplates`、`speedTierFilter`，或把顶层 `codexRefresh.enabled` 设为 `false`，重启目录服务，核对模型顺序和原有档位。回退软件时一并恢复旧配置，旧版会拒绝新字段。保留上版脚本与配置以便恢复。
+- Claude 同步只写操作者指定的本地配置与备份，不触碰运行中的 daemon；回退时先停止定时调用，再用 `--restore` 或备份文件恢复目标配置并按其入口重载。
 - 本服务只读目录、不写业务数据；回滚不涉及数据迁移。
 
 ## 测试
@@ -227,4 +344,6 @@ node --test platforms/paseo/codex-catalog/test/*.test.mjs
 
 覆盖：路由与鉴权隔离（未通过鉴权的请求零出站调用）、不转发客户端查询、配置里固定的 query 原样送达且不被二次拼接、补充目录的同源/白名单/失败降级与 `maxModels` 上限、主请求错误语义、按路由区分的思考档位与速度档位、继承模板档位的字符串归一与畸形档位剔除、匿名元数据不带凭据、URL 内嵌凭据/`#fragment`/未知字段/跨源补充被拒、非回环监听被拒、日志不含令牌或上游 URL；可选原生目录的同源/固定 `client_version`/并行/预算/失败降级/只补缺（含显式空值与已有档位反例、slug 精确匹配、不推断默认值、不补 supplement-only ID、不改速度档），以及可选的 Claude/embedding 过滤与过滤后 `maxModels` 配额、空集 fail closed。这些是配置与协议层的行为测试，不证明任何真实网关的能力。
 
-`claude-models-preview.mjs` 是独立的离线只读预览工具（见上文〈Claude 模型同步离线预览〉），其回归也在同一目录。
+覆盖还包含：模板刷新（默认关闭、启动与请求触发、升级后首次失败重试、并发共用、超时/非法输出/超限降级、在途变更重新提取、整批拒绝 `display_name`/空 `effort` 等非法字段且升级失败后旧模板仍在、请求预算耗尽不取消共享提取、POSIX 包装 CLI 的进程组在超时与超输出时连同辅助子进程一起清理）、同系列较低版本借用（严格低版本、Fast 大小写与 ID 精确匹配、显式空/部分 `reasoningLevels`/`serviceTiers` 不残留无效继承默认、显式默认保留、借用转精确模板、不覆盖已有档位、不借其他字段）、逐路由速度筛选（白名单、默认速度移除、显式例外优先、跨路由独立、显式档位覆盖移除无效继承默认）以及 Claude 同步（配置与凭据拒绝、URL 无查询串且请求前拒绝不回显、路径别名/软链/硬链接拒绝、真实 `agents.providers` 与旧快照兼容、摘要输出不回显模型与未知字段、预览零写入、原子写与未知字段保留、不默认删除且拒绝删除开关、两次漂移检查、任何已存在锁（含陈锁）一律 busy 不抢占、两个独立进程争抢同一陈锁均不写且手工清除后单一写者备份正确、4 MiB 输出边界与膨胀/备份超限拒绝、数值不保真拒绝、超时/失败降级、失败恢复不覆盖他人、`--restore` 回读确认、不批量删临时文件、未知/重复选项拒绝、显式快照可配合写入以及备份恢复）。
+
+`claude-models-preview.mjs`（只读预览）与 `claude-models-sync.mjs`（可选定时同步）的回归也在同一目录。所有测试都在离线夹具与合成数据上运行。
