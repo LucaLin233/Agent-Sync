@@ -9,9 +9,14 @@ import {
   findCredentialLike, runSync, validateSyncConfig,
 } from '../claude-models-sync.mjs';
 import {
-  cleanupTempDirs, completeUpstream, fetchStub, paseoConfig, runCli,
+  cleanupTempDirs, completeUpstream, fetchStub, paseoConfig, runCli, runCliTrusted,
   tempDir, writeSyncEnv, writeTarget,
 } from './claude-sync-helpers.mjs';
+
+// Synthetic deployment trust source: only ever set for this test process.
+const TRUSTED_URL = 'https://models.example.invalid/v1/models';
+const communityUpstream = 'https://models.example.invalid/v1/models';
+process.env.CLAUDE_SYNC_TRUSTED_URL = TRUSTED_URL;
 
 after(() => cleanupTempDirs());
 
@@ -19,6 +24,9 @@ test('sync config validation: strict schema, credential-free, HTTPS fixed endpoi
   const target = '/tmp/example-target.json';
   const base = { target, provider: 'claude-cchp', upstream: 'https://models.example.invalid/v1/models' };
   assert.equal(validateSyncConfig(base).ok, true);
+  // Configuration must exactly match the deployment trust source.
+  assert.equal(validateSyncConfig({ ...base, upstream: 'https://other.example.invalid/v1/models' }).reason,
+    'upstream_not_trusted');
   for (const [label, patch, reason] of [
     ['missing target', { target: undefined }, 'target_invalid'],
     ['relative target', { target: 'paseo.json' }, 'target_invalid'],
@@ -242,4 +250,110 @@ test('target configs containing credential-like fields are refused and never wri
   assert.equal(JSON.parse(outcome.stdout).reason, 'target_credentials_not_allowed');
   assert.deepEqual(readFileSync(target), before);
   assert.equal(existsSync(`${target}.bak`), false);
+});
+
+test('remote fetch requires deployment-trusted URL and never falls back to config', async () => {
+  const dir = tempDir();
+  const target = writeTarget(dir);
+  const before = readFileSync(target);
+  const syncConfig = { target, provider: 'claude-cchp', upstream: communityUpstream };
+
+  // Without CLAUDE_SYNC_TRUSTED_URL, a remote fetch is refused before any network call.
+  const saved = process.env.CLAUDE_SYNC_TRUSTED_URL;
+  delete process.env.CLAUDE_SYNC_TRUSTED_URL;
+  try {
+    const stub = fetchStub({ payload: completeUpstream });
+    const noTrust = await runSync({ syncConfig, apply: true, fetchImpl: stub.impl });
+    assert.equal(noTrust.ok, false);
+    assert.equal(noTrust.reason, 'upstream_trust_missing');
+    assert.equal(stub.calls.length, 0);
+    // Offline snapshot and restore do not require the trust env.
+    const snapshot = join(dir, 'models.json');
+    writeFileSync(snapshot, JSON.stringify(completeUpstream));
+    const offline = await runSync({ syncConfig, snapshotPath: snapshot });
+    assert.equal(offline.ok, true);
+    assert.equal(offline.action, 'would_update');
+  } finally {
+    process.env.CLAUDE_SYNC_TRUSTED_URL = saved;
+  }
+  assert.deepEqual(readFileSync(target), before);
+
+  // A different config URL than the trusted value is refused before fetch.
+  process.env.CLAUDE_SYNC_TRUSTED_URL = 'https://trusted-only.example.invalid/v1/models';
+  try {
+    const stub = fetchStub({ payload: completeUpstream });
+    const mismatch = await runSync({ syncConfig, apply: true, fetchImpl: stub.impl });
+    assert.equal(mismatch.ok, false);
+    assert.equal(mismatch.reason, 'upstream_not_trusted');
+    assert.equal(stub.calls.length, 0);
+    assert.equal(JSON.stringify(mismatch).includes('example.invalid'), false);
+    // When config matches exactly, fetch uses the trusted URL.
+    const matchedStub = fetchStub({ payload: completeUpstream });
+    const matched = await runSync({
+      syncConfig: { ...syncConfig, upstream: 'https://trusted-only.example.invalid/v1/models' },
+      apply: true, fetchImpl: matchedStub.impl,
+    });
+    assert.equal(matched.ok, true, JSON.stringify(matched));
+    assert.equal(matchedStub.calls.length, 1);
+    assert.equal(matchedStub.calls[0].url, 'https://trusted-only.example.invalid/v1/models');
+  } finally {
+    process.env.CLAUDE_SYNC_TRUSTED_URL = saved;
+  }
+  // The matched trusted apply wrote a backup and updated the target.
+  assert.equal(existsSync(`${target}.bak`), true);
+  assert.equal(JSON.parse(readFileSync(target, 'utf8')).agents.providers['claude-cchp']
+    .models.some((m) => m.id === 'claude-new-model'), true);
+  writeFileSync(target, before);
+
+  // CLI with no trust env: snapshot flow still works, remote apply is refused.
+  const snapshot = join(dir, 'models2.json');
+  writeFileSync(snapshot, JSON.stringify(completeUpstream));
+  const syncPath = writeSyncEnv(dir, { target, upstream: 'https://untrusted.example.invalid/v1/models' });
+  const noEnvSnapshot = await runCliTrusted(['--config', syncPath, '--snapshot', snapshot],
+    { trustedUrl: null });
+  assert.equal(noEnvSnapshot.code, 0, noEnvSnapshot.stderr);
+  assert.equal(JSON.parse(noEnvSnapshot.stdout).mode, 'preview');
+
+  const noEnvRemote = await runCliTrusted(['--config', syncPath, '--apply'], { trustedUrl: null });
+  assert.equal(noEnvRemote.code, 1);
+  assert.equal(JSON.parse(noEnvRemote.stdout).reason, 'upstream_trust_missing');
+  assert.equal(noEnvRemote.stdout.includes('untrusted.example.invalid'), false);
+  assert.equal(noEnvRemote.stderr.includes('untrusted.example.invalid'), false);
+
+  const mismatchedRemote = await runCliTrusted(['--config', syncPath, '--apply'], {
+    trustedUrl: 'https://trusted.example.invalid/v1/models',
+  });
+  assert.equal(mismatchedRemote.code, 1);
+  assert.equal(JSON.parse(mismatchedRemote.stdout).reason, 'upstream_not_trusted');
+  assert.equal(mismatchedRemote.stdout.includes('untrusted.example.invalid'), false);
+
+  // Synthetic trusted env values are not echoed and invalid trust values fail closed.
+  for (const badTrust of ['http://trusted.example.invalid/v1/models',
+    'https://user:pass@trusted.example.invalid/v1/models',
+    'https://trusted.example.invalid/v1/models?x=1',
+    'not-a-url']) {
+    process.env.CLAUDE_SYNC_TRUSTED_URL = badTrust;
+    const stub = fetchStub({ payload: completeUpstream });
+    const bad = await runSync({ syncConfig, apply: true, fetchImpl: stub.impl });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.reason, 'upstream_trust_invalid');
+    assert.equal(stub.calls.length, 0);
+  }
+  process.env.CLAUDE_SYNC_TRUSTED_URL = saved;
+});
+
+test('timeout and maxBytes only accept explicit bounded constants', () => {
+  const base = { target: '/tmp/example-target.json', provider: 'claude-cchp', upstream: 'https://models.example.invalid/v1/models' };
+  for (const timeoutMs of [3000, 5000, 8000, 15000, 30000]) {
+    assert.equal(validateSyncConfig({ ...base, timeoutMs }).ok, true, String(timeoutMs));
+  }
+  for (const timeoutMs of [1, 150, 2999, 3001, 999999, 0, -1, 1.5]) {
+    assert.equal(validateSyncConfig({ ...base, timeoutMs }).reason, 'timeout_invalid', String(timeoutMs));
+  }
+  for (const maxBytes of [256, 1024, 524288, 4 * 1024 * 1024]) {
+    assert.equal(validateSyncConfig({ ...base, maxBytes }).ok, true, String(maxBytes));
+  }
+  for (const maxBytes of [1, 255, 4 * 1024 * 1024 + 1, 0, -1, 1.5]) {
+    assert.equal(validateSyncConfig({ ...base, maxBytes }).reason, 'max_bytes_invalid', String(maxBytes));
+  }
 });

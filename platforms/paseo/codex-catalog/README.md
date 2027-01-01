@@ -55,10 +55,10 @@ Codex 允许 provider 用 `model_catalog_url` 拉取模型清单，但要求条�
 | `routes.<path>.models.<id>.*` | 否 | 按模型覆盖，见〈模型元数据与档位〉；显式覆盖优先于模板继承、同系列借用和路由速度筛选 |
 | `codexRefresh` | 否 | 可选的可信本地 Codex CLI 模板刷新，见〈刷新内置模板〉 |
 | `codexRefresh.enabled` | 否 | 默认 `false`（缺省或 `false` 均不开启）；只有显式 `true` 才启动本地 CLI 刷新 |
-| `codexRefresh.cli` | 是（启用时） | 受信 Codex CLI 的**绝对路径**（如 mise 安装的可执行入口）；必须是操作者预先核实的可信程序 |
-| `codexRefresh.timeoutMs` | 否 | 单次提取超时，默认 `3000` |
-| `codexRefresh.maxBytes` | 否 | 单次提取 stdout 上限（字节），默认 `4194304`（4 MiB） |
-| `codexRefresh.retryIntervalMs` | 否 | 同一安装提取失败后的重试间隔，默认 `30000` |
+| `codexRefresh.cli` | 是（启用时） | 受信 Codex CLI 的**绝对路径**；必须与启动环境 `CODEX_CATALOG_TRUSTED_CLI` 完全相同，真正 spawn 只用环境中的受信值 |
+| `codexRefresh.timeoutMs` | 否 | 单次提取超时，只能取显式常量 `150`（快速测试/低延迟场景）或 `3000`（默认）；其他值启动即拒绝，计时器只使用这两个有限常量 |
+| `codexRefresh.maxBytes` | 否 | 单次提取 stdout 上限（字节），默认 `4194304`（4 MiB），允许范围 `256`–`4194304` |
+| `codexRefresh.retryIntervalMs` | 否 | 同一安装提取失败后的重试间隔，默认 `30000`，允许范围 `10`–`86400000` 毫秒 |
 
 `limits` 默认值：`upstreamTimeoutMs` 4000、`metadataTimeoutMs` 1200、`supplementTimeoutMs` 2500、`nativeCatalogTimeoutMs` 2500、`totalBudgetMs` 4500、`maxBodyBytes` 524288、`maxMetadataBytes` 131072、`maxModels` 200。
 
@@ -101,11 +101,13 @@ Codex 用 5 秒预算刷新目录，所以主请求超时取 4 秒，`totalBudge
 
 ### 刷新内置模板
 
-在顶层配置 `codexRefresh` 并设置 `enabled: true` 后，服务在启动时以及每个带有效 `Bearer` 的目录请求前检查 `codexRefresh.cli` 解析后的真实路径与包版本（从 CLI 解析路径向上查找最近的 `package.json`）：
+可信来源是**启动环境**的固定变量 `CODEX_CATALOG_TRUSTED_CLI`（绝对路径）：服务启动时读取一次，只有它非空且为绝对路径时刷新才可启用；配置里的 `codexRefresh.cli` 必须与它逐字符相同，不匹配或环境缺失都会启动失败（退出码 2），不存在“环境缺失时回退配置路径”的分支。真正 `spawn` 的路径只取自该受信环境值；测试与部署使用合成/实际受信绝对路径，不使用生产变量。
+
+在顶层配置 `codexRefresh` 并设置 `enabled: true` 后，服务在启动时以及每个带有效 `Bearer` 的目录请求前检查受信 CLI 解析后的真实路径与包版本（从 CLI 解析路径向上查找最近的 `package.json`）：
 
 - 路径、包版本、文件修改时间和大小均未变化时复用内存缓存；
 - 变化时调用该 CLI 执行 `debug models --bundled`；并发目录请求共用同一次进行中的提取，不会重复拉起子进程；
-- 子进程不经过 Shell，直接以最小白名单环境启动（无继承的网关凭据；`PATH` 含运行本服务的 Node 目录，使 `#!/usr/bin/env node` 的受信 CLI 在最小环境中也能定位 `node`），stdout 按字节收齐后再统一解码为 UTF-8。POSIX 上子进程作为独立进程组启动；超时、输出超限或启动失败时向整个进程组发 `SIGKILL`，连同 `#!/usr/bin/env node` 包装脚本和它派生的辅助子进程一起清理（正常 `close` 后不会再次对已退出 PID 发信号，避免 PID 回收误杀）；
+- 子进程不经过 Shell，直接以最小白名单环境启动（无继承的网关凭据；`PATH` 含运行本服务的 Node 目录，使 `#!/usr/bin/env node` 的受信 CLI 在最小环境中也能定位 `node`），stdout 按字节收齐后再统一解码为 UTF-8。POSIX 上子进程作为独立进程组启动；超时、输出超限或启动失败时向整个进程组发 `SIGKILL`，连同 `#!/usr/bin/env node` 包装脚本和它派生的辅助子进程一起清理（正常 `close` 后不会再次对已退出 PID 发信号，避免 PID 回收误杀）；`timeoutMs` 只映射到显式有限常量 `150`/`3000`，`maxBytes` 限制在 `256`–`4 MiB`，`retryIntervalMs` 限制在 `10 ms`–`24 h`；
 - 单次提取受自己的 `timeoutMs` 与 `maxBytes` 约束：超时、超限、非零退出、非法 JSON、缺 `models`、条目结构或速度字段不合法时保留上次有效模板和静态 `baseCatalog`，返回 200 且不附带错误字段。校验兼容 `null` 或缺省的 `description`/速度字段（归一为缺省），但拒绝 `display_name` 类型错误或空串、空 `effort`、空 `id`/`name` 等无效条目——整批拒绝，不会只丢弃坏条目；
 - 请求计时在检查本地 CLI 安装之前开始，共用同一个 `totalBudgetMs` 截止时间；某个目录请求耗尽预算只停止等待，不会取消其他请求共用的在途提取，该提取继续在自己的 `timeoutMs` 内完成或被清理，后续请求可看到结果；
 - 输出通过严格校验后才原子替换内存模板表。刷新出的同名条目优先于 `baseCatalog`；刷新表缺项时仍回退静态基线；
@@ -147,7 +149,7 @@ Codex 用 5 秒预算刷新目录，所以主请求超时取 4 秒，`totalBudge
 
 | 场景 | 通用版配置 |
 | --- | --- |
-| Codex 升级后重载内置模板 | `codexRefresh: { enabled: true, cli: <可信 CLI 绝对路径> }` |
+| Codex 升级后重载内置模板 | 启动环境 `CODEX_CATALOG_TRUSTED_CLI=<可信 CLI 绝对路径>`；配置 `codexRefresh: { enabled: true, cli: <同一绝对路径> }` |
 | 网关先上架新版本 GPT | 路由 `inheritLowerFamilyTemplates: true`（速度还需 `inheritBaseTiers: true`） |
 | 按路由筛选模板速度档 | 路由 `inheritBaseTiers: true` + `speedTierFilter` |
 | 个别模型手动例外 | `routes.<path>.models.<id>` 显式声明，始终优先 |
@@ -185,7 +187,7 @@ Kimi 的 `low/medium/high/xhigh/max` 五档和默认 `max` 是上游原生目录
 
 ## Claude 模型目录同步
 
-同目录提供两个独立工具，都不读取环境变量、不使用凭据、不接触网关鉴权：
+同目录提供两个独立工具。两者均不使用凭据。只有同步工具远端拉取时需要从启动环境读取受信地址。
 
 - `claude-models-preview.mjs`：只读离线预览。读取操作者提供的本地配置快照与 Anthropic 风格 `/v1/models` 响应快照，严格校验后输出合并计划 JSON，不访问网络、不写任何文件。
 - `claude-models-sync.mjs`：可定时调用的完整单次流程。一次调用完成读取同步配置、拉取（或读取离线快照）、计算合并、预览或原子写入。默认只预览，只有显式 `--apply` 才写目标配置；`--restore` 用备份恢复。**不支持也不提供删除旧模型的能力**（没有 `--prune` 之类的开关），已有模型行始终保留。
@@ -217,21 +219,25 @@ node platforms/paseo/codex-catalog/claude-models-preview.mjs \
 | --- | --- | --- |
 | `target` | 是 | 目标 Paseo 配置 JSON 的**绝对路径** |
 | `provider` | 是 | 目标 Claude provider ID（该 provider 必须 `extends: "claude"` 且有合法 `models` 数组） |
-| `upstream` | 是 | 固定可信的 **HTTPS** 完整目录端点；拒绝 `http`、URL userinfo、`#fragment` 以及**任何查询串**（含空 `?`），请求前即以 `upstream_query_forbidden` 拒绝且不回显 URL |
-| `timeoutMs` | 否 | 拉取超时，默认 `8000` |
-| `maxBytes` | 否 | 上游响应体与本地快照的大小上限，默认 `524288` |
+| `upstream` | 是 | 固定可信的 **HTTPS** 完整目录端点；必须与启动环境 `CLAUDE_SYNC_TRUSTED_URL` 完全相同，真正 `fetch` 只用环境中的受信端点。拒绝 `http`、URL userinfo、`#fragment` 以及**任何查询串**（含空 `?`），请求前拒绝且不回显 URL |
+| `timeoutMs` | 否 | 拉取超时，默认 `8000`；只能取显式常量 `3000`/`5000`/`8000`/`15000`/`30000`，其他值以 `timeout_invalid` 拒绝 |
+| `maxBytes` | 否 | 上游响应体与本地快照的大小上限，默认 `524288`，允许范围 `256`–`4194304`（4 MiB），越界以 `max_bytes_invalid` 拒绝 |
 | `backup` | 否 | 备份绝对路径，默认 `<target>.bak`；不得等于 `target`，也不得与 `target`/锁路径互为别名 |
 
-同步配置与目标配置都必须是不含凭据的配置：任何层级出现 `api_key`、`token`、`secret`、`password`、`authorization`、`credential`、`private_key` 等字段名（以及 provider `env` 中类似 `*_KEY`/`*_TOKEN` 的键）都会整体拒绝，且不写入、不打印敏感值。工具不读取环境变量（`ANTHROPIC_API_KEY` 等不会生效），不向端点发送任何认证头，只用 `GET`、`accept: application/json`、`redirect: 'error'`。**真实模型目录端点通常需要认证**：本工具不接收也不使用认证信息，因此要同步真实目录，应由外部受信组件用其既有授权把目录导出成**不含秘密的本地快照**，再以离线快照输入（`--snapshot`）运行；快照文件与同步配置一样属于受信输入，只放模型 ID/显示名，不放凭据、令牌、私有地址或完整生产配置。`--snapshot` 指定的是一个显式有效文件，可与 `--apply` 一起使用以把离线快照按完整写入流程落地；选项解析严格，`--snapshot` 后紧跟 `--apply` 等选项会被视为缺少文件名（退出码 2），不会被误当成名为 `--apply` 的快照；`--snapshot` 不能与 `--restore` 同用。
+远端拉取的可信来源是**启动环境**的固定变量 `CLAUDE_SYNC_TRUSTED_URL`（完整无认证、无查询、无 fragment 的 HTTPS 端点）。配置的 `upstream` 必须与它逐字符相同：环境缺失返回 `upstream_trust_missing`，环境值非法返回 `upstream_trust_invalid`，配置不一致返回 `upstream_not_trusted`，这些都在发起网络请求之前拒绝，且错误与 CLI 输出不回显任何端点值；不存在环境缺失时回退配置 URL 的分支。**离线快照和 `--restore` 不依赖该环境变量**，可在最小环境中独立运行。工具不读取其他环境变量（`ANTHROPIC_API_KEY` 等不会生效），不向端点发送任何认证头，只用 `GET`、`accept: application/json`、`redirect: 'error'`。
+
+同步配置与目标配置都必须是不含凭据的配置：任何层级出现 `api_key`、`token`、`secret`、`password`、`authorization`、`credential`、`private_key` 等字段名（以及 provider `env` 中类似 `*_KEY`/`*_TOKEN` 的键）都会整体拒绝，且不写入、不打印敏感值。**真实模型目录端点通常需要认证**：本工具不接收也不使用认证信息，因此要同步真实目录，应由外部受信组件用其既有授权把目录导出成**不含秘密的本地快照**，再以离线快照输入（`--snapshot`）运行；快照文件与同步配置一样属于受信输入，只放模型 ID/显示名，不放凭据、令牌、私有地址或完整生产配置。`--snapshot` 指定的是一个显式有效文件，可与 `--apply` 一起使用以把离线快照按完整写入流程落地；选项解析严格，`--snapshot` 后紧跟 `--apply` 等选项会被视为缺少文件名（退出码 2），不会被误当成名为 `--apply` 的快照；`--snapshot` 不能与 `--restore` 同用。
 
 一次调用：
 
 ```sh
-# 预览（默认，零写入；可用 --snapshot 读取离线响应文件）
-node platforms/paseo/codex-catalog/claude-models-sync.mjs --config sync.json
+# 预览（默认，零写入；可用 --snapshot 读取离线响应文件，无需受信环境变量）
+CLAUDE_SYNC_TRUSTED_URL=https://models.example.invalid/v1/models \
+  node platforms/paseo/codex-catalog/claude-models-sync.mjs --config sync.json
 node platforms/paseo/codex-catalog/claude-models-sync.mjs --config sync.json --snapshot models.snapshot.json
-# 显式启用写入（直接从配置的 HTTPS 端点拉取）
-node platforms/paseo/codex-catalog/claude-models-sync.mjs --config sync.json --apply
+# 显式启用写入（从受信环境端点拉取；配置的 upstream 必须与之完全相同）
+CLAUDE_SYNC_TRUSTED_URL=https://models.example.invalid/v1/models \
+  node platforms/paseo/codex-catalog/claude-models-sync.mjs --config sync.json --apply
 # 显式离线快照配合写入（先预览确认，再 --apply）
 node platforms/paseo/codex-catalog/claude-models-sync.mjs --config sync.json --snapshot models.snapshot.json --apply
 # 从备份恢复
@@ -284,6 +290,7 @@ Wants=network-online.target
 Type=simple
 User=codex-catalog
 Group=codex-catalog
+Environment=CODEX_CATALOG_TRUSTED_CLI=/opt/codex-catalog/codex
 ExecStart=/usr/bin/node /opt/codex-catalog/catalog-server.mjs --config /etc/codex-catalog/catalog.json
 Restart=on-failure
 RestartSec=3
@@ -346,4 +353,6 @@ node --test platforms/paseo/codex-catalog/test/*.test.mjs
 
 覆盖还包含：模板刷新（默认关闭、启动与请求触发、升级后首次失败重试、并发共用、超时/非法输出/超限降级、在途变更重新提取、整批拒绝 `display_name`/空 `effort` 等非法字段且升级失败后旧模板仍在、请求预算耗尽不取消共享提取、POSIX 包装 CLI 的进程组在超时与超输出时连同辅助子进程一起清理）、同系列较低版本借用（严格低版本、Fast 大小写与 ID 精确匹配、显式空/部分 `reasoningLevels`/`serviceTiers` 不残留无效继承默认、显式默认保留、借用转精确模板、不覆盖已有档位、不借其他字段）、逐路由速度筛选（白名单、默认速度移除、显式例外优先、跨路由独立、显式档位覆盖移除无效继承默认）以及 Claude 同步（配置与凭据拒绝、URL 无查询串且请求前拒绝不回显、路径别名/软链/硬链接拒绝、真实 `agents.providers` 与旧快照兼容、摘要输出不回显模型与未知字段、预览零写入、原子写与未知字段保留、不默认删除且拒绝删除开关、两次漂移检查、任何已存在锁（含陈锁）一律 busy 不抢占、两个独立进程争抢同一陈锁均不写且手工清除后单一写者备份正确、4 MiB 输出边界与膨胀/备份超限拒绝、数值不保真拒绝、超时/失败降级、失败恢复不覆盖他人、`--restore` 回读确认、不批量删临时文件、未知/重复选项拒绝、显式快照可配合写入以及备份恢复）。
 
-`claude-models-preview.mjs`（只读预览）与 `claude-models-sync.mjs`（可选定时同步）的回归也在同一目录。所有测试都在离线夹具与合成数据上运行。
+`claude-models-preview.mjs`（只读预览）与 `claude-models-sync.mjs`（可选定时同步）的回归也在同一目录。所有测试都在离线夹具与合成数据上运行，信任值使用测试进程内的合成环境变量与假 CLI，不使用生产变量。
+
+覆盖还包含部署信任源：Codex 刷新只 spawn 启动环境 `CODEX_CATALOG_TRUSTED_CLI` 指定的 CLI（配置不一致/环境缺失/相对路径均启动失败且零 spawn）；Claude 同步远端拉取只在 `CLAUDE_SYNC_TRUSTED_URL` 与配置完全一致时发起请求（缺失/非法/不一致均请求前拒绝、不回显、零 fetch），离线快照与 `--restore` 不依赖环境；超时只接受显式常量集合，`maxBytes`/`retryIntervalMs` 有明确上下限。

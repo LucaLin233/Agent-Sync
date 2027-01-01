@@ -10,7 +10,7 @@
 
 ## 目录适配器
 
-[`codex-catalog/`](codex-catalog/README.md) 是一个仅监听回环的目录适配器，把若干固定网关的模型目录转换成 Codex 的 `model_catalog_url` 格式，并显式表达按路由、按模型的思考档位与速度档位（Fast/Ultrafast 等）。它与本目录的 Paseo provider 示例配合使用：本目录管 provider/Profile，适配器管模型清单与能力声明。每条路由可选用配置固定的同源原生目录（含固定 `client_version`）并行补缺思考档，默认关闭；也支持按路由过滤 Claude 与 embedding 模型，默认关闭。部署、字段与回滚见该目录说明。可选能力均显式配置、默认关闭且兼容旧配置：可信本地 Codex CLI 模板刷新（`codexRefresh`）、同系列较低版本模板借用（`inheritLowerFamilyTemplates`）与逐路由速度筛选（`speedTierFilter`）。同目录的 `claude-models-preview.mjs` 提供不联网、不写盘的 Claude 模型同步离线预览；`claude-models-sync.mjs` 是默认预览、显式 `--apply` 才写入的单次定时同步工具，保留未知字段与既有偏好、不删除旧模型，带漂移检测、排他锁、原子写与备份恢复，仅限无凭据配置。
+[`codex-catalog/`](codex-catalog/README.md) 是一个仅监听回环的目录适配器，把若干固定网关的模型目录转换成 Codex 的 `model_catalog_url` 格式，并显式表达按路由、按模型的思考档位与速度档位（Fast/Ultrafast 等）。它与本目录的 Paseo provider 示例配合使用：本目录管 provider/Profile，适配器管模型清单与能力声明。每条路由可选用配置固定的同源原生目录（含固定 `client_version`）并行补缺思考档，默认关闭；也支持按路由过滤 Claude 与 embedding 模型，默认关闭。部署、字段与回滚见该目录说明。可选能力均显式配置、默认关闭且兼容旧配置：可信本地 Codex CLI 模板刷新（`codexRefresh`，CLI 路径只取启动环境 `CODEX_CATALOG_TRUSTED_CLI`，配置须精确匹配）、同系列较低版本模板借用（`inheritLowerFamilyTemplates`）与逐路由速度筛选（`speedTierFilter`）。同目录的 `claude-models-preview.mjs` 提供不联网、不写盘的 Claude 模型同步离线预览；`claude-models-sync.mjs` 是默认预览、显式 `--apply` 才写入的单次定时同步工具，远端端点只取启动环境 `CLAUDE_SYNC_TRUSTED_URL`（离线快照与恢复不依赖该变量），保留未知字段与既有偏好、不删除旧模型，带漂移检测、排他锁、原子写与备份恢复，仅限无凭据配置。
 
 ## 固定来源
 

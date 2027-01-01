@@ -45,6 +45,32 @@ const GPT_FAMILY_RE = /^gpt-(\d+(?:\.\d+)*)-([A-Za-z0-9][A-Za-z0-9._-]*)$/;
 const FAST_SERVICE_TIER_IDS = new Set(['fast', 'priority']);
 const REFRESH_DEFAULTS = { timeoutMs: 3000, maxBytes: 4194304, retryIntervalMs: 30000 };
 const REFRESH_MAX_MODELS = 5000;
+// Explicit finite timeout constants: configuration may only select one of
+// these fixed budgets, never supply an arbitrary duration to a timer.
+const REFRESH_TIMEOUT_FAST_MS = 150;
+const REFRESH_TIMEOUT_DEFAULT_MS = 3000;
+const REFRESH_MAX_BYTES_MIN = 256;
+const REFRESH_MAX_BYTES_MAX = 4194304;
+const REFRESH_RETRY_MIN_MS = 10;
+const REFRESH_RETRY_MAX_MS = 86400000;
+// Deployment trust source for the local Codex CLI. Read once from the process
+// startup environment; configuration may only assert the same exact path.
+const CODEX_TRUSTED_CLI_ENV = 'CODEX_CATALOG_TRUSTED_CLI';
+const TRUSTED_CODEX_CLI = readTrustedCodexCli();
+
+function readTrustedCodexCli() {
+  const value = process.env.CODEX_CATALOG_TRUSTED_CLI;
+  if (typeof value !== 'string' || value === '' || value.includes('\0')) return null;
+  if (!isAbsolute(value)) return null;
+  return value;
+}
+
+function resolveRefreshTimeoutMs(value) {
+  if (value === undefined) return REFRESH_TIMEOUT_DEFAULT_MS;
+  if (value === REFRESH_TIMEOUT_FAST_MS) return REFRESH_TIMEOUT_FAST_MS;
+  if (value === REFRESH_TIMEOUT_DEFAULT_MS) return REFRESH_TIMEOUT_DEFAULT_MS;
+  fatal(`codexRefresh.timeoutMs: must be one of ${REFRESH_TIMEOUT_FAST_MS}, ${REFRESH_TIMEOUT_DEFAULT_MS}`);
+}
 
 const DEFAULTS = {
   listen: { host: '127.0.0.1', port: 18923 },
@@ -424,17 +450,37 @@ function loadConfig(configPath) {
       if (typeof cr.cli !== 'string' || !isAbsolute(cr.cli)) {
         fatal('codexRefresh.cli: expected an absolute path');
       }
-      for (const key of ['timeoutMs', 'maxBytes', 'retryIntervalMs']) {
-        if (cr[key] !== undefined && !isPositiveInt(cr[key])) {
-          fatal(`codexRefresh.${key}: expected a positive integer`);
-        }
+      if (TRUSTED_CODEX_CLI === null) {
+        fatal(`codexRefresh: ${CODEX_TRUSTED_CLI_ENV} must be an absolute path in the startup environment`);
       }
+      if (cr.cli !== TRUSTED_CODEX_CLI) {
+        fatal(`codexRefresh.cli: must exactly match ${CODEX_TRUSTED_CLI_ENV}`);
+      }
+      const timeoutMs = resolveRefreshTimeoutMs(cr.timeoutMs);
+      let maxBytes = REFRESH_DEFAULTS.maxBytes;
+      if (cr.maxBytes !== undefined) {
+        if (!isPositiveInt(cr.maxBytes)
+          || cr.maxBytes < REFRESH_MAX_BYTES_MIN || cr.maxBytes > REFRESH_MAX_BYTES_MAX) {
+          fatal(`codexRefresh.maxBytes: expected an integer between ${REFRESH_MAX_BYTES_MIN} and ${REFRESH_MAX_BYTES_MAX}`);
+        }
+        maxBytes = cr.maxBytes;
+      }
+      let retryIntervalMs = REFRESH_DEFAULTS.retryIntervalMs;
+      if (cr.retryIntervalMs !== undefined) {
+        if (!isPositiveInt(cr.retryIntervalMs)
+          || cr.retryIntervalMs < REFRESH_RETRY_MIN_MS || cr.retryIntervalMs > REFRESH_RETRY_MAX_MS) {
+          fatal(`codexRefresh.retryIntervalMs: expected an integer between ${REFRESH_RETRY_MIN_MS} and ${REFRESH_RETRY_MAX_MS}`);
+        }
+        retryIntervalMs = cr.retryIntervalMs;
+      }
+      // Propagate only the deployment trust source, never the config value:
+      // the config was checked for exact equality above.
       codexRefresh = {
         enabled: true,
-        cli: cr.cli,
-        timeoutMs: cr.timeoutMs ?? REFRESH_DEFAULTS.timeoutMs,
-        maxBytes: cr.maxBytes ?? REFRESH_DEFAULTS.maxBytes,
-        retryIntervalMs: cr.retryIntervalMs ?? REFRESH_DEFAULTS.retryIntervalMs,
+        cli: TRUSTED_CODEX_CLI,
+        timeoutMs,
+        maxBytes,
+        retryIntervalMs,
       };
     } else {
       codexRefresh = { enabled: false };
@@ -707,12 +753,14 @@ function descriptor(id, meta, route, native = null) {
   return model;
 }
 
-// Trusted local Codex refresh. The configured CLI is an operator-supplied
-// absolute path; it is spawned directly without a shell and receives a fixed
-// minimal environment (no inherited credentials). Only a complete, bounded,
-// string-only `debug models --bundled` output replaces the in-memory template
-// table. Concurrent catalog requests share one in-flight extraction; a failed
-// run keeps the previous good table and is not retried until retryIntervalMs.
+// Trusted local Codex refresh. The CLI path comes only from the startup
+// environment (CODEX_CATALOG_TRUSTED_CLI); configuration can merely assert the
+// same exact path and is never used as a fallback for spawning. It is spawned
+// directly without a shell and receives a fixed minimal environment (no
+// inherited credentials). Only a complete, bounded, string-only
+// `debug models --bundled` output replaces the in-memory template table.
+// Concurrent catalog requests share one in-flight extraction; a failed run
+// keeps the previous good table and is not retried until retryIntervalMs.
 const REFRESH_EMPTY_ENV = { PATH: '/usr/bin:/bin', HOME: '/nonexistent', TMPDIR: '/tmp' };
 
 function installSignature(cli) {
@@ -859,7 +907,12 @@ async function runCodexBundled(refresh) {
     const path = REFRESH_EMPTY_ENV.PATH.split(':').includes(nodeDir)
       ? REFRESH_EMPTY_ENV.PATH
       : `${nodeDir}:${REFRESH_EMPTY_ENV.PATH}`;
-    const child = spawn(refresh.cli, ['debug', 'models', '--bundled'], {
+    if (typeof TRUSTED_CODEX_CLI !== 'string' || !isAbsolute(TRUSTED_CODEX_CLI)) {
+      throw new Error('refresh_spawn_failed');
+    }
+    // Use only the deployment trust source (startup env), never the config
+    // value; configuration was already compared for exact equality.
+    const child = spawn(TRUSTED_CODEX_CLI, ['debug', 'models', '--bundled'], {
       env: { ...REFRESH_EMPTY_ENV, PATH: path },
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
@@ -881,7 +934,11 @@ async function runCodexBundled(refresh) {
       if (kill) killChildProcessGroup(child);
       if (error) reject(error); else resolve(value);
     };
-    timer = setTimeout(() => finish(new Error('refresh_timeout'), undefined, true), refresh.timeoutMs);
+    // Map the validated timeout to one of the fixed finite constants so the
+    // timer never takes an arbitrary duration from configuration.
+    const timerMs = refresh.timeoutMs === REFRESH_TIMEOUT_FAST_MS
+      ? REFRESH_TIMEOUT_FAST_MS : REFRESH_TIMEOUT_DEFAULT_MS;
+    timer = setTimeout(() => finish(new Error('refresh_timeout'), undefined, true), timerMs);
     child.stdout.on('data', (chunk) => {
       if (settled) return;
       bytes += chunk.length;

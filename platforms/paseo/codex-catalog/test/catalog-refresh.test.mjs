@@ -252,18 +252,65 @@ describe('trusted local Codex bundled-template refresh', () => {
     }
   });
 
-  test('refresh config validation rejects bad shapes and relative CLI paths', async () => {
+  test('refresh config validation rejects bad shapes, untrusted CLI and unlisted timeout/resource values', async () => {
     const base = { listen: { host: '127.0.0.1', port: 0 } };
     const routes = { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: 'https://alpha.example.invalid/v1/models' } };
-    for (const [label, patch, pattern] of [
-      ['unknown field', { enabled: true, cli: '/bin/codex', extra: true }, /codexRefresh\.extra: unknown field/],
-      ['relative cli', { enabled: true, cli: 'bin/codex' }, /absolute path/],
-      ['bad timeout', { enabled: true, cli: '/bin/codex', timeoutMs: 0 }, /timeoutMs: expected a positive integer/],
-      ['bad enabled', { enabled: 'yes', cli: '/bin/codex' }, /enabled: expected a boolean/],
+    const trusted = '/opt/trusted-fake-codex/bin/codex';
+    for (const [label, patch, pattern, trustedCli] of [
+      ['unknown field', { enabled: true, cli: trusted, extra: true }, /codexRefresh\.extra: unknown field/, trusted],
+      ['relative cli', { enabled: true, cli: 'bin/codex' }, /absolute path/, trusted],
+      ['untrusted cli', { enabled: true, cli: '/bin/other-codex' }, /must exactly match CODEX_CATALOG_TRUSTED_CLI/, trusted],
+      ['missing trust env', { enabled: true, cli: trusted }, /CODEX_CATALOG_TRUSTED_CLI must be an absolute path/, null],
+      ['relative trust env', { enabled: true, cli: trusted }, /CODEX_CATALOG_TRUSTED_CLI must be an absolute path/, 'bin/codex'],
+      ['unlisted timeout', { enabled: true, cli: trusted, timeoutMs: 0 }, /must be one of 150, 3000/, trusted],
+      ['arbitrary timeout', { enabled: true, cli: trusted, timeoutMs: 1000 }, /must be one of 150, 3000/, trusted],
+      ['too small maxBytes', { enabled: true, cli: trusted, maxBytes: 10 }, /maxBytes: expected an integer between/, trusted],
+      ['too large maxBytes', { enabled: true, cli: trusted, maxBytes: 9 * 1024 * 1024 }, /maxBytes: expected an integer between/, trusted],
+      ['too small retry', { enabled: true, cli: trusted, retryIntervalMs: 1 }, /retryIntervalMs: expected an integer between/, trusted],
+      ['too large retry', { enabled: true, cli: trusted, retryIntervalMs: 1e12 }, /retryIntervalMs: expected an integer between/, trusted],
+      ['bad enabled', { enabled: 'yes', cli: trusted }, /enabled: expected a boolean/, trusted],
     ]) {
-      const result = await runServerExpectingExit({ ...base, routes, codexRefresh: patch });
+      const result = await runServerExpectingExit({ ...base, routes, codexRefresh: patch }, 3000,
+        { trustedCli });
       assert.equal(result.code, 2, label);
       assert.match(result.output, pattern, label);
+    }
+  });
+
+  test('refresh spawns only the startup-env trusted CLI, never the config value', async () => {
+    const dir = tempRoot();
+    const trustedLog = join(dir, 'trusted.log');
+    const otherLog = join(dir, 'other.log');
+    const trustedCli = fakeCli(dir, { name: 'trusted', body: outputCli(trustedLog, {
+      models: [template('gpt-example-large', 654)],
+    }) });
+    const untrustedCli = fakeCli(dir, { name: 'untrusted', body: outputCli(otherLog, {
+      models: [template('gpt-example-large', 999)],
+    }) });
+    // Config tries to name the untrusted CLI: startup must refuse, even with a
+    // valid trusted env, and spawn nothing.
+    const mismatch = await runServerExpectingExit({
+      listen: { host: '127.0.0.1', port: 0 },
+      codexRefresh: { enabled: true, cli: untrustedCli.script },
+      routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
+    }, 3000, { trustedCli: trustedCli.script });
+    assert.equal(mismatch.code, 2);
+    assert.equal(readCalls(trustedLog).length, 0);
+    assert.equal(readCalls(otherLog).length, 0);
+    // Exact match works and spawns the trusted env CLI only.
+    const server = await startServer({
+      listen: { host: '127.0.0.1', port: 0 },
+      codexRefresh: { enabled: true, cli: trustedCli.script, timeoutMs: 150 },
+      routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
+    }, { trustedCli: trustedCli.script });
+    try {
+      const result = await get(server.url);
+      assert.equal(result.status, 200);
+      assert.equal(result.body.models[0].context_window, 654);
+      assert.equal(readCalls(trustedLog).length, 1);
+      assert.equal(readCalls(otherLog).length, 0);
+    } finally {
+      await server.stop();
     }
   });
 

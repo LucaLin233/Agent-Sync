@@ -72,6 +72,8 @@ export const completeUpstream = {
   ],
 };
 
+export const TEST_TRUSTED_URL = 'https://models.example.invalid/v1/models';
+
 export function runCli(args, env = undefined) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [SCRIPT, ...args], {
@@ -83,6 +85,16 @@ export function runCli(args, env = undefined) {
     child.stdout.on('data', (c) => { stdout += c; });
     child.stderr.on('data', (c) => { stderr += c; });
     child.on('exit', (code) => resolve({ code, stdout, stderr }));
+  });
+}
+
+// Run the CLI with a synthetic deployment trust source (never a production
+// variable; this value only exists inside the test process).
+export function runCliTrusted(args, { env = undefined, trustedUrl = TEST_TRUSTED_URL } = {}) {
+  return runCli(args, {
+    PATH: '/usr/bin:/bin', HOME: '/nonexistent', TMPDIR: '/tmp',
+    ...(env ?? {}),
+    ...(trustedUrl === null ? {} : { CLAUDE_SYNC_TRUSTED_URL: trustedUrl }),
   });
 }
 

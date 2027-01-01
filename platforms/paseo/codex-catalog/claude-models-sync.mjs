@@ -5,8 +5,10 @@
 // timer): read the fixed sync config, optionally fetch the fixed HTTPS endpoint
 // (or a local snapshot for offline tests), compute the merged provider models,
 // and either print a summary (default preview) or atomically apply it when
-// `--apply` is given. It never reads credentials or environment variables,
-// never follows redirects, and never sends authentication headers.
+// `--apply` is given. It never reads credentials and never follows redirects or
+// sends authentication headers. For a real fetch the deployment trust source
+// is the single fixed environment variable CLAUDE_SYNC_TRUSTED_URL; offline
+// snapshots and restore do not depend on it.
 //
 // This tool never deletes existing models: new upstream ids are appended and
 // every existing row (including unknown fields and preferences) is preserved
@@ -63,7 +65,37 @@ export const SYNC_CONFIG_KEYS = ['target', 'provider', 'upstream', 'timeoutMs', 
 const LOCK_TOOL = 'claude-models-sync';
 const DEFAULT_TIMEOUT_MS = 8000;
 const DEFAULT_MAX_BYTES = 524288;
+const MAX_BYTES_MIN = 256;
+const MAX_BYTES_MAX = 4 * 1024 * 1024;
+// Explicit finite timeout constants: configuration may only select one of
+// these fixed budgets, never supply an arbitrary duration to a timer.
+const ALLOWED_TIMEOUT_MS = new Set([3000, 5000, 8000, 15000, 30000]);
 const PROVIDER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+// Deployment trust source for the upstream endpoint. The fetch target comes
+// only from this startup-environment value; configuration may only assert the
+// exact same HTTPS endpoint and is never used as a fallback.
+
+function validateTrustedUrlValue(value) {
+  if (typeof value !== 'string' || value === '') return { ok: false, reason: 'upstream_trust_missing' };
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return { ok: false, reason: 'upstream_trust_invalid' };
+  }
+  if (url.protocol !== 'https:') return { ok: false, reason: 'upstream_trust_invalid' };
+  if (url.search !== '' || value.includes('?')) return { ok: false, reason: 'upstream_trust_invalid' };
+  if (url.username !== '' || url.password !== '') return { ok: false, reason: 'upstream_trust_invalid' };
+  if (value.includes('#')) return { ok: false, reason: 'upstream_trust_invalid' };
+  // Keep the exact configuration-match string and a parsed href for fetch.
+  return { ok: true, url: value, href: url.href };
+}
+
+// Read the deployment trust source at call time (the CLI process starts with a
+// fixed environment; offline snapshot/restore callers do not depend on it).
+function readTrustedUpstream() {
+  return validateTrustedUrlValue(process.env.CLAUDE_SYNC_TRUSTED_URL);
+}
 
 function result(action, ok, extra = {}) {
   return { mode: 'sync', action, ok, ...extra };
@@ -126,7 +158,7 @@ function isSymlink(path) {
   return Boolean(stat && stat.isSymbolicLink());
 }
 
-export function validateSyncConfig(raw) {
+export function validateSyncConfig(raw, { requireTrusted = true } = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, reason: 'sync_config_invalid' };
   if (findCredentialLike(raw)) return { ok: false, reason: 'sync_config_credentials_not_allowed' };
   for (const key of Object.keys(raw)) {
@@ -148,9 +180,20 @@ export function validateSyncConfig(raw) {
   if (url.protocol !== 'https:') return { ok: false, reason: 'upstream_https_required' };
   if (url.search !== '' || raw.upstream.includes('?')) return { ok: false, reason: 'upstream_query_forbidden' };
   if (url.username !== '' || url.password !== '') return { ok: false, reason: 'upstream_userinfo_forbidden' };
-  if (url.hash !== '') return { ok: false, reason: 'upstream_fragment_forbidden' };
-  if (raw.timeoutMs !== undefined && !isPositiveInt(raw.timeoutMs)) return { ok: false, reason: 'timeout_invalid' };
-  if (raw.maxBytes !== undefined && !isPositiveInt(raw.maxBytes)) return { ok: false, reason: 'max_bytes_invalid' };
+  if (raw.upstream.includes('#')) return { ok: false, reason: 'upstream_fragment_forbidden' };
+  if (requireTrusted) {
+    const trusted = readTrustedUpstream();
+    if (!trusted.ok) return trusted;
+    if (raw.upstream !== trusted.url) return { ok: false, reason: 'upstream_not_trusted' };
+  }
+  if (raw.timeoutMs !== undefined
+    && (!isPositiveInt(raw.timeoutMs) || !ALLOWED_TIMEOUT_MS.has(raw.timeoutMs))) {
+    return { ok: false, reason: 'timeout_invalid' };
+  }
+  if (raw.maxBytes !== undefined
+    && (!isPositiveInt(raw.maxBytes) || raw.maxBytes < MAX_BYTES_MIN || raw.maxBytes > MAX_BYTES_MAX)) {
+    return { ok: false, reason: 'max_bytes_invalid' };
+  }
   let backup = `${raw.target}.bak`;
   if (raw.backup !== undefined) {
     if (typeof raw.backup !== 'string' || !isAbsolute(raw.backup)) return { ok: false, reason: 'backup_invalid' };
@@ -183,7 +226,7 @@ export function validateSyncConfig(raw) {
     config: {
       target: raw.target,
       provider: raw.provider,
-      upstream: url.toString(),
+      upstream: raw.upstream,
       timeoutMs: raw.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       maxBytes: raw.maxBytes ?? DEFAULT_MAX_BYTES,
       backup,
@@ -385,9 +428,16 @@ async function loadUpstream(config, snapshotPath, fetchImpl = fetch) {
     const parsed = parseJsonBytes(bytes, 'snapshot_invalid');
     return parsed.ok ? { ok: true, payload: parsed.value } : parsed;
   }
+  // Fetch only the deployment-trusted endpoint; configuration is checked for
+  // exact equality and is never used as a fallback URL.
+  const trusted = readTrustedUpstream();
+  if (!trusted.ok) return { ok: false, reason: trusted.reason };
+  if (config.upstream !== trusted.url) return { ok: false, reason: 'upstream_not_trusted' };
+  // The fetch target is the normalized URL parsed from the trusted env value,
+  // never the raw configuration string.
   let response;
   try {
-    response = await fetchImpl(config.upstream, {
+    response = await fetchImpl(trusted.href, {
       method: 'GET',
       headers: { accept: 'application/json' },
       redirect: 'error',
@@ -553,7 +603,10 @@ export async function runSync({
   syncConfig, apply = false, restore = false, snapshotPath = null,
   write = atomicWrite, read = readTarget, fetchImpl = fetch,
 }) {
-  const validated = validateSyncConfig(syncConfig);
+  // Only a remote fetch needs the deployment trust source; offline snapshots
+  // and backup restore stay independent of the environment.
+  const requireTrusted = !restore && !snapshotPath;
+  const validated = validateSyncConfig(syncConfig, { requireTrusted });
   if (!validated.ok) return result('reject', false, { reason: validated.reason });
   const config = validated.config;
   if (restore && apply) return result('reject', false, { reason: 'restore_conflicts_with_apply', provider: config.provider });

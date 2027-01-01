@@ -12,6 +12,9 @@ import {
   tempDir, writeSyncEnv, writeTarget,
 } from './claude-sync-helpers.mjs';
 
+// Synthetic deployment trust source for remote-fetch paths in this test process.
+process.env.CLAUDE_SYNC_TRUSTED_URL = 'https://models.example.invalid/v1/models';
+
 after(() => cleanupTempDirs());
 
 test('a replacement lock belongs to the new writer and prevents applying', async () => {

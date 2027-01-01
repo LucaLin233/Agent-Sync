@@ -90,33 +90,41 @@ export function fixture(handler, host = '127.0.0.1') {
   })();
 }
 
-function spawnServer(configPath) {
+function spawnServer(configPath, trustedCli = undefined) {
   const dir = dirname(configPath);
   // The server accepts a config under /etc/codex-catalog or under its own
   // working directory, so each test process starts in its temp config dir.
+  // The deployment trust source is an explicit synthetic env value only.
+  const env = { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir };
+  if (trustedCli !== undefined) env.CODEX_CATALOG_TRUSTED_CLI = trustedCli;
   return spawn(process.execPath, [SERVER, '--config', configPath], {
     cwd: dir,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: '/usr/bin:/bin', HOME: dir, TMPDIR: dir },
+    env,
   });
 }
 
-export async function startServer(config) {
+export async function startServer(config, { trustedCli } = {}) {
+  // Synthetic trust source by default: the test config's CLI is trusted only
+  // for this test process. Pass null to omit the env entirely.
+  const envTrusted = trustedCli === undefined
+    ? (config?.codexRefresh?.enabled === true ? config.codexRefresh.cli : undefined)
+    : (trustedCli === null ? undefined : trustedCli);
   // A port the client cannot use is as useless as a busy one: retry a few times
   // so a dynamic port landing on fetch's blocked list never fails the suite.
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const server = await bootServer(config);
+    const server = await bootServer(config, envTrusted);
     if (!isBadPort(server.port)) return server;
     await server.stop();
   }
   throw new Error('no fetch-usable port for the catalog server');
 }
 
-async function bootServer(config) {
+async function bootServer(config, trustedCli = undefined) {
   const dir = tempRoot();
   const configPath = join(dir, 'catalog.json');
   writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
-  const child = spawnServer(configPath);
+  const child = spawnServer(configPath, trustedCli);
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (chunk) => { stdout += chunk; });
@@ -151,11 +159,12 @@ async function bootServer(config) {
 // Startup is expected to be refused. A config that instead starts listening is a
 // failure: we kill it and report code 'started', so a missing validation cannot
 // hang the suite.
-export async function runServerExpectingExit(config, timeoutMs = 3000) {
+export async function runServerExpectingExit(config, timeoutMs = 3000, { trustedCli } = {}) {
   const dir = tempRoot();
   const configPath = join(dir, 'catalog.json');
   writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
-  const child = spawnServer(configPath);
+  const envTrusted = trustedCli === undefined ? config?.codexRefresh?.cli : trustedCli;
+  const child = spawnServer(configPath, envTrusted === null ? undefined : envTrusted);
   let output = '';
   child.stdout.on('data', (chunk) => { output += chunk; });
   child.stderr.on('data', (chunk) => { output += chunk; });
