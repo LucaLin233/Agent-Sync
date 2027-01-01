@@ -574,7 +574,12 @@ test("新工作区首条消息仅接受当前受管 Profile，不按模型猜角
     const accepted = await invoke(structuredClone(valid));
     assert.deepEqual(accepted, valid, "未标记新工作区只校验，不改写 agent");
     assert.equal(accepted.agent.metadata, undefined);
-    await assert.rejects(invoke(withPrompt(prompt + "x")), /workspace_profile_mismatch/);
+    for (const invalid of [prompt + "x", " " + prompt, prompt + "\n\n", prompt + "\r\n", prompt + " "]) {
+      await assert.rejects(invoke(withPrompt(invalid)), /workspace_profile_mismatch/);
+    }
+    const raw = withPrompt(prompt + "\n");
+    if (name === "总控调度") assert.deepEqual(await invoke(structuredClone(raw)), raw);
+    else await assert.rejects(invoke(raw), /workspace_profile_mismatch/);
   }
   for (const other of [
     { ...request, background: true }, { ...request, callerAgentId: "parent" },

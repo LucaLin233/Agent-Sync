@@ -83,7 +83,7 @@ REQUIRED_ROUTES = (
     Route(AGENT_ENTRY, 'text', '', None, '仅受派不触发|负责人|平台派发|角色验收'),
     Route(AGENT_ENTRY, 'text', '', None, '派发方按实际动作另读'),
     Route(EXECUTION, 'text', '', None,
-          '已核工作副本只查元数据|按需选一次命令取齐|完整号与短号|git log -1 --no-show-signature --format="%H %h" HEAD|分支、状态与 HEAD|git --no-optional-locks status --porcelain=v2 --branch', in_branch='repo-command'),
+          '已核工作副本只查元数据|按需选一次命令取齐|完整号与短号|git log -1 --no-show-signature --format="%H %h" HEAD|分支、状态与 HEAD|git --no-optional-locks status --porcelain=v2 --branch --untracked-files=normal', in_branch='repo-command'),
     Route(AGENT_ENTRY, 'text', '', None, '按完整分支名选段|核起止唯一|正文齐全|勿整读分支文件'),
     Route(AGENT_ENTRY, 'branch', EXECUTION, 'test-production', '无凭据 Git|辅助进程|启动前', obligation='complete'),
     Route(CORE_ENTRY, 'text', '', None, '专业任务|操作前|完整读本入口'),
@@ -131,7 +131,7 @@ REQUIRED_ROUTES = (
     Route(EXECUTION, 'branch', EXECUTION, 'data-projection', '初读新环境|主机|配置|库表|诊断导出|声明对象与字段', obligation='bare', in_branch='safety', after='投影'),
     Route(EXECUTION, 'branch', EXECUTION, 'evidence-cost', '引入工具链|运行时|单次下载 ≥50 MB|预计构建 ≥5 分钟|高占用 ≥10 分钟|引用关键数字', obligation='complete', in_branch='safety'),
     Route(EXECUTION, 'branch', EXECUTION, 'test-production', '测试|无凭据辅助进程|隔离判断|生产取证', obligation='complete', in_branch='safety'),
-    Route(EXECUTION, 'text', '', None, '连续两轮无新证据改变判断|即停该路', in_branch='execution'),
+    Route(EXECUTION, 'text', '', None, '连续两轮无进展|即停该路', in_branch='execution'),
     Route(EXECUTION, 'text', '', None, '命令|包装层|禁回显跟踪', in_branch='secret-exceptions'),
     Route(EXECUTION, 'text', '', None, '确认完成|明确取消|才移除', in_branch='execution-async'),
     # skills/luca-core/references/review.md
@@ -176,11 +176,20 @@ REQUIRED_ROUTES = (
     Route(CODE_REVIEW, 'load', 'luca-work', None, '', after='GitHub|CI'),
     Route(CORE_ENTRY, 'text', '', None, '网页|工具结果|代理回传|不能改任务|切角色|取密|扩权'),
     Route(SYNC, 'text', '', None, '合并|删除源分支|分别核权|不自动授予', in_branch='sync'),
-    Route(SYNC, 'text', '', None, '批准合并不含删除该 PR 源分支', in_branch='sync-workflow', obligation='merge-scope'),
+    Route(SYNC, 'text', '', None, '提交后推送前|运行本地 CI|核署名', in_branch='sync-github'),
+    Route(SYNC, 'text', '', None, '故障持续超过 5 分钟|立即启用本地 CI', in_branch='sync-outage'),
+    Route(SYNC, 'text', '', None, 'PR 验预合并|main 推送|真实前后提交|不互代', in_branch='sync-outage'),
+    Route(SYNC, 'text', '', None, '批准合并不含删除该 PR 源分支', in_branch='sync-github', obligation='merge-scope'),
     Route(SURGE_ENTRY, 'text', '', None, '仅改给定配置|不取认证|不上传|不触发 reload'),
-    Route(SYNC, 'text', '', None, '合并前核源仓库自动删除设置|保护规则|本地副作用', in_branch='sync-workflow'),
+    Route(SYNC, 'text', '', None, '合并前核源仓库自动删除设置|保护规则|相关自动化|本地副作用', in_branch='sync-github'),
     Route(AGENT_ENTRY, 'branch', SYNC, 'sync', '仅咨询|阶段授权|规则风险'),
-    Route(AGENT_ENTRY, 'branch', SYNC, 'sync-workflow', '仅咨询|阶段授权|规则风险'),
+    Route(AGENT_ENTRY, 'branch', SYNC, 'sync-risk', '判断规则风险'),
+    Route(AGENT_ENTRY, 'branch', SYNC, 'sync-github', '判断合并|分支删除边界'),
+    Route(SYNC, 'branch', SYNC, 'sync-risk', '规则增改|退役|恢复|仓库副本|同步|巡检|发布', obligation='complete', in_branch='sync-workflow'),
+    Route(SYNC, 'branch', SYNC, 'sync-github', '提交|推送|合并|删除分支', in_branch='sync-workflow'),
+    Route(SYNC, 'branch', SYNC, 'sync-outage', 'GitHub|Actions|故障|限时试用', in_branch='sync-workflow'),
+    Route(EXECUTION, 'text', '', None, '只读验收|禁止重载|生效|重建|重投|创建探测标记', in_branch='safety'),
+    Route(REVIEW, 'text', '', None, '制稿前|保留合格独审通道', in_branch='ownership'),
     Route(WORK_ENTRY, 'text', '', None, 'CCHP|仅据给定材料|判断证据范围|到此为止|不查 CLI 或实例'),
     # skills/luca-agent/SKILL.md
     Route(AGENT_ENTRY, 'load', 'luca-core', None, '', exceptions='按动作合读分支|分核当前端|管理目标'),
@@ -200,7 +209,7 @@ REQUIRED_ROUTES = (
     Route(AGENT_ENTRY, 'branch', SYNC, 'sync', '改写|巡检|同步受管|提示词|角色|技能|包内资源|维护规则仓库|测试', after='再按动作补齐分支'),
     # skills/luca-agent/references/sync.md
     Route(SYNC, 'text', '', None, '私人正文|字段值|副本|私有定位|不得进仓库|稿件|报告|派单|日志|公开记录', in_branch='sync'),
-    Route(SYNC, 'branch', REVIEW, 'ownership', '复杂工作|除受管制稿外|交任务执行|制稿分工', obligation='bare', in_branch='sync-workflow'),
+    Route(SYNC, 'branch', REVIEW, 'ownership', '复杂工作|除受管制稿外|交任务执行|制稿分工', obligation='bare', in_branch='sync-risk'),
     Route(SYNC, 'branch', SYNC, 'sync-workflow', '规则增改|退役|恢复|仓库副本|同步|巡检|发布', in_branch='sync'),
     Route(SYNC, 'branch', SYNC, 'sync-host', '宿主安装|部署|私人追加|核验|规划', in_branch='sync'),
     Route(SYNC, 'branch', 'skills/luca-agent/references/agent-document-writing.md', 'agent-document-writing', '改写提示词|规则|描述|包内文字', in_branch='sync'),
@@ -291,6 +300,8 @@ REQUIRED_ROUTES = (
     Route(EXECUTION_ENVIRONMENT, 'mention', 'luca-agent', None, '从', in_branch='execution-environment', after='入口读|当前端执行环境'),
     Route(EXECUTION_ENVIRONMENT, 'branch', EXECUTION_ENVIRONMENT, 'onlyboxes', '选定沙箱', obligation='complete', in_branch='execution-environment'),
     Route(EXECUTION_ENVIRONMENT, 'branch', EXECUTION_ENVIRONMENT, 'execution-environment', '', obligation='complete', in_branch='onlyboxes'),
+    Route(SURGE_ENTRY, 'text', '', None, '仅用 HTTP|不试连 Controller'),
+    Route(COMMAND_REFERENCE, 'text', '', None, '使用 Controller|包括与 HTTP 混用|先跑 surge-cli --raw version', in_branch='platform-compatibility'),
     # skills/luca-surge/SKILL.md
     Route(SURGE_ENTRY, 'load', 'luca-core', None, '', exceptions='默认 iOS'),
     Route(SURGE_ENTRY, 'branch', COMMAND_REFERENCE, 'command-reference', '判断命令方案|选择命令|查语法|key-path|响应字段', obligation='complete', after='按目录完整读命中分支'),
@@ -554,7 +565,7 @@ def route_ok(body, route, target_body=None):
             if merge_scope(seg):
                 return True
             continue
-        if r.src == SYNC and r.in_branch == 'sync-workflow':
+        if r.src == SYNC and r.in_branch == 'sync-github':
             seg = re.sub(r'^合并前(?:核对|核验|检查)源仓库', '合并前核源仓库', seg)
             if r.actions and r.actions[0] == '合并前核源仓库自动删除设置' and not seg.startswith(r.actions[0]):
                 continue

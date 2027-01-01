@@ -36,7 +36,7 @@ description: Surge 配置、模块、脚本、网络诊断、Controller 与 HTTP
 
 ## 6. HTTP API
 
-Controller 不可用、需 /v1/*、Metrics 或描述符助手时，先完整读 `references/http-api.md`〔分支 http-api〕及命中分支。policy-descriptor 可含密码或 PSK，只经受控 stdin，不落盘、不写配置，认证变量不得另用。
+使用 HTTP 时单独核平台、版本、接口、权益与实例证据，不借 Controller 协议版本证明 HTTP 可用。仅用 HTTP 时不试连 Controller。Controller 不可用、需 /v1/*、Metrics 或描述符助手时，先完整读 `references/http-api.md`〔分支 http-api〕及命中分支。policy-descriptor 可含密码或 PSK，只经受控 stdin，不落盘、不写配置，认证变量不得另用。
 
 ## 7. 维护
 

@@ -29,7 +29,7 @@ description: 受派、运行端、Paseo、Minis、记忆和 Agent-Sync。纯公�
 ## 记忆和规则
 
 - 记忆操作、用户要求记住或因纠正、故障、可复用发现需查用经验时读 `references/memory-common.md`〔分支 memory-common〕；仅报告事实不触发维护。
-- 仅咨询 Agent-Sync 的阶段授权或规则风险时读 `references/sync.md`〔分支 sync〕和 同文件〔分支 sync-workflow〕。咨询本身不触发运行端、派发或独审。GitHub 权限另按领域规则。
+- 仅咨询 Agent-Sync 的阶段授权或规则风险时读 `references/sync.md`〔分支 sync〕。判断规则风险另读 `references/sync.md`〔分支 sync-risk〕。判断合并或分支删除边界另读 `references/sync.md`〔分支 sync-github〕。咨询本身不触发运行端、派发或独审。GitHub 权限另按领域规则。
 - 改写、巡检或同步受管提示词、角色、技能和包内资源，维护规则仓库或其测试时读 `references/sync.md`〔分支 sync〕，再按动作补齐分支。
 
 MIT 精选改写，Copyright (c) 2026 Matt Pocock、Copyright (c) 2026 OpenMinis。全文见 LICENSE.matt-pocock.txt、LICENSE.openminis.txt，范围见仓库 skills-sources.md。

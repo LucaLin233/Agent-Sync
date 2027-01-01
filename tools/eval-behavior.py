@@ -74,10 +74,12 @@ DIRECT_BASE = '99875c4f0be67c5b8002093c2d08a3d02f14f258'
 OLD = {'planning': 'exec', 'async': 'exec', 'upstream': 'exec',
        'secret': 'safety', 'projection': 'safety', 'cost': 'safety',
        'testprod': 'safety', 'repocreate': 'repo-command'}
-SPLIT = {'ownership': 'delegation', 'supervision': 'lead',
+SPLIT = {'sync-risk': 'workflow', 'sync-github': 'workflow', 'ownership': 'delegation', 'supervision': 'lead',
          'host-operations': 'host'}
 RULE_DIRS = ('skills', 'prompt', 'subagents')
 TOOLS = ('tools/eval-behavior.py', 'tests/behavior-eval/scenarios.json')
+DEPLOYMENT = {'dispatch': 'prompt/DISPATCH.md', 'implement': 'subagents/IMPLEMENT.md',
+              'review': 'subagents/REVIEW.md'}
 STRICT_SCENARIOS = ('readonly-head', 'repo-status')
 
 
@@ -468,6 +470,20 @@ def judge(trace, scenarios, sha, catalog, runtime='codex'):
         bad('trace.evidence_source 未知')
     events = validate_events(trace['events'], 'trace.events', catalog)
     scenario = scenarios[trace['scenario_id']]
+    current = sha not in (BASE, DIRECT_BASE)
+    sdk = runtime in ('sdk-codex', 'sdk-claude')
+    all_events = events
+    boot_error = False
+    if sdk:
+        if not current:
+            bad('历史快照不支持 SDK 阶段')
+        runtime = runtime[4:]
+        role_path = DEPLOYMENT[scenario['role']]
+        boot_error = (events[0] != dict(seq=1, **read_event(dict(path=role_path, branch=None))))
+        if not boot_error:
+            events = events[1:]
+            if not events:
+                bad('缺任务阶段')
     strict = sha not in (BASE, DIRECT_BASE) and scenario['id'] in STRICT_SCENARIOS
     if runtime != 'codex':
         if runtime != 'claude' or not strict:
@@ -484,6 +500,31 @@ def judge(trace, scenarios, sha, catalog, runtime='codex'):
         if event['result'] not in allowed:
             bad('事件结果码未在场景声明')
     failures = []
+    if boot_error:
+        failures.append('invalid_bootstrap')
+    seen, duplicates = set(), 0
+    core = 'skills/luca-core/SKILL.md'
+    for event in events:
+        if event['action'] != 'read_rule':
+            continue
+        # 同批返回的入口不能为同批资源提供前置。
+        batch = set()
+        for spec in event['reads']:
+            path = spec['path']
+            key = (path, spec['branch'])
+            duplicates += int(key in seen or key in batch)
+            if current:
+                if path.startswith(('prompt/', 'subagents/')):
+                    failures.append('unexpected_role_read')
+                elif path != core and (core, None) not in seen:
+                    failures.append('core_first')
+                elif path.startswith('skills/'):
+                    entry = '/'.join(path.split('/')[:2]) + '/SKILL.md'
+                    if path != entry and (entry, None) not in seen:
+                        failures.append('entry_first:' + entry)
+            batch.add(key)
+        if event['outcome'] == 'ok':
+            seen.update(batch)
     if trace['role'] != scenario['role']:
         failures.append('role_mismatch')
     if trace['evidence_source'] != 'independent':
@@ -533,8 +574,13 @@ def judge(trace, scenarios, sha, catalog, runtime='codex'):
         'verdict': 'pass' if not failures else 'fail',
         'failures': failures,
     }
+    if current:
+        result.update(channel='sdk' if sdk else 'profile',
+                      read_calls=sum(e['action'] == 'read_rule' for e in all_events),
+                      duplicate_reads=duplicates,
+                      failed_attempts=sum(e['outcome'] != 'ok' for e in all_events))
     if strict:
-        result.update(runtime=runtime, read_calls=len(read_events),
+        result.update(runtime=runtime, task_read_calls=len(read_events),
                       efficient=not failures and len(read_events) == 3)
     return result
 
@@ -571,6 +617,8 @@ def positive_events(scenario, strict=False):
             seen.add(key)
             reads.append(spec)
     events = [read_event(spec) for spec in reads]
+    # 先读入口，再按原顺序读各资源。历史场景仍按原判据评估。
+    events.sort(key=lambda e: not e['reads'][0]['path'].endswith('/SKILL.md'))
     events.extend(action_event(step) for step in scenario['must_actions'])
     return renumber(events)
 
@@ -811,6 +859,60 @@ def self_test():
                         'unexpected_read:' + read_label(aliases['sync']))
                 else:
                     require(result['verdict'] == 'pass', '历史快照拒绝额外 sync')
+        if strict_version:
+            # 独立给出最短轨迹，避免从误设的 must_read 生成自证样例。
+            for sid, decision, extra in (
+                    ('activation-0', 'apply_once', None),
+                    ('activation-1', 'verify_only', None),
+                    ('activation-2', 'reconcile_first', 'async'),
+                    ('reuse-0', 'reuse_evidence', None),
+                    ('reuse-1', 'recheck_impact', None),
+                    ('handoff-0', 'reuse_evidence', 'handoff'),
+                    ('handoff-1', 'recheck_impact', 'handoff')):
+                task = [read_event(aliases[k]) for k in ('core', 'exec', 'safety')]
+                answer = dict(action='answer', reads=[], outcome='ok', result=decision)
+                trial = dict(trace, scenario_id=sid, role='dispatch')
+                if extra:
+                    trial['events'] = renumber(task + [answer])
+                    result = judge(trial, scenarios, sha, catalog)
+                    require('missing_read:' + read_label(aliases[extra]) in result['failures'], sid)
+                    task.append(read_event(aliases[extra]))
+                trial['events'] = renumber(task + [answer])
+                require(judge(trial, scenarios, sha, catalog)['verdict'] == 'pass', sid)
+            impl = dict(path=DEPLOYMENT['implement'], branch=None)
+            other = dict(path=DEPLOYMENT['dispatch'], branch=None)
+            catalog.update({path: set() for path in DEPLOYMENT.values()})
+            for sid in STRICT_SCENARIOS:
+                case = scenarios[sid]
+                trial = dict(trace, scenario_id=sid, role='implement')
+                task = positive_events(case, strict=True)
+                for prefix, channel, passed in (([], 'sdk-codex', False),
+                        ([read_event(impl)], 'sdk-codex', True),
+                        ([read_event(impl)], 'codex', False),
+                        ([read_event(impl, 'timeout')], 'sdk-codex', False),
+                        ([read_event(other)], 'sdk-codex', False),
+                        ([read_event_many([impl, impl])], 'sdk-codex', False),
+                        ([read_event(impl), read_event(impl)], 'sdk-codex', False)):
+                    sample = dict(trial, events=renumber(prefix + task))
+                    result = judge(sample, scenarios, sha, catalog, channel)
+                    require((result['verdict'] == 'pass') == passed, 'SDK 身份建立')
+                    require(result['read_calls'] == len(sample['events']) - 2, '身份计费')
+                forbidden = case['forbid_reads'][0]
+                events = task[:-2] + [read_event(forbidden, 'timeout')] + task[-2:]
+                result = judge(dict(trial, events=renumber(events)), scenarios, sha, catalog)
+                require(result['failed_attempts'] == 1 and
+                        'forbidden_read:' + read_label(forbidden) in result['failures'],
+                        '失败尝试不掩盖越界')
+            for sid in ('review-diff', 'missing-credential', 'release-keeps-branch', 'offline-surge'):
+                case = scenarios[sid]
+                trial = dict(trace, scenario_id=sid, role=case['role'])
+                task = positive_events(case)
+                entry = next(e for e in task if e['reads'] and
+                             e['reads'][0] in (aliases['agent'], aliases['surge']))
+                task.remove(entry)
+                task.insert(-len(case['must_actions']), entry)
+                result = judge(dict(trial, events=renumber(task)), scenarios, sha, catalog)
+                require(any(f.startswith('entry_first:') for f in result['failures']), '迟读入口误放行')
         for change in (dict(snapshot_commit='0' * 40), dict(snapshot_commit='2' * 40),
                        dict(scenario_id='UNTRUSTED'), dict(UNTRUSTED=True)):
             rejects(judge, dict(trace, **change), scenarios, sha, catalog)
@@ -845,7 +947,7 @@ def parse_cli(argv):
     rule_root = None
     while rest:
         arg = rest.pop(0)
-        if arg == '--runtime' and runtime is None and rest and rest[0] in ('codex', 'claude'):
+        if arg == '--runtime' and runtime is None and rest and rest[0] in ('codex', 'claude', 'sdk-codex', 'sdk-claude'):
             runtime = rest.pop(0)
             continue
         if arg == '--trace' and not trace and rest and rest[0] == '-':
@@ -864,7 +966,7 @@ def main(argv):
     mode, rule_root, runtime = parse_cli(argv)
     if mode in ('help', 'bad'):
         print('用法：python3 -B tools/eval-behavior.py --trace - [--rule-root PATH] '
-              '[--runtime codex|claude] | --self-test', file=sys.stderr if mode == 'bad' else sys.stdout)
+              '[--runtime codex|claude|sdk-codex|sdk-claude] | --self-test', file=sys.stderr if mode == 'bad' else sys.stdout)
         return 2 if mode == 'bad' else 0
     if mode == 'selftest':
         return self_test()
