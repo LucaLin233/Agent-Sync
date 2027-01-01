@@ -3,13 +3,14 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  mkdtempSync, readFileSync, rmSync, writeFileSync,
+  copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'claude-models-sync.mjs');
+const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const SCRIPT = join(SRC_DIR, 'claude-models-sync.mjs');
 const roots = [];
 export function cleanupTempDirs() {
   for (const dir of roots) rmSync(dir, { recursive: true, force: true });
@@ -72,11 +73,30 @@ export const completeUpstream = {
   ],
 };
 
-export const TEST_TRUSTED_URL = 'https://models.example.invalid/v1/models';
+// Install an isolated copy of the synchronizer with a generated static
+// deployment-policy.mjs containing synthetic literal trust entries. The real
+// source tree and its default empty policy are never modified.
+export function makeSyncInstall({ urls = [] } = {}) {
+  const dir = tempDir();
+  copyFileSync(join(SRC_DIR, 'claude-models-sync.mjs'), join(dir, 'claude-models-sync.mjs'));
+  copyFileSync(join(SRC_DIR, 'claude-models-preview.mjs'), join(dir, 'claude-models-preview.mjs'));
+  writeFileSync(join(dir, 'deployment-policy.mjs'), [
+    'export const TRUSTED_CODEX_CLIS = Object.freeze([]);',
+    'export const TRUSTED_CLAUDE_SYNC_URLS = Object.freeze(' + JSON.stringify(urls) + ');',
+    '',
+  ].join('\n'), { mode: 0o600 });
+  return { dir, script: join(dir, 'claude-models-sync.mjs') };
+}
 
-export function runCli(args, env = undefined) {
+export async function loadSyncModule({ urls = [] } = {}) {
+  const install = makeSyncInstall({ urls });
+  const mod = await import(pathToFileURL(install.script).href);
+  return { ...install, mod };
+}
+
+export function runCliWithPolicy(install, args, env = undefined) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [SCRIPT, ...args], {
+    const child = spawn(process.execPath, [install.script, ...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: env ?? { PATH: '/usr/bin:/bin', HOME: '/nonexistent', TMPDIR: '/tmp' },
     });
@@ -84,18 +104,12 @@ export function runCli(args, env = undefined) {
     let stderr = '';
     child.stdout.on('data', (c) => { stdout += c; });
     child.stderr.on('data', (c) => { stderr += c; });
-    child.on('exit', (code) => resolve({ code, stdout, stderr }));
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
   });
 }
 
-// Run the CLI with a synthetic deployment trust source (never a production
-// variable; this value only exists inside the test process).
-export function runCliTrusted(args, { env = undefined, trustedUrl = TEST_TRUSTED_URL } = {}) {
-  return runCli(args, {
-    PATH: '/usr/bin:/bin', HOME: '/nonexistent', TMPDIR: '/tmp',
-    ...(env ?? {}),
-    ...(trustedUrl === null ? {} : { CLAUDE_SYNC_TRUSTED_URL: trustedUrl }),
-  });
+export function runCli(args, env = undefined) {
+  return runCliWithPolicy({ script: SCRIPT }, args, env);
 }
 
 export function fetchStub({ payload, status = 200, delayMs = 0, bytes = null, fail = null }) {

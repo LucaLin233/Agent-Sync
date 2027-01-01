@@ -4,7 +4,7 @@ import { after, before, describe, test } from 'node:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
-  cleanupRoots, fixture, get, json, runServerExpectingExit, startServer, tempRoot,
+  cleanupRoots, fixture, get, json, makeServerInstall, runServerExpectingExit, startServer, tempRoot,
 } from './helpers.mjs';
 import {
   SUCCESS, fakeCli, outputCli, readCalls, sleep, template,
@@ -26,11 +26,12 @@ describe('trusted local Codex bundled-template refresh', () => {
       'const cut = bytes.indexOf("思") + 1;' +
       'process.stdout.write(bytes.subarray(0, cut));' +
       'setTimeout(() => process.stdout.write(bytes.subarray(cut)), 40);' });
+    const install = makeServerInstall({ codexClis: [cli.script] });
     const server = await startServer({
       listen: { host: '127.0.0.1', port: 0 },
       codexRefresh: { enabled: true, cli: cli.script },
       routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: gateway.url + '/v1/models' } },
-    });
+    }, { serverPath: install.server });
     try {
       assert.equal((await get(server.url)).body.models[0].display_name, '思考');
     } finally {
@@ -61,12 +62,13 @@ describe('trusted local Codex bundled-template refresh', () => {
     });
     const basePath = join(dir, 'base.json');
     writeFileSync(basePath, JSON.stringify({ models: [template('gpt-example-large', 111)] }));
+    const install = makeServerInstall({ codexClis: [cli.script] });
     const server = await startServer({
       listen: { host: '127.0.0.1', port: 0 },
       baseCatalog: basePath,
       codexRefresh: { enabled: true, cli: cli.script, retryIntervalMs: 200 },
       routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
-    });
+    }, { serverPath: install.server });
     try {
       const result = await get(server.url);
       assert.equal(result.status, 200);
@@ -96,12 +98,13 @@ describe('trusted local Codex bundled-template refresh', () => {
     });
     const basePath = join(dir, 'base.json');
     writeFileSync(basePath, JSON.stringify({ models: [template('gpt-example-large', 50)] }));
+    const install = makeServerInstall({ codexClis: [cli.script] });
     const server = await startServer({
       listen: { host: '127.0.0.1', port: 0 },
       baseCatalog: basePath,
       codexRefresh: { enabled: true, cli: cli.script, retryIntervalMs: 150 },
       routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
-    });
+    }, { serverPath: install.server });
     try {
       const first = await get(server.url);
       assert.equal(first.body.models[0].context_window, 111);
@@ -144,12 +147,13 @@ describe('trusted local Codex bundled-template refresh', () => {
         + `fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args: process.argv.slice(2) }) + '\\n');\n`
         + `setTimeout(() => { process.stdout.write(${JSON.stringify(payload)}); }, 300);\n`,
     });
+    const install = makeServerInstall({ codexClis: [cli.script] });
     const server = await startServer({
       listen: { host: '127.0.0.1', port: 0 },
       limits: { totalBudgetMs: 2500 },
       codexRefresh: { enabled: true, cli: cli.script },
       routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
-    });
+    }, { serverPath: install.server });
     try {
       const [a, b, c] = await Promise.all([get(server.url), get(server.url), get(server.url)]);
       for (const result of [a, b, c]) {
@@ -173,13 +177,14 @@ describe('trusted local Codex bundled-template refresh', () => {
       const cli = fakeCli(dir, { body });
       const basePath = join(dir, 'base.json');
       writeFileSync(basePath, JSON.stringify({ models: [template('gpt-example-large', 44)] }));
+      const install = makeServerInstall({ codexClis: [cli.script] });
       const server = await startServer({
         listen: { host: '127.0.0.1', port: 0 },
         limits: { totalBudgetMs: 800 },
         baseCatalog: basePath,
         codexRefresh: { enabled: true, cli: cli.script, timeoutMs: 150, retryIntervalMs: 50 },
         routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
-      });
+      }, { serverPath: install.server });
       try {
         const started = Date.now();
         const result = await get(server.url);
@@ -201,12 +206,13 @@ describe('trusted local Codex bundled-template refresh', () => {
     });
     const basePath = join(dir, 'base.json');
     writeFileSync(basePath, JSON.stringify({ models: [template('gpt-example-large', 77)] }));
+    const install = makeServerInstall({ codexClis: [cli.script] });
     const server = await startServer({
       listen: { host: '127.0.0.1', port: 0 },
       baseCatalog: basePath,
       codexRefresh: { enabled: true, cli: cli.script, maxBytes: 1000, retryIntervalMs: 50 },
       routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
-    });
+    }, { serverPath: install.server });
     try {
       const result = await get(server.url);
       assert.equal(result.status, 200);
@@ -222,12 +228,13 @@ describe('trusted local Codex bundled-template refresh', () => {
       + `fs.appendFileSync(${JSON.stringify(join(dir, 'log'))}, 'A\\n');\n`
       + `setTimeout(() => { process.stdout.write(${JSON.stringify(JSON.stringify({ models: [template('gpt-example-large', 101)] }))}); }, 350);\n`;
     const cli = fakeCli(dir, { body: aBody, version: '1.0.0' });
+    const install = makeServerInstall({ codexClis: [cli.script] });
     const server = await startServer({
       listen: { host: '127.0.0.1', port: 0 },
       limits: { totalBudgetMs: 150 },
       codexRefresh: { enabled: true, cli: cli.script, retryIntervalMs: 50 },
       routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
-    });
+    }, { serverPath: install.server });
     try {
       // Request starts the slow extraction for A but returns within its budget.
       const first = await get(server.url);
@@ -252,32 +259,33 @@ describe('trusted local Codex bundled-template refresh', () => {
     }
   });
 
-  test('refresh config validation rejects bad shapes, untrusted CLI and unlisted timeout/resource values', async () => {
+  test('refresh config validation uses deployment-policy.mjs and rejects unlisted timeout/resource values', async () => {
     const base = { listen: { host: '127.0.0.1', port: 0 } };
     const routes = { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: 'https://alpha.example.invalid/v1/models' } };
     const trusted = '/opt/trusted-fake-codex/bin/codex';
-    for (const [label, patch, pattern, trustedCli] of [
-      ['unknown field', { enabled: true, cli: trusted, extra: true }, /codexRefresh\.extra: unknown field/, trusted],
-      ['relative cli', { enabled: true, cli: 'bin/codex' }, /absolute path/, trusted],
-      ['untrusted cli', { enabled: true, cli: '/bin/other-codex' }, /must exactly match CODEX_CATALOG_TRUSTED_CLI/, trusted],
-      ['missing trust env', { enabled: true, cli: trusted }, /CODEX_CATALOG_TRUSTED_CLI must be an absolute path/, null],
-      ['relative trust env', { enabled: true, cli: trusted }, /CODEX_CATALOG_TRUSTED_CLI must be an absolute path/, 'bin/codex'],
-      ['unlisted timeout', { enabled: true, cli: trusted, timeoutMs: 0 }, /must be one of 150, 3000/, trusted],
-      ['arbitrary timeout', { enabled: true, cli: trusted, timeoutMs: 1000 }, /must be one of 150, 3000/, trusted],
-      ['too small maxBytes', { enabled: true, cli: trusted, maxBytes: 10 }, /maxBytes: expected an integer between/, trusted],
-      ['too large maxBytes', { enabled: true, cli: trusted, maxBytes: 9 * 1024 * 1024 }, /maxBytes: expected an integer between/, trusted],
-      ['too small retry', { enabled: true, cli: trusted, retryIntervalMs: 1 }, /retryIntervalMs: expected an integer between/, trusted],
-      ['too large retry', { enabled: true, cli: trusted, retryIntervalMs: 1e12 }, /retryIntervalMs: expected an integer between/, trusted],
-      ['bad enabled', { enabled: 'yes', cli: trusted }, /enabled: expected a boolean/, trusted],
+    const emptyPolicy = makeServerInstall({ codexClis: [] });
+    const matchingPolicy = makeServerInstall({ codexClis: [trusted] });
+    for (const [label, patch, pattern, serverPath] of [
+      ['unknown field', { enabled: true, cli: trusted, extra: true }, /codexRefresh\.extra: unknown field/, matchingPolicy],
+      ['relative cli', { enabled: true, cli: 'bin/codex' }, /absolute path/, matchingPolicy],
+      ['empty policy', { enabled: true, cli: trusted }, /deployment-policy\.mjs has no trusted Codex CLI entries/, emptyPolicy],
+      ['unlisted cli', { enabled: true, cli: '/bin/other-codex' }, /must exactly match an entry in deployment-policy\.mjs/, matchingPolicy],
+      ['unlisted timeout', { enabled: true, cli: trusted, timeoutMs: 0 }, /must be one of 150, 3000/, matchingPolicy],
+      ['arbitrary timeout', { enabled: true, cli: trusted, timeoutMs: 1000 }, /must be one of 150, 3000/, matchingPolicy],
+      ['too small maxBytes', { enabled: true, cli: trusted, maxBytes: 10 }, /maxBytes: expected an integer between/, matchingPolicy],
+      ['too large maxBytes', { enabled: true, cli: trusted, maxBytes: 9 * 1024 * 1024 }, /maxBytes: expected an integer between/, matchingPolicy],
+      ['too small retry', { enabled: true, cli: trusted, retryIntervalMs: 1 }, /retryIntervalMs: expected an integer between/, matchingPolicy],
+      ['too large retry', { enabled: true, cli: trusted, retryIntervalMs: 1e12 }, /retryIntervalMs: expected an integer between/, matchingPolicy],
+      ['bad enabled', { enabled: 'yes', cli: trusted }, /enabled: expected a boolean/, matchingPolicy],
     ]) {
       const result = await runServerExpectingExit({ ...base, routes, codexRefresh: patch }, 3000,
-        { trustedCli });
+        { serverPath: serverPath.server });
       assert.equal(result.code, 2, label);
       assert.match(result.output, pattern, label);
     }
   });
 
-  test('refresh spawns only the startup-env trusted CLI, never the config value', async () => {
+  test('refresh spawns only the static-policy CLI, never the config value', async () => {
     const dir = tempRoot();
     const trustedLog = join(dir, 'trusted.log');
     const otherLog = join(dir, 'other.log');
@@ -287,22 +295,24 @@ describe('trusted local Codex bundled-template refresh', () => {
     const untrustedCli = fakeCli(dir, { name: 'untrusted', body: outputCli(otherLog, {
       models: [template('gpt-example-large', 999)],
     }) });
-    // Config tries to name the untrusted CLI: startup must refuse, even with a
-    // valid trusted env, and spawn nothing.
+    const install = makeServerInstall({ codexClis: ['/opt/first-trusted-codex', trustedCli.script] });
+    // Config names an untrusted CLI while a trust env points at a trusted one:
+    // neither can override the static policy, startup refuses and spawns nothing.
     const mismatch = await runServerExpectingExit({
       listen: { host: '127.0.0.1', port: 0 },
       codexRefresh: { enabled: true, cli: untrustedCli.script },
       routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
-    }, 3000, { trustedCli: trustedCli.script });
+    }, 3000, { serverPath: install.server });
     assert.equal(mismatch.code, 2);
+    assert.match(mismatch.output, /deployment-policy\.mjs/);
     assert.equal(readCalls(trustedLog).length, 0);
     assert.equal(readCalls(otherLog).length, 0);
-    // Exact match works and spawns the trusted env CLI only.
+    // Exact match with the second whitelist entry works and spawns that entry only.
     const server = await startServer({
       listen: { host: '127.0.0.1', port: 0 },
       codexRefresh: { enabled: true, cli: trustedCli.script, timeoutMs: 150 },
       routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
-    }, { trustedCli: trustedCli.script });
+    }, { serverPath: install.server });
     try {
       const result = await get(server.url);
       assert.equal(result.status, 200);
@@ -322,13 +332,14 @@ describe('trusted local Codex bundled-template refresh', () => {
     });
     const basePath = join(dir, 'base.json');
     writeFileSync(basePath, JSON.stringify({ models: [template('gpt-example-large', 11)] }));
+    const install = makeServerInstall({ codexClis: [cli.script] });
     for (const codexRefresh of [{ cli: cli.script }, { enabled: false, cli: cli.script }]) {
       const server = await startServer({
         listen: { host: '127.0.0.1', port: 0 },
         baseCatalog: basePath,
         codexRefresh,
         routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
-      });
+      }, { serverPath: install.server });
       try {
         const result = await get(server.url);
         assert.equal(result.status, 200);
@@ -359,13 +370,14 @@ describe('trusted local Codex bundled-template refresh', () => {
     const cli = fakeCli(dir, { body: outputCli(log, { models: [goodA, template('gpt-companion-valid', 123)] }) });
     const basePath = join(dir, 'base.json');
     writeFileSync(basePath, JSON.stringify({ models: [template('gpt-example-large', 44)] }));
+    const install = makeServerInstall({ codexClis: [cli.script] });
     const server = await startServer({
       listen: { host: '127.0.0.1', port: 0 },
       baseCatalog: basePath,
       codexRefresh: { enabled: true, cli: cli.script, retryIntervalMs: 30 },
       routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${pair.url}/v1/models`,
         inheritBaseTiers: true } },
-    });
+    }, { serverPath: install.server });
     try {
       // Nullable descriptions are normalized, not rejected.
       const result = await get(server.url);

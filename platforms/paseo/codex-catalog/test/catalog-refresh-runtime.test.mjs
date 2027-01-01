@@ -5,7 +5,7 @@ import { after, before, describe, test } from 'node:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  cleanupRoots, fixture, get, json, startServer, tempRoot,
+  cleanupRoots, fixture, get, json, makeServerInstall, startServer, tempRoot,
 } from './helpers.mjs';
 import {
   SUCCESS, fakeCli, outputCli, readCalls, sleep, template,
@@ -42,12 +42,13 @@ describe('trusted local Codex template refresh runtime', () => {
       ['oversize_cli', `process.stdout.write('x'.repeat(5000)); setInterval(() => {}, 1000);\n`, { maxBytes: 500 }],
     ]) {
       const { script, pidFile } = setupWrapper(name, trigger);
+      const install = makeServerInstall({ codexClis: [script] });
       const server = await startServer({
         listen: { host: '127.0.0.1', port: 0 },
         limits: { totalBudgetMs: 2000 },
         codexRefresh: { enabled: true, cli: script, retryIntervalMs: 60, ...codexRefresh },
         routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
-      });
+      }, { serverPath: install.server });
       try {
         const result = await get(server.url);
         assert.equal(result.status, 200, name);
@@ -76,13 +77,14 @@ describe('trusted local Codex template refresh runtime', () => {
     });
     const basePath = join(dir, 'base.json');
     writeFileSync(basePath, JSON.stringify({ models: [template('gpt-example-large', 44)] }));
+    const install = makeServerInstall({ codexClis: [cli.script] });
     const server = await startServer({
       listen: { host: '127.0.0.1', port: 0 },
       limits: { totalBudgetMs: 120 },
       baseCatalog: basePath,
       codexRefresh: { enabled: true, cli: cli.script, timeoutMs: 3000, retryIntervalMs: 50 },
       routes: { '/alpha/v1/models': { gatewayLabel: 'Alpha', upstream: `${gateway.url}/v1/models` } },
-    });
+    }, { serverPath: install.server });
     try {
       const started = Date.now();
       const first = await get(server.url);

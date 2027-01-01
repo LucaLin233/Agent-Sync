@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runSync } from '../claude-models-sync.mjs';
 import {
-  cleanupTempDirs, completeUpstream, fetchStub, paseoConfig, runCli, tempDir,
+  cleanupTempDirs, completeUpstream, fetchStub, loadSyncModule, paseoConfig, runCli, tempDir,
   writeSyncEnv, writeTarget,
 } from './claude-sync-helpers.mjs';
 
-// Synthetic deployment trust source for remote-fetch paths in this test process.
-process.env.CLAUDE_SYNC_TRUSTED_URL = 'https://models.example.invalid/v1/models';
+const { mod: { runSync } } = await loadSyncModule({
+  urls: ['https://models.example.invalid/v1/models'],
+});
 
 after(() => cleanupTempDirs());
 

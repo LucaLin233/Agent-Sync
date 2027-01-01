@@ -21,6 +21,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, sep } from 'node:path';
+import { TRUSTED_CODEX_CLIS } from './deployment-policy.mjs';
 
 const GENERIC_INSTRUCTIONS =
   'You are a coding agent. Work directly in the shared workspace with the user, follow the client tool instructions and repository conventions.';
@@ -53,16 +54,21 @@ const REFRESH_MAX_BYTES_MIN = 256;
 const REFRESH_MAX_BYTES_MAX = 4194304;
 const REFRESH_RETRY_MIN_MS = 10;
 const REFRESH_RETRY_MAX_MS = 86400000;
-// Deployment trust source for the local Codex CLI. Read once from the process
-// startup environment; configuration may only assert the same exact path.
-const CODEX_TRUSTED_CLI_ENV = 'CODEX_CATALOG_TRUSTED_CLI';
-const TRUSTED_CODEX_CLI = readTrustedCodexCli();
+// Deployment trust source for the local Codex CLI: a static, installation-
+// maintained module (deployment-policy.mjs), never the environment or runtime
+// configuration. Configuration may only assert one exact path from the list;
+// the list entry itself is returned and used for filesystem/spawn operations.
+function trustedCodexClis() {
+  return Array.isArray(TRUSTED_CODEX_CLIS) ? TRUSTED_CODEX_CLIS : [];
+}
 
-function readTrustedCodexCli() {
-  const value = process.env.CODEX_CATALOG_TRUSTED_CLI;
-  if (typeof value !== 'string' || value === '' || value.includes('\0')) return null;
-  if (!isAbsolute(value)) return null;
-  return value;
+function resolveTrustedCodexCli(configured) {
+  for (const trustedCli of trustedCodexClis()) {
+    if (typeof trustedCli !== 'string' || trustedCli === '' || trustedCli.includes('\0')) continue;
+    if (!isAbsolute(trustedCli)) continue;
+    if (trustedCli === configured) return trustedCli;
+  }
+  return null;
 }
 
 function resolveRefreshTimeoutMs(value) {
@@ -450,11 +456,12 @@ function loadConfig(configPath) {
       if (typeof cr.cli !== 'string' || !isAbsolute(cr.cli)) {
         fatal('codexRefresh.cli: expected an absolute path');
       }
-      if (TRUSTED_CODEX_CLI === null) {
-        fatal(`codexRefresh: ${CODEX_TRUSTED_CLI_ENV} must be an absolute path in the startup environment`);
+      if (trustedCodexClis().length === 0) {
+        fatal('codexRefresh: deployment-policy.mjs has no trusted Codex CLI entries');
       }
-      if (cr.cli !== TRUSTED_CODEX_CLI) {
-        fatal(`codexRefresh.cli: must exactly match ${CODEX_TRUSTED_CLI_ENV}`);
+      const trustedCli = resolveTrustedCodexCli(cr.cli);
+      if (trustedCli === null) {
+        fatal('codexRefresh.cli: must exactly match an entry in deployment-policy.mjs');
       }
       const timeoutMs = resolveRefreshTimeoutMs(cr.timeoutMs);
       let maxBytes = REFRESH_DEFAULTS.maxBytes;
@@ -473,11 +480,10 @@ function loadConfig(configPath) {
         }
         retryIntervalMs = cr.retryIntervalMs;
       }
-      // Propagate only the deployment trust source, never the config value:
-      // the config was checked for exact equality above.
+      // Propagate only the matched static policy entry, never the config value.
       codexRefresh = {
         enabled: true,
-        cli: TRUSTED_CODEX_CLI,
+        cli: trustedCli,
         timeoutMs,
         maxBytes,
         retryIntervalMs,
@@ -753,11 +759,11 @@ function descriptor(id, meta, route, native = null) {
   return model;
 }
 
-// Trusted local Codex refresh. The CLI path comes only from the startup
-// environment (CODEX_CATALOG_TRUSTED_CLI); configuration can merely assert the
-// same exact path and is never used as a fallback for spawning. It is spawned
-// directly without a shell and receives a fixed minimal environment (no
-// inherited credentials). Only a complete, bounded, string-only
+// Trusted local Codex refresh. The CLI path comes only from the static
+// installation policy module (deployment-policy.mjs); configuration can merely
+// assert one exact path and is never used as a fallback for spawning. It is
+// spawned directly without a shell and receives a fixed minimal environment
+// (no inherited credentials). Only a complete, bounded, string-only
 // `debug models --bundled` output replaces the in-memory template table.
 // Concurrent catalog requests share one in-flight extraction; a failed run
 // keeps the previous good table and is not retried until retryIntervalMs.
@@ -907,12 +913,13 @@ async function runCodexBundled(refresh) {
     const path = REFRESH_EMPTY_ENV.PATH.split(':').includes(nodeDir)
       ? REFRESH_EMPTY_ENV.PATH
       : `${nodeDir}:${REFRESH_EMPTY_ENV.PATH}`;
-    if (typeof TRUSTED_CODEX_CLI !== 'string' || !isAbsolute(TRUSTED_CODEX_CLI)) {
+    // Resolve the static policy entry again at the spawn boundary; never use
+    // the configured path to spawn.
+    const trustedCli = resolveTrustedCodexCli(refresh.cli);
+    if (trustedCli === null) {
       throw new Error('refresh_spawn_failed');
     }
-    // Use only the deployment trust source (startup env), never the config
-    // value; configuration was already compared for exact equality.
-    const child = spawn(TRUSTED_CODEX_CLI, ['debug', 'models', '--bundled'], {
+    const child = spawn(trustedCli, ['debug', 'models', '--bundled'], {
       env: { ...REFRESH_EMPTY_ENV, PATH: path },
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: false,
@@ -976,7 +983,9 @@ function sameInstallSig(a, b) {
 function maybeRefreshCodex() {
   const refresh = CONFIG.codexRefresh;
   if (!refresh || refresh.enabled !== true) return;
-  const sig = installSignature(refresh.cli);
+  const trustedCli = resolveTrustedCodexCli(refresh.cli);
+  if (trustedCli === null) return;
+  const sig = installSignature(trustedCli);
   if (!sig) return;
   // Success is keyed only by the install that actually produced the current
   // templates. A failed upgrade keeps the old templates but never marks the
@@ -996,7 +1005,7 @@ function maybeRefreshCodex() {
   const promise = (async () => {
     try {
       const templates = await runCodexBundled(refresh);
-      const latest = installSignature(refresh.cli);
+      const latest = installSignature(trustedCli);
       if (state.stale || generation !== REFRESH.generation || !sameInstallSig(latest, targetSig)) return;
       CONFIG.refreshedTemplates = templates;
       REFRESH.templates = templates;
@@ -1016,7 +1025,7 @@ function maybeRefreshCodex() {
       // Also re-extract when the install changed while the child was running
       // even if no request observed the change yet; its result was discarded
       // by the signature check above.
-      const current = installSignature(refresh.cli);
+      const current = installSignature(trustedCli);
       if (state.stale || !sameInstallSig(current, targetSig)) maybeRefreshCodex();
     }
   })();

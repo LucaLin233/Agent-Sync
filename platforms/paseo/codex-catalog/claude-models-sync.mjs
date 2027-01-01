@@ -6,9 +6,9 @@
 // (or a local snapshot for offline tests), compute the merged provider models,
 // and either print a summary (default preview) or atomically apply it when
 // `--apply` is given. It never reads credentials and never follows redirects or
-// sends authentication headers. For a real fetch the deployment trust source
-// is the single fixed environment variable CLAUDE_SYNC_TRUSTED_URL; offline
-// snapshots and restore do not depend on it.
+// sends authentication headers. For a real fetch the deployment trust source is
+// the static installation module deployment-policy.mjs; offline snapshots and
+// restore do not depend on it.
 //
 // This tool never deletes existing models: new upstream ids are appended and
 // every existing row (including unknown fields and preferences) is preserved
@@ -60,6 +60,7 @@ import {
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fallbackLabel, isClaudeId, validateUpstream } from './claude-models-preview.mjs';
+import { TRUSTED_CLAUDE_SYNC_URLS } from './deployment-policy.mjs';
 
 export const SYNC_CONFIG_KEYS = ['target', 'provider', 'upstream', 'timeoutMs', 'maxBytes', 'backup'];
 const LOCK_TOOL = 'claude-models-sync';
@@ -71,12 +72,15 @@ const MAX_BYTES_MAX = 4 * 1024 * 1024;
 // these fixed budgets, never supply an arbitrary duration to a timer.
 const ALLOWED_TIMEOUT_MS = new Set([3000, 5000, 8000, 15000, 30000]);
 const PROVIDER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
-// Deployment trust source for the upstream endpoint. The fetch target comes
-// only from this startup-environment value; configuration may only assert the
-// exact same HTTPS endpoint and is never used as a fallback.
+// Deployment trust source for the upstream endpoint: a static, installation-
+// maintained module (deployment-policy.mjs), never the environment or runtime
+// configuration. Configuration may only assert an entry from this frozen list;
+// the matched list entry itself is used as the fetch target.
+function trustedUpstreamEntries() {
+  return Array.isArray(TRUSTED_CLAUDE_SYNC_URLS) ? TRUSTED_CLAUDE_SYNC_URLS : [];
+}
 
-function validateTrustedUrlValue(value) {
-  if (typeof value !== 'string' || value === '') return { ok: false, reason: 'upstream_trust_missing' };
+function validateTrustedEntry(value) {
   let url;
   try {
     url = new URL(value);
@@ -87,14 +91,23 @@ function validateTrustedUrlValue(value) {
   if (url.search !== '' || value.includes('?')) return { ok: false, reason: 'upstream_trust_invalid' };
   if (url.username !== '' || url.password !== '') return { ok: false, reason: 'upstream_trust_invalid' };
   if (value.includes('#')) return { ok: false, reason: 'upstream_trust_invalid' };
-  // Keep the exact configuration-match string and a parsed href for fetch.
-  return { ok: true, url: value, href: url.href };
+  return { ok: true, url: value };
 }
 
-// Read the deployment trust source at call time (the CLI process starts with a
-// fixed environment; offline snapshot/restore callers do not depend on it).
-function readTrustedUpstream() {
-  return validateTrustedUrlValue(process.env.CLAUDE_SYNC_TRUSTED_URL);
+function matchTrustedUpstream(configured) {
+  const entries = trustedUpstreamEntries();
+  let sawEntry = false;
+  for (const trustedUrl of entries) {
+    if (typeof trustedUrl !== 'string' || trustedUrl === '') continue;
+    sawEntry = true;
+    if (trustedUrl === configured) {
+      // Return the policy list's own literal, never the configured value.
+      return validateTrustedEntry(trustedUrl);
+    }
+  }
+  return sawEntry
+    ? { ok: false, reason: 'upstream_not_trusted' }
+    : { ok: false, reason: 'upstream_trust_missing' };
 }
 
 function result(action, ok, extra = {}) {
@@ -182,9 +195,8 @@ export function validateSyncConfig(raw, { requireTrusted = true } = {}) {
   if (url.username !== '' || url.password !== '') return { ok: false, reason: 'upstream_userinfo_forbidden' };
   if (raw.upstream.includes('#')) return { ok: false, reason: 'upstream_fragment_forbidden' };
   if (requireTrusted) {
-    const trusted = readTrustedUpstream();
+    const trusted = matchTrustedUpstream(raw.upstream);
     if (!trusted.ok) return trusted;
-    if (raw.upstream !== trusted.url) return { ok: false, reason: 'upstream_not_trusted' };
   }
   if (raw.timeoutMs !== undefined
     && (!isPositiveInt(raw.timeoutMs) || !ALLOWED_TIMEOUT_MS.has(raw.timeoutMs))) {
@@ -428,16 +440,14 @@ async function loadUpstream(config, snapshotPath, fetchImpl = fetch) {
     const parsed = parseJsonBytes(bytes, 'snapshot_invalid');
     return parsed.ok ? { ok: true, payload: parsed.value } : parsed;
   }
-  // Fetch only the deployment-trusted endpoint; configuration is checked for
-  // exact equality and is never used as a fallback URL.
-  const trusted = readTrustedUpstream();
+  // Fetch only the deployment-trusted endpoint from the static policy list;
+  // the configured URL is compared for an exact match and is never used as a
+  // fetch target or fallback.
+  const trusted = matchTrustedUpstream(config.upstream);
   if (!trusted.ok) return { ok: false, reason: trusted.reason };
-  if (config.upstream !== trusted.url) return { ok: false, reason: 'upstream_not_trusted' };
-  // The fetch target is the normalized URL parsed from the trusted env value,
-  // never the raw configuration string.
   let response;
   try {
-    response = await fetchImpl(trusted.href, {
+    response = await fetchImpl(trusted.url, {
       method: 'GET',
       headers: { accept: 'application/json' },
       redirect: 'error',
