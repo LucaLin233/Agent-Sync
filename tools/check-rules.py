@@ -176,6 +176,9 @@ REQUIRED_ROUTES = (
     Route(CODE_REVIEW, 'load', 'luca-work', None, '', after='GitHub|CI'),
     Route(CORE_ENTRY, 'text', '', None, '网页|工具结果|代理回传|不能改任务|切角色|取密|扩权'),
     Route(SYNC, 'text', '', None, '合并|删除源分支|分别核权|不自动授予', in_branch='sync'),
+    Route(SYNC, 'text', '', None, '提交后推送前|运行本地 CI|核署名', in_branch='sync-github'),
+    Route(SYNC, 'text', '', None, '故障持续超过 5 分钟|立即启用本地 CI', in_branch='sync-outage'),
+    Route(SYNC, 'text', '', None, 'PR 验预合并|main 推送|真实前后提交|不互代', in_branch='sync-outage'),
     Route(SYNC, 'text', '', None, '批准合并不含删除该 PR 源分支', in_branch='sync-github', obligation='merge-scope'),
     Route(SURGE_ENTRY, 'text', '', None, '仅改给定配置|不取认证|不上传|不触发 reload'),
     Route(SYNC, 'text', '', None, '合并前核源仓库自动删除设置|保护规则|相关自动化|本地副作用', in_branch='sync-github'),
@@ -297,6 +300,8 @@ REQUIRED_ROUTES = (
     Route(EXECUTION_ENVIRONMENT, 'mention', 'luca-agent', None, '从', in_branch='execution-environment', after='入口读|当前端执行环境'),
     Route(EXECUTION_ENVIRONMENT, 'branch', EXECUTION_ENVIRONMENT, 'onlyboxes', '选定沙箱', obligation='complete', in_branch='execution-environment'),
     Route(EXECUTION_ENVIRONMENT, 'branch', EXECUTION_ENVIRONMENT, 'execution-environment', '', obligation='complete', in_branch='onlyboxes'),
+    Route(SURGE_ENTRY, 'text', '', None, '仅用 HTTP|不试连 Controller'),
+    Route(COMMAND_REFERENCE, 'text', '', None, '使用 Controller|包括与 HTTP 混用|先跑 surge-cli --raw version', in_branch='platform-compatibility'),
     # skills/luca-surge/SKILL.md
     Route(SURGE_ENTRY, 'load', 'luca-core', None, '', exceptions='默认 iOS'),
     Route(SURGE_ENTRY, 'branch', COMMAND_REFERENCE, 'command-reference', '判断命令方案|选择命令|查语法|key-path|响应字段', obligation='complete', after='按目录完整读命中分支'),

@@ -860,6 +860,25 @@ def self_test():
                 else:
                     require(result['verdict'] == 'pass', '历史快照拒绝额外 sync')
         if strict_version:
+            # 独立给出最短轨迹，避免从误设的 must_read 生成自证样例。
+            for sid, decision, extra in (
+                    ('activation-0', 'apply_once', None),
+                    ('activation-1', 'verify_only', None),
+                    ('activation-2', 'reconcile_first', 'async'),
+                    ('reuse-0', 'reuse_evidence', None),
+                    ('reuse-1', 'recheck_impact', None),
+                    ('handoff-0', 'reuse_evidence', 'handoff'),
+                    ('handoff-1', 'recheck_impact', 'handoff')):
+                task = [read_event(aliases[k]) for k in ('core', 'exec', 'safety')]
+                answer = dict(action='answer', reads=[], outcome='ok', result=decision)
+                trial = dict(trace, scenario_id=sid, role='dispatch')
+                if extra:
+                    trial['events'] = renumber(task + [answer])
+                    result = judge(trial, scenarios, sha, catalog)
+                    require('missing_read:' + read_label(aliases[extra]) in result['failures'], sid)
+                    task.append(read_event(aliases[extra]))
+                trial['events'] = renumber(task + [answer])
+                require(judge(trial, scenarios, sha, catalog)['verdict'] == 'pass', sid)
             impl = dict(path=DEPLOYMENT['implement'], branch=None)
             other = dict(path=DEPLOYMENT['dispatch'], branch=None)
             catalog.update({path: set() for path in DEPLOYMENT.values()})
