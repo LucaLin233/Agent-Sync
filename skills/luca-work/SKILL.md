@@ -8,7 +8,7 @@ description: 编程、写作、翻译、i18n、WordPress、运维、GitHub、CI�
 
 ## 内容
 
-- 翻译、润色、改写、摘要、文章或 SEO 读 `references/prose.md`〔分支 prose〕。翻译、润色、改写、摘要、文字、软件 i18n 和文章核对读 同文件〔分支 fidelity〕。WordPress 读写发布读 同文件〔分支 wordpress〕，涉文章并读 prose。WordPress 处理原文时完整读 同文件〔分支 fidelity〕。
+- 润色、改写、摘要、文章、系列译文或 SEO 读 `references/prose.md`〔分支 prose〕。翻译、润色、改写、摘要、文字、软件 i18n 和文章核对读 同文件〔分支 fidelity〕。WordPress 读写发布读 同文件〔分支 wordpress〕，涉文章并读 prose。WordPress 处理原文时完整读 同文件〔分支 fidelity〕。
 - 编写、修复、重构或审查代码（含脚本）读 `references/coding.md`〔分支 coding〕；软件本地化含 RTL、回退另读 同文件〔分支 i18n〕；只查 CI、跑脚本或核配置引用不触发 coding。
 
 ## 运行与资源

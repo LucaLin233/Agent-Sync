@@ -371,9 +371,20 @@ case('运行端分支改为可选读取',1,'必需加载降级',
 case('任务执行被误放开为可制稿',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-core/SKILL.md',
                    lambda s:s.replace('任务执行不得起草或改意','任务执行也可以制稿',1)))
+case('总控自行完成等义表述',0,'无问题',
+     lambda p:edit(p,'skills/luca-core/references/review.md',
+                   lambda s:s.replace('默认亲自完成','默认由总控自行完成',1)))
+for old,new in [('默认亲自完成','默认不亲自完成'),('收益超过交接成本','收益不超过交接成本'),
+                ('仅当并行','当并行'),('可独立验收的部分','整单')]:
+    case('分工方向反转或范围扩大：'+new,1,'必需加载降级',
+         lambda p,a=old,b=new:edit(p,'skills/luca-core/references/review.md',
+                                   lambda s:s.replace(a,b,1)))
+case('连续排查被强制整单转交',1,'必需加载降级',
+     lambda p:edit(p,'skills/luca-core/references/review.md',
+                   lambda s:s.replace('默认亲自完成调查、设计、实施与验证','复杂任务一律转交',1)))
 case('受管制稿被误整单下放任务执行',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-core/references/review.md',
-                   lambda s:s.replace('除受管制稿外整单交任务执行','整单交任务执行',1)))
+                   lambda s:s.replace('指定分工、受管制稿和必要独审','指定分工和必要独审',1)))
 case('制稿者被误放开自审同版',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-core/references/review.md',
                    lambda s:s.replace('参与制稿者不得独审同版','参与制稿者也可独审同版',1)))
@@ -385,7 +396,7 @@ case('普通作品被误禁止交任务执行',1,'必需加载降级',
                    lambda s:s.replace('普通文章、翻译、代码与技术文档仍可交任务执行','所有稿件均不得交任务执行',1)))
 case('同步风险分级误放开任务执行制稿',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-agent/references/sync.md',
-                   lambda s:s.replace('复杂工作除受管制稿外交任务执行','复杂工作交任务执行',1)))
+                   lambda s:s.replace('任务执行不得起草受管正文','任务执行可起草受管正文',1)))
 case('同步制稿分工指针误指向其他分支',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-agent/references/sync.md',
                    lambda s:s.replace('`luca-core/references/review.md`〔分支 ownership〕','`luca-core/references/review.md`〔分支 review〕',1)))
@@ -437,7 +448,7 @@ for before,after in (
     ('首条仓库命令前完整读','首条仓库命令前可选合读'),
     ('入口及当前端资源','入口')):
     case('仓库只读不允许替换 '+before,1,'必需加载降级',
-         lambda p:edit(p,ENTRY if before.startswith(('宿主','入口')) else G.AGENT_ENTRY,lambda s:s.replace(before,after,1)))
+         lambda p:edit(p,ENTRY if before.startswith('入口') else G.AGENT_ENTRY,lambda s:s.replace(before,after,1)))
 for phrase in ('独审前提交候选与自验证据','放行后原执行者核版本、现场与授权仍匹配才续办',
                '任务执行缺稿或有歧义交回总控','结束父轮前核本端实际计划时间覆盖首检'):
     case('移文不得丢失 '+phrase,1,'必需加载降级',

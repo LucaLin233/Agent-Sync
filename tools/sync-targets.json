@@ -266,7 +266,7 @@
     },
     {
       "id": "subagents/IMPLEMENT.md",
-      "description": "负责复杂查改、编码、运维排查、撰写及自验；仅查不改，仅制稿不应用，已授权的查修可一并完成。",
+      "description": "负责受派查改、编码、运维排查、撰写及自验；仅查不改，仅制稿不应用，已授权的查修可一并完成。",
       "type": "subagent",
       "source": "subagents/IMPLEMENT.md",
       "resources": [],

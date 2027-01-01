@@ -67,7 +67,7 @@ REQUIRED_ROUTES = (
     Route(CORE_ENTRY, 'text', '', None, '受派只读已核本地仓库|已知根不探查目录|大小或标记'),
     Route(CORE_ENTRY, 'text', '', None, '下一步单独读其入口|禁止先读任何 references|整读分支文件'),
     Route(CORE_ENTRY, 'text', '', None, '只读小节一次取齐分支'),
-    Route(CORE_ENTRY, 'text', '', None, '查状态时只用一次 git status|已含 HEAD|禁止追加 git log'),
+    Route(AGENT_ENTRY, 'text', '', None, '查状态时只用一次 git status|已含 HEAD|禁止追加 git log'),
     Route(AGENT_ENTRY, 'text', '', None, '仅查 HEAD|分支|状态不查目录|平台或远端'),
     Route(AGENT_ENTRY, 'text', '', None, '两入口读完|禁先查标记|同轮可并取已知的必读分支'),
     Route(AGENT_ENTRY, 'text', '', None, '同根已核可信包|不继承环境|`env -i PATH=/usr/bin:/bin python3 -I -B luca-core/scripts/read-rules.py repo-codex`|repo-claude'),
@@ -79,7 +79,8 @@ REQUIRED_ROUTES = (
     *(Route(AGENT_ENTRY, 'branch', EXECUTION, name, '受派仓库只读|首条仓库命令前', obligation='complete')
       for name in ('execution', 'safety', 'repo-command')),
     Route(CORE_ENTRY, 'load', 'luca-agent', None, '受派只读|首条仓库命令前',
-          after='入口及当前端资源|宿主读 host 并加对应 CLI 分支|其他端按本端入口'),
+          after='入口及当前端资源'),
+    Route(AGENT_ENTRY, 'text', '', None, '宿主读 host 并加对应 CLI 分支|其他端按本端入口'),
     Route(AGENT_ENTRY, 'text', '', None, '仅受派不触发|负责人|平台派发|角色验收'),
     Route(AGENT_ENTRY, 'text', '', None, '派发方按实际动作另读'),
     Route(EXECUTION, 'text', '', None,
@@ -144,7 +145,8 @@ REQUIRED_ROUTES = (
     Route(REVIEW, 'text', '', None, '受派不转派', in_branch='delegation'),
     Route(REVIEW, 'text', '', None, '制稿不含应用', in_branch='delegation'),
     Route(REVIEW, 'text', '', None, '生产独立窗口|基础设施|权限与现场恢复|执行者核前态|影响|回滚与生效|新增生产风险|偏离预案|停依赖动作交总控', in_branch='delegation'),
-    Route(REVIEW, 'text', '', None, '除受管制稿外|整单交任务执行', in_branch='ownership'),
+    Route(REVIEW, 'text', '', None, '调查|实施与验证', obligation='owner-default', in_branch='ownership'),
+    Route(REVIEW, 'text', '', None, '受管制稿|必要独审', obligation='owner-scope', in_branch='ownership'),
     Route(REVIEW, 'text', '', None, '受管规则|角色提示词|技能正文|由总控定稿', in_branch='ownership'),
     Route(REVIEW, 'text', '', None, '任务执行可取证|指出问题|按定稿实施并自验|不得起草|自行改意|缺稿|歧义交回总控', in_branch='ownership'),
     Route(REVIEW, 'text', '', None, '参与制稿者|不得独审同版', in_branch='ownership'),
@@ -209,7 +211,7 @@ REQUIRED_ROUTES = (
     Route(AGENT_ENTRY, 'branch', SYNC, 'sync', '改写|巡检|同步受管|提示词|角色|技能|包内资源|维护规则仓库|测试', after='再按动作补齐分支'),
     # skills/luca-agent/references/sync.md
     Route(SYNC, 'text', '', None, '私人正文|字段值|副本|私有定位|不得进仓库|稿件|报告|派单|日志|公开记录', in_branch='sync'),
-    Route(SYNC, 'branch', REVIEW, 'ownership', '复杂工作|除受管制稿外|交任务执行|制稿分工', obligation='bare', in_branch='sync-risk'),
+    Route(SYNC, 'branch', REVIEW, 'ownership', '任务执行不得起草受管正文|制稿分工', obligation='bare', in_branch='sync-risk'),
     Route(SYNC, 'branch', SYNC, 'sync-workflow', '规则增改|退役|恢复|仓库副本|同步|巡检|发布', in_branch='sync'),
     Route(SYNC, 'branch', SYNC, 'sync-host', '宿主安装|部署|私人追加|核验|规划', in_branch='sync'),
     Route(SYNC, 'branch', 'skills/luca-agent/references/agent-document-writing.md', 'agent-document-writing', '改写提示词|规则|描述|包内文字', in_branch='sync'),
@@ -267,7 +269,7 @@ REQUIRED_ROUTES = (
           '独立 CLI|原生角色|通用子代理|原生专业角色启动后开工前', obligation='complete', in_branch='codex'),
     # skills/luca-work/SKILL.md
     Route(WORK_ENTRY, 'load', 'luca-core', None, '', after='按动作完整读分支|跨项合读'),
-    Route(WORK_ENTRY, 'branch', PROSE, 'prose', '翻译|润色|改写|摘要|文章|SEO'),
+    Route(WORK_ENTRY, 'branch', PROSE, 'prose', '润色|改写|摘要|文章|系列译文|SEO'),
     Route(WORK_ENTRY, 'branch', PROSE, 'fidelity', '翻译|润色|改写|摘要|文字|软件 i18n|文章核对'),
     Route(WORK_ENTRY, 'branch', PROSE, 'wordpress', 'WordPress|读写发布', after='涉文章并读 prose'),
     Route(WORK_ENTRY, 'branch', PROSE, 'fidelity', 'WordPress|处理原文', obligation='complete'),
@@ -570,6 +572,15 @@ def route_ok(body, route, target_body=None):
             if r.actions and r.actions[0] == '合并前核源仓库自动删除设置' and not seg.startswith(r.actions[0]):
                 continue
         if not contains(seg, r.actions) or not contains(line, r.exceptions):
+            continue
+        # 检查约定的正向分工句式。其他位置的语义冲突仍由独审和实际行为评测判断。
+        if r.obligation == 'owner-default':
+            if re.fullmatch(r'默认(?:由总控)?(?:亲自|自行)完成调查、设计、实施与验证(?:，尤其是依赖同一上下文的连续排查)?', seg):
+                return True
+            continue
+        if r.obligation == 'owner-scope':
+            if re.fullmatch(r'除指定分工、受管制稿和必要独审外，(?:仅当|只有在)并行或隔离上下文的收益(?:超过|高于)交接成本时，才将可独立验收的部分交任务执行', seg):
+                return True
             continue
         if r.kind == 'text':
             return True
