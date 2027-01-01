@@ -136,9 +136,7 @@ PATHS_RULES = (
      ('case', 'sync-all.sh'), '按需包内校验（结构守卫＋技能包校验）、技能入口与运行器变更 → 包内校验'),
     (RUNNER_CI,
      ('case', 'test-runner.sh'), '运行器、选路表或 CI 测试 workflow → runner 消费者'),
-    # 退休入口的删除 diff 仍须可选路，但不再指向已删除套件。
-    (RUNNER_CI + ('tests/test-deploy-skill.py', 'tests/test-pack-skill-zip.py',
-      'tests/test-lh-collect.py', 'tests/test-lh-deploy.py', 'tests/test-lh-verify.py'),
+    (RUNNER_CI,
      ('full',), '运行器与聚合入口 → full'),
 )
 
