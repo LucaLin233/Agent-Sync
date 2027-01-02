@@ -4,7 +4,7 @@
 
 先按 /var/minis/docs/ 的 VERSION 和相关页核机制，命令查当前 --help，现场冲突注明证据。区分手机 iSH 与电脑执行面。
 
-配置、助理、技能登记和会话归组读 `references/minis.md`〔分支 minis-configuration〕。编辑、工具异常或运行时行为读 `references/minis.md`〔分支 minis-runtime〕，卸载、会话回读、文件定位、挂载和交接加 `references/minis.md`〔分支 minis-runtime-context〕，设备能力、原生查询、进程、调度和排障加 `references/minis.md`〔分支 minis-runtime-device〕。记忆按技能入口，受管变更先走同步流程。
+配置、助理、技能登记和会话归组读 `references/minis.md`〔分支 minis-configuration〕。编辑、工具异常或运行时行为、卸载、压缩、会话回读、文件定位、挂载和交接读 `references/minis.md`〔分支 minis-runtime〕，设备能力、原生查询、进程、调度和排障加 `references/minis.md`〔分支 minis-runtime-device〕。记忆按技能入口，受管变更先走同步流程。
 <!-- END minis -->
 
 <a id="branch-minis-configuration"></a>
@@ -27,14 +27,11 @@ soul.body 是生效值，按 FIELD I/O 传 JSON 字符串。SOUL.md 保留 front
 ## 编辑与隐私掩码
 
 同文件 file_edit 串行，失配停写。文件、命令输出、日志注入和回包可能有隐私占位符，不可写回或据此排除泄漏。仅用获准的非秘密原文核字节，秘密只核存在和长度。结果污染时独立回读，无法区分展示与实际状态就停。MCP 改配置后按授权 shutdown 再 ping，OAuth 由用户在 App 授权。
-<!-- END minis-runtime -->
 
-<a id="branch-minis-runtime-context"></a>
-<!-- BEGIN minis-runtime-context -->
 ## 上下文与目录
 
 先限制输出字段。自动卸载只报确切路径，另获授权才读删，拒读不等于不存在。会话回读按手册用完整 UUID，核截断与实存范围，父会话及跨会话另核授权。长结果仅按授权归档。找用户文件先查 mounts/，拒写不换落点。跨话题交接在获准 shared/ 项目目录，备份带校验清单，不放临时物或活动检出。
-<!-- END minis-runtime-context -->
+<!-- END minis-runtime -->
 
 <a id="branch-minis-runtime-device"></a>
 <!-- BEGIN minis-runtime-device -->

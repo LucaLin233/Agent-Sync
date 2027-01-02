@@ -111,7 +111,7 @@ S1–S5 的许可都是 MIT，版权行分别为：S1 与 S2 `Copyright (c) 2026
 
 **openai/skills@`49f948faa9258a0c61caceaf225e179651397431`**（提交时间 2026-06-24T02:36:12Z；2026-11-05 经公开 API 确认可取）：取自 `skills/.system/skill-creator/`，许可 Apache-2.0，许可原字节随包为 `skills/luca-core/LICENSE.apache-2.0.txt`（校验器仍随 luca-core）。
 
-- `skills/luca-agent/references/agent-document-writing.md`〔分支 skill-authoring〕 现役内容为：目录与 name 一致、description 触发与排除、入口按动作加载、包内相对路径与跨包入口、核引用与登记许可、quick_validate 静态校验及行为对照。原通用自由度、资源分工与评测方法的细分表述已删减，标为历史取材；分支仍保留本端受管范围、校验器边界和最小对照约定，不整段吸收上游评测流程。
+- `skills/luca-agent/references/agent-document-writing.md`〔分支 agent-document-writing〕〈技能编写与结构校验〉 现役内容为：目录与 name 一致、description 触发与排除、入口按动作加载、包内相对路径与跨包入口、核引用与登记许可、quick_validate 静态校验及行为对照。原通用自由度、资源分工与评测方法的细分表述已删减，标为历史取材；分支仍保留本端受管范围、校验器边界和最小对照约定，不整段吸收上游评测流程。
 - 校验器 `skills/luca-core/scripts/quick_validate.py` 源自上游的 `quick_validate.py`，已在本地修改。
 - 校验器保留 Apache-2.0 修改声明。已去掉 Codex 专用件，初始化器已退役。
 - 已知缺口：历史上端侧退役的未闭合记录没有补证，不能视为已完成。

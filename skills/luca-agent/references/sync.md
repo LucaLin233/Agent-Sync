@@ -7,7 +7,7 @@ LucaLin233/Agent-Sync 已合并 main 是常驻提示词、角色和技能的唯�
 ## 资源与触发
 
 - 规则增改、退役、恢复、仓库副本、同步、巡检及发布前读 `references/sync.md`〔分支 sync-workflow〕。宿主安装、部署、私人追加与相应核验或规划另读 `references/sync.md`〔分支 sync-host〕。
-- 改写提示词、规则、描述或包内文字读 `references/agent-document-writing.md`〔分支 agent-document-writing〕。新建或调整技能结构、触发、行为或校验另读 `references/agent-document-writing.md`〔分支 skill-authoring〕。
+- 改写提示词、规则、描述或包内文字或新建、调整技能结构、触发、行为或校验读 `references/agent-document-writing.md`〔分支 agent-document-writing〕。
 - 编写、退休或分层登记仓库测试，裁定预算或选择验收环境读 `references/test-authoring.md`。
 
 ## 真源与落点
@@ -47,7 +47,7 @@ PR 记录分级依据、义务差分、行数和 UTF-8 字节净差、实跑范�
 <!-- BEGIN sync-risk -->
 ## 风险分级
 
-普通任务自验。高风险、用户要求、重要规则行为变化必须对确定版本独审。授权、安全、秘密、身份、派发、加载、执行门禁、恢复以及本流程变化或影响存疑均按高风险。总控默认亲自完成，任务执行不得起草受管正文，制稿分工按 `luca-core/references/review.md`〔分支 ownership〕，查不含修。讨论不排除独立资格，实质制稿、实现、决定验收逻辑或负责交付测试者不得独审同版。经 `luca-core` 核资格与放行。提供基线、完整差分、逐项义务变化、自验和回滚。独审可与 CI 并行，合并和正式部署前必须通过必要检查及负责人核验，命中独审条件还须独审通过。候选不得自行改变准入规则。
+授权、安全、秘密、身份、派发、加载、执行门禁、恢复、本流程变化或影响存疑按高风险。任务执行不得起草受管正文，制稿分工按 `luca-core/references/review.md`〔分支 delegation〕。按核心入口独审与放行，提供基线、完整差分、逐项义务变化、自验和回滚。候选不得改变当前准入。
 
 规则修订与业务操作分别核权。现行条款限制某项操作，不妨碍按现行维护流程审议和修订该条款。用户只要求改规则和交接时，完成获准的修订、验证和交接，不执行原操作。交接注明已生效版本、仍受限项及下一步。后续会话按实际加载的规则和有效授权判断，禁止用候选条款自授权。
 <!-- END sync-risk -->

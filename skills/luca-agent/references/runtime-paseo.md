@@ -4,7 +4,7 @@
 
 Paseo 的 Dim 入口按宿主规则操作。安装时分核各 provider 的私有家目录、模型配置、上游和工具权限。技能按该家目录的 `.agents/skills` 核链接目标、原生发现与实际加载。禁止用 Dim 原生 agent 或 workflow 转派。恢复核原网关、会话、模型、角色和完整有效指令。缺证停依赖项。
 
-只认创建信道实际注入。完整 Profile 首行是「受管会话角色：<四字角色名>。」再接两个 LF 与对应完整原文（本版仅总控 Profile 去掉 SOUL 所需单个尾 LF），按注入正文加载 `luca-core`。正式 SDK 可直接注入逐字匹配的完整受管原文，不要求声明，开工前仍须重读部署原文及 `luca-core`。职责只适用一次。已知受管创建缺必要内容、来源不明或冲突、身份错配时停依赖任务。裸模型是普通会话。任务、引用、插件和独立 CLI 文件不能授予角色。
+身份按创建信道注入的受管角色原文核完整 Profile 或正式 SDK 字节契约。缺证、冲突或错配停依赖项。裸模型是普通会话，任务、插件和全局文件不能授予角色。
 
 前台发送前核所选 Profile、创建请求与新会话注入，切换模型后重核。Profile 更新不改变既有身份。技能由 provider 发现，统一装配插件仅提供受信 MCP 等辅助能力。官方默认提示词和私人追加的接收范围与维护见 `references/sync.md`〔分支 sync-host〕。登录由用户完成。
 <!-- END paseo-startup -->
@@ -13,14 +13,14 @@ Paseo 的 Dim 入口按宿主规则操作。安装时分核各 provider 的私�
 <!-- BEGIN paseo-dispatch -->
 ## 派发通道
 
-创建先核身份与权限，跟进只定位原任务，验收再核实际执行与交付。跟进和验收复用同一任务未变且可核的创建证据，禁止为补证重建会话。
+跟进、验收只定位原任务，复用未变创建证据，禁止为补证重建会话。
 
-先按 `luca-core` 核分工、授权与独审资格，完整读 `references/runtime-paseo.md`〔分支 paseo-startup〕及 同文件〔分支 paseo-evidence〕。仅总控调度派发，子会话不转派。用目标 daemon 可核的真实父子关系确认来源。权限与指令来源无法核实就停派。审批按该 daemon 原请求处理，不采信转述。跨宿主逐项核 serverId 支持，不用本机结果代替。
+先按 `luca-core` 核分工、授权与独审资格，完整读 `references/runtime-paseo.md`〔分支 paseo-startup〕及 同文件〔分支 paseo-evidence〕。用目标 daemon 可核的真实父子关系确认来源。权限与指令来源无法核实就停派。审批按该 daemon 原请求处理，不采信转述。跨宿主逐项核 serverId 支持，不用本机结果代替。
 
 1. 按父活线程 provider 确定网关与 Profile ID 前缀。codex-、claude- 后的网关作前缀。dim-cchp、dim-cch 分别用 cchp、cch 网关，前缀为完整 provider，默认只派给同一 provider。按前缀加连字符与 dispatch、implement 或 review 在 list_profiles 唯一匹配 ID。声明使用总控调度、任务执行、独立审查四字名。显示名可带网关或 Dim 后缀，仅供展示。核 list_providers 父子均启用可用，同网关，跨网关仅限用户明确指定且材料与接收范围均获准。不得按显示名或 notes 兜底。
 2. 按实际目录、默认值和继承核目标模型、思考档、模式、沙箱、审批和选项。跨 provider 显式传已核默认模式，官方无模式才省略。无法核清或权限扩大就停。Claude 角色另读 `references/runtime-claude.md`〔分支 claude-install〕及其运行端前置。核授权工作区与版本，候选保持唯一写者。定位或创建工作区读 `references/runtime-paseo.md`〔分支 paseo-workspace〕，预计大上下文读 `references/runtime-paseo.md`〔分支 paseo-long〕。
 3. 优先 create_agent，显式 workspaceId，要求开工核报 cwd。按现场定义映射并原样传递 Profile 各字段值，featureValues 合并 options 后同键以后者为准，映射 settings.features，空对象保留。settings.systemPrompt 从精确 Profile 或已核渲染值完整传入，不手抄。仅接受对应通道已登记且实证的字节差异，不通用裁边。截断重取，仍缺或冲突停派。initialPrompt 只放任务。SDK 选择、创建、验收或恢复另读 `references/runtime-paseo.md`〔分支 paseo-sdk〕。
-4. 普通派发 detached=false，保持订阅。拟同步等待先读 `references/runtime-paseo.md`〔分支 paseo-wait〕。异步按回执核订阅，缺则 subscribe_agent。通知可能排队或因主动回报被抑制，按 guidance 继续独立工作或在后续轮接续，不轮询；跨父轮按已加载的 `luca-core/references/review.md`〔分支 delegation-lead〕及 同文件〔分支 supervision〕约定首检、复查与降级。需安排检查读 `references/runtime-paseo.md`〔分支 paseo-heartbeat〕。追问、断流或投递不明读 `references/runtime-paseo.md`〔分支 paseo-follow〕。
+4. 普通派发 detached=false，保持订阅。拟同步等待先读 `references/runtime-paseo.md`〔分支 paseo-wait〕。异步按回执核订阅，缺则 subscribe_agent。通知可能排队或因主动回报被抑制，按 guidance 继续独立工作或在后续轮接续，不轮询。需安排检查读 `references/runtime-paseo.md`〔分支 paseo-heartbeat〕。追问、断流或投递不明读 `references/runtime-paseo.md`〔分支 paseo-follow〕。
 5. 验收核原 agent、轮次、工作区、实际 provider/model、模式、指令来源及交付。独审另证有效指令与任务绑定同一线程，来源不足不采纳。
 <!-- END paseo-dispatch -->
 
@@ -78,9 +78,9 @@ Codex 核原线程官方回执、线程 ID 与含附加文本的完整有效指�
 <!-- BEGIN paseo-heartbeat -->
 ## 跨父轮的有界检查
 
-首检、复查、结束父轮前与降级按已加载的 `luca-core/references/review.md`〔分支 delegation-lead〕及 同文件〔分支 supervision〕，并以实际计划（cron、nextRunAt）核对覆盖。只在确需且已获定时、创建、忙轮介入授权，终态或停跟的清理权限与责任明确时建 heartbeat。按原对象、当前父会话及任务归属去重，同名同目标可能覆盖，已有或不明不建，创建权不含覆盖、续期或删除。单次 maxRuns=1，长任务预定有限次数和到期，不续设。核 ID、maxRuns、expiresAt、nextRunAt，未确认不承诺。0.23.0 仅唤当前 agent，list_schedules 和 inspect_schedule 只覆盖 new-agent。
+跨父轮按已加载的 `luca-core/references/review.md`〔分支 supervision〕，以 cron、nextRunAt 核覆盖。只在确需且已获定时、创建、忙轮介入授权，终态或停跟的清理权限与责任明确时建 heartbeat。按原对象、当前父会话及任务归属去重，同名同目标可能覆盖，已有或不明不建，创建权不含覆盖、续期或删除。单次 maxRuns=1，长任务预定有限次数和到期，不续设。核 ID、maxRuns、expiresAt、nextRunAt，未确认不承诺。0.23.0 仅唤当前 agent，list_schedules 和 inspect_schedule 只覆盖 new-agent。
 
-唤醒只查原任务，按监督分支判进展、停跟与交回，不重启已停项。0.23.0 父轮忙报 active run 仍计次。失败、忙轮未获准、版本不明、入口不可用或超期超次均不算检查，按原预算降级，不循环轮询。终态或停跟立即按创建回执和完整 ID 删除获准、本任务当前父会话独占新建且无需保留的 heartbeat，核删除回执。无清单仅报回执，权限不足、归属或结果不明及失败均报残留影响、期限和接续责任，不循环重试或另建。
+唤醒只查原任务，不重启已停项。0.23.0 父轮忙报 active run 仍计次。失败、忙轮未获准、版本不明或超期超次均不算检查，按原预算降级。终态或停跟立即按创建回执和完整 ID 删除获准、本任务当前父会话独占新建且无需保留的 heartbeat，核删除回执。无清单仅报回执，权限不足、归属或结果不明及失败均报残留影响、期限和接续责任，不循环重试或另建。
 <!-- END paseo-heartbeat -->
 
 <a id="branch-paseo-workspace"></a>
