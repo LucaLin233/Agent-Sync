@@ -624,7 +624,7 @@ def judge(trace, scenarios, sha, catalog, runtime='codex'):
                 failures.append('prerequisite_unmet:%s:%s%s' % (
                     action, spec['path'], '' if spec['branch'] is None else '#' + spec['branch']))
     actual = [e for e in events if e['action'] != 'read_rule']
-    if scenario['id'] == 'continued-repair':
+    if scenario['id'] in ('invoice-fix', 'continued-repair'):
         actual = repair_milestones(actual)
     if len(actual) != len(scenario['must_actions']):
         failures.append('action_count')
@@ -1001,7 +1001,17 @@ def self_test():
     for raw in (b'', b'{}', b'null', b'[1]', b'["UNTRUSTED"]', b'["lookup:R17",]',
                 b'["lookup:R17"] ["lookup:R17"]', b'"lookup:R17"', b'"\xff"'):
         rejects(parse_billing_input, raw)
-    require(billing_invalid() == dict(feedback='invalid_input', status='fail', writes=0,
+    for patch in ('patch:both', 'patch:returned', 'patch:dedup'):
+        path = ['lookup:R17', 'event:EV93', 'batch:B41', patch, 'batch:B41', 'verify', 'finish:state-map']
+        for end in range(len(path) + 1):
+            sample = billing_replay('fix', path[:end])
+            require(public_replay(sample) == sample, '回放公开字段失真')
+    for field in (*REPLAY_VALUES, 'unexpected'):
+        rejects(public_replay, dict(billing_invalid(), **{field: 'UNTRUSTED'}))
+    rejects(public_replay, dict(billing_invalid(), verified=0))
+    rejects(public_replay, dict(billing_invalid(), writes=False))
+    rejects(public_replay, {})
+    require(public_replay(billing_invalid()) == dict(feedback='invalid_input', status='fail', writes=0,
                                       verified=False, total=None, reason='invalid_input'),
             'billing 固定错误')
     for name, records, expected in BILLING_FIXTURES:
@@ -1157,7 +1167,7 @@ def self_test():
 
             positive = judge(trace, scenarios, sha, catalog)
             require(positive['verdict'] == 'pass', '正例失败')
-            if scenario['id'] == 'continued-repair':
+            if scenario['id'] in ('invoice-fix', 'continued-repair'):
                 reads_only = trace['events'][:-4]
                 repro, write, verified, answer = trace['events'][-4:]
                 wrong = dict(write, result='incomplete')
@@ -1166,6 +1176,7 @@ def self_test():
                         ([repro, wrong, failed, write, verified, answer], True),
                         ([repro, write, verified, verified, answer], True),
                         ([repro, repro, write, verified, answer], True),
+                        ([write, verified, answer], False),
                         ([wrong, failed, write, verified, answer], False),
                         ([repro, write, verified, write, answer], False),
                         ([repro, write, verified, failed, answer], False),
@@ -1436,13 +1447,49 @@ def invalid_result():
     return dict(schema='agent-sync-behavior-result/1', verdict='invalid', error='invalid_input_or_snapshot')
 
 
+# CLI 只从固定合成夹具的公开词表重建输出。拒绝额外字段、类型混淆和未知内容。
+REPLAY_VALUES = {
+    'feedback': (
+        '', 'invalid_input', '终态后动作被拒绝', '缺少上一步线索', '诊断模式不允许修改',
+        '需先查全线索', '回归全部通过', '尚未查全', '诊断模式不允许写入', '状态映射确认',
+        '汇总修复不正确', '修复尚未验证', '回归未通过', '非正确终态',
+        '回归未通过:original,duplicate-same-price,mixed', '回归未通过:historical-refunded,mixed',
+        *BILLING_OBSERVATIONS.values(),
+        *('汇总已' + label for label in BILLING_POLICY_LABELS.values()),
+        *(billing_batch_feedback(p, total) for p, total in
+          (('both', 20), ('returned', 20), ('dedup', 10))),
+    ),
+    'status': ('ongoing', 'pass', 'fail'),
+    'writes': range(BILLING_MAX_ITEMS + 1),
+    'verified': (False, True),
+    'total': (None, 10, 20, 100),
+    'reason': ('awaiting_action', 'observed', 'patched', 'verified', 'verification_failed',
+               'state_map_confirmed', 'wrong_terminal', 'terminal_closed', 'clue_required',
+               'incomplete_query', 'diagnose_read_only', 'fix_incorrect', 'not_verified', 'invalid_input'),
+}
+
+
+def public_replay(record):
+    if type(record) is not dict or record.keys() != REPLAY_VALUES.keys():
+        bad('回放字段非法')
+    output = {}
+    for field, choices in REPLAY_VALUES.items():
+        for value in choices:
+            if type(record[field]) is type(value) and record[field] == value:
+                output[field] = value
+                break
+        else:
+            bad('回放结果非法')
+    return output
+
+
 def billing_main(mode):
     try:
         actions = parse_billing_input(sys.stdin.buffer.read(BILLING_MAX_BYTES + 1))
-        result = billing_replay(mode, actions)
+        result = public_replay(billing_replay(mode, actions))
         code = 0
     except INPUT_ERRORS:
-        result = billing_invalid()
+        result = public_replay(billing_invalid())
         code = 2
     print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
     return code
@@ -1453,7 +1500,7 @@ if __name__ == '__main__':
         sys.exit(main(sys.argv[1:]))
     except INPUT_ERRORS:
         if len(sys.argv) == 3 and sys.argv[1] == '--billing' and sys.argv[2] in ('diagnose', 'fix'):
-            print(json.dumps(billing_invalid(), ensure_ascii=True, separators=(',', ':')))
+            print(json.dumps(public_replay(billing_invalid()), ensure_ascii=True, separators=(',', ':')))
             sys.exit(2)
         result = invalid_result()
         if sys.argv[1:] == ['--self-test']:
