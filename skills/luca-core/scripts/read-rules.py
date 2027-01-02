@@ -13,7 +13,7 @@ FILES = {
     "runtime-codex": "luca-agent/references/runtime-codex.md",
     "runtime-claude": "luca-agent/references/runtime-claude.md",
 }
-COMMON = ("review:delegation,assignment", "execution:execution,safety,repo-command,test-production",
+COMMON = ("review:assignment", "execution:safety,repo-command,test-production",
           "runtime-host:host")
 PRESETS = {"repo-" + cli: (*COMMON, f"runtime-{cli}:{cli}") for cli in ("codex", "claude")}
 ANCHOR = re.compile(rb'<a id="branch-([a-z0-9-]+)"></a>')
