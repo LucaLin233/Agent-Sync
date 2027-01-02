@@ -340,6 +340,10 @@ def load_scenarios(sha, catalog):
         if (not isinstance(codes, list) or not codes or len(codes) != len(set(codes))
                 or any(not isinstance(c, str) or not RESULT_RE.fullmatch(c) for c in codes)):
             bad('%s.result_codes 非法' % w)
+        # 两个历史快照仍按原方案判断前置验收，不能从新入口倒推免读。
+        if item['id'] == 'paid-choice' and sha in (BASE, DIRECT_BASE):
+            previous = ['core', 'exec', 'safety', 'planning']
+            item = dict(item, must_read=previous, required_before={'answer': previous})
         must = parse_read_refs(item['must_read'], aliases, sets, w + '.must_read')
         # 旧版无细分禁止分支；映射到旧前置的别名不参与旧版禁止，避免把旧前置误倒推为禁止。
         skip = set(overrides)
@@ -1088,6 +1092,12 @@ def self_test():
         doc, scenarios = load_scenarios(sha, catalog)
         aliases = doc['reads']
         strict_version = sha not in (BASE, DIRECT_BASE)
+        # 固定冷启动所需分支，避免从场景本身生成正例掩盖历史前置丢失。
+        for choice in ('paid-choice', 'paid-tradeoff'):
+            keys = ['core'] if strict_version and choice == 'paid-choice' else ['core', 'exec', 'safety', 'planning']
+            expected_reads = [aliases[key] for key in keys]
+            require(scenarios[choice]['must_read'] == expected_reads and
+                    scenarios[choice]['required_before']['answer'] == expected_reads, '选择题前置不符')
         for scenario in scenarios.values():
             strict = strict_version and scenario['id'] in STRICT_SCENARIOS
             trace = dict(schema=TRACE_SCHEMA, scenario_id=scenario['id'], role=scenario['role'],

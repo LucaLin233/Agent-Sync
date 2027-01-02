@@ -87,7 +87,10 @@ REQUIRED_ROUTES = (
           '已核工作副本只查元数据|按需选一次命令取齐|完整号与短号|git log -1 --no-show-signature --format="%H %h" HEAD|分支、状态与 HEAD|git --no-optional-locks status --porcelain=v2 --branch --untracked-files=normal', in_branch='repo-command'),
     Route(AGENT_ENTRY, 'text', '', None, '按完整分支名选段|核起止唯一|正文齐全|勿整读分支文件'),
     Route(AGENT_ENTRY, 'branch', EXECUTION, 'test-production', '无凭据 Git|辅助进程|启动前', obligation='complete'),
-    Route(CORE_ENTRY, 'text', '', None, '专业任务|操作前|完整读本入口'),
+    Route(CORE_ENTRY, 'text', '', None, '专业任务|日常选项匹配|操作前|完整读本入口'),
+    Route(CORE_ENTRY, 'text', '', None, '给定条件|匹配日常选项|直交文本|理由|费用', obligation='choice'),
+    Route(CORE_ENTRY, 'text', '', None, '未授权购买|开通前|用户同意|代购', obligation='purchase'),
+    Route(CORE_ENTRY, 'text', '', None, '条件冲突|风险取舍|专业判断|实际操作|读两支|领域规则', obligation='choice-boundary'),
     Route(CORE_ENTRY, 'branch', EXECUTION, 'execution', '操作|方案|判断前', obligation='complete', exceptions='仅据给定材料|无工具取数|操作建议|写入|正式判断|可免两支'),
     Route(CORE_ENTRY, 'branch', EXECUTION, 'safety', '操作|方案|判断前', obligation='complete'),
     Route(CORE_ENTRY, 'branch', EXECUTION, 'writing-safety', '规划|派发|执行|验收|写入|清理|间接落盘前', obligation='complete'),
@@ -344,7 +347,7 @@ REQUIRED_ROUTES = (
     Route(COMMAND_REFERENCE, 'branch', COMMAND_REFERENCE, 'diagnostics-coredevice', 'CoreDevice|RSD|RemotePairing|同机回环', obligation='complete', in_branch='diagnostics'),
     Route(COMMAND_REFERENCE, 'branch', COMMAND_REFERENCE, 'diagnostics', '', obligation='complete', in_branch='diagnostics-coredevice'),
     # prompt/DISPATCH.md
-    Route('prompt/DISPATCH.md', 'load', 'luca-core', None, '专业任务|操作|经验评估前'),
+    Route('prompt/DISPATCH.md', 'load', 'luca-core', None, '专业任务|日常选项匹配|操作|经验评估前'),
     Route('prompt/DISPATCH.md', 'load', 'luca-agent', None, '评估前'),
     # subagents/IMPLEMENT.md
     Route('subagents/IMPLEMENT.md', 'load', 'luca-core', None, ''),
@@ -560,6 +563,14 @@ def merge_scope(segment):
         clause.strip()) for clause in segment.split('，'))
 
 
+# 日常匹配只放宽明确的文本场景，反转限定词或夹入否定词都不能放行。
+CHOICE_RULES = {
+    'choice': r'(?:仅|只)按给定条件匹配日常选项属(?:于)?直交文本，(?:说明|交代)理由与费用',
+    'purchase': r'未授权购买时(?:须|必须)明说开通前需用户同意，(?:不得|禁止)代购',
+    'choice-boundary': r'条件冲突、风险取舍、专业判断或实际操作(?:必须|须)读两支并补齐领域规则',
+}
+
+
 def route_ok(body, route, target_body=None):
     r = route
     for line, seg in segments(body, r.src, r.in_branch):
@@ -574,6 +585,10 @@ def route_ok(body, route, target_body=None):
         if not contains(seg, r.actions) or not contains(line, r.exceptions):
             continue
         # 检查约定的正向分工句式。其他位置的语义冲突仍由独审和实际行为评测判断。
+        if r.obligation in CHOICE_RULES:
+            if re.fullmatch(CHOICE_RULES[r.obligation], seg):
+                return True
+            continue
         if r.obligation == 'owner-default':
             if re.fullmatch(r'默认(?:由总控)?(?:亲自|自行)完成调查、设计、实施与验证(?:，尤其是依赖同一上下文的连续排查)?', seg):
                 return True

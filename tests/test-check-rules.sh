@@ -145,6 +145,13 @@ case('新角色入口的必需加载不能降级',1,'必需加载降级',
 case('总控入口的必需加载不能降级',1,'必需加载降级',
      lambda p:edit(p,'prompt/DISPATCH.md',lambda s:s.replace('先完整加载 `luca-core`',
                                                             '条件加载 `luca-core`')))
+for old,new in [('仅按给定条件','不限于按给定条件'),('不得代购','可以代购'),
+                ('实际操作必须读两支','实际操作不必读两支')]:
+    case('日常匹配边界反转 '+old,1,'必需加载降级',
+         lambda p:edit(p,ENTRY,lambda s:s.replace(old,new,1)))
+case('日常匹配等义限定',0,'无问题',
+     lambda p:edit(p,ENTRY,lambda s:s.replace('仅按给定条件','只按给定条件',1)
+                   .replace('不得代购','禁止代购',1).replace('实际操作必须','实际操作须',1)))
 def no_loads(p):
     for f in scope_files(p):
         t=f.read_text(encoding='utf-8');u=G.LOAD_RE.sub('加载说明',t)
