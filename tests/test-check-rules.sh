@@ -145,13 +145,13 @@ case('新角色入口的必需加载不能降级',1,'必需加载降级',
 case('总控入口的必需加载不能降级',1,'必需加载降级',
      lambda p:edit(p,'prompt/DISPATCH.md',lambda s:s.replace('先完整加载 `luca-core`',
                                                             '条件加载 `luca-core`')))
-for old,new in [('仅按给定条件','不限于按给定条件'),('不得代购','可以代购'),
-                ('实际操作必须读两支','实际操作不必读两支')]:
-    case('日常匹配边界反转 '+old,1,'必需加载降级',
-         lambda p:edit(p,ENTRY,lambda s:s.replace(old,new,1)))
+dispatch_path = 'prompt/DISPATCH.md'
+for old,new in [('开通须用户同意','开通无需用户同意'),('不代购','可代购'),
+                ('拟稿不发送','拟稿可发送'), ('条件冲突、',''), ('风险取舍、','')]:
+    case('匹配与授权 '+old,1,'必需加载降级',
+         lambda p:edit(p,dispatch_path,lambda s:s.replace(old,new,1)))
 case('日常匹配等义限定',0,'无问题',
-     lambda p:edit(p,ENTRY,lambda s:s.replace('仅按给定条件','只按给定条件',1)
-                   .replace('不得代购','禁止代购',1).replace('实际操作必须','实际操作须',1)))
+     lambda p:edit(p,dispatch_path,lambda s:s.replace('开通须','开通必须',1)))
 def no_loads(p):
     for f in scope_files(p):
         t=f.read_text(encoding='utf-8');u=G.LOAD_RE.sub('加载说明',t)
@@ -375,12 +375,20 @@ case('运行端分支改为可选读取',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-agent/SKILL.md',
                    lambda s:s.replace('宿主读 `references/runtime-host.md`〔分支 host〕','宿主可选读 `references/runtime-host.md`〔分支 host〕',1)))
 case('直交条件等义表达',0,'无问题',
-     lambda p:edit(p,ENTRY,lambda s:s.replace('仅据题面直交','只据题面直交',1)))
-for original, changed in [('仅据题面直交','无需题面直交'), ('独立纯函数示例','任意代码'),
-                          ('项目、系列、','系列、'), ('风险、恢复条件、',''),
-                          ('不适用此例外','也适用此例外'), ('时免读工作包','时不可免读工作包')]:
+     lambda p:edit(p,dispatch_path,lambda s:s.replace('仅凭给定','只凭给定',1)))
+for original in ('仅凭','明确条件','项目或','专属知识、','专业判断、','工具、','恢复前提、','占位符'):
     case('直交范围变化 '+original,1,'必需加载降级',
-         lambda p:edit(p,ENTRY,lambda s:s.replace(original,changed,1)))
+         lambda p:edit(p,dispatch_path,lambda s:s.replace(original,'',1)))
+for rel, token in ((ENTRY, '核完身份并读本入口'), (G.EXECUTION, '执行条件冲突'),
+                   (G.WORK_ENTRY, '兼改正文')):
+    case('材料与执行边界 ' + token,1,'必需加载降级',
+         lambda p:edit(p,rel,lambda s:s.replace(token,'',1)))
+for old,new in [('仅据题面','不论题面'), ('完全由领域条款决定','部分由领域条款决定'),
+                ('仍走完整流程','免走完整流程'), ('需要现场取证、',''), ('只解释，不执行','可直接执行')]:
+    case('只核对规范的边界 '+old,1,'必需加载降级',
+         lambda p:edit(p,ENTRY,lambda s:s.replace(old,new,1)))
+case('核对规范等义表达',0,'无问题',
+     lambda p:edit(p,ENTRY,lambda s:s.replace('读对应领域规则即可','读对应领域规则就够了',1)))
 # 单机普通新建仍加载备份分支，跨机覆盖另核传播与恢复。
 case('单机普通落盘不扩大传播核验',0,'无问题',
      lambda p:edit(p,G.WORK_ENTRY,lambda s:s.replace('覆盖删除时另核挂载','覆盖删除时还须核挂载',1)))
@@ -396,7 +404,7 @@ case('总控自行完成等义表述',0,'无问题',
      lambda p:edit(p,'skills/luca-core/references/review.md',
                    lambda s:s.replace('默认亲自完成','默认由总控自行完成',1)))
 for old,new in [('默认亲自完成','默认不亲自完成'),('收益超过交接成本','收益不超过交接成本'),
-                ('仅当并行','当并行'),('可独立验收的部分','整单')]:
+                ('仅当质量可保','当质量可保'),('质量可保且',''),('可独立验收的部分','整单')]:
     case('分工方向反转或范围扩大：'+new,1,'必需加载降级',
          lambda p,a=old,b=new:edit(p,'skills/luca-core/references/review.md',
                                    lambda s:s.replace(a,b,1)))
@@ -462,8 +470,8 @@ case('受派审批走原请求受派不转派守卫缺失',1,'必需加载降级
 
 # 移文与拆支后：ownership/supervision/host-operations 正反例、受派只读并集与首条命令前守卫。
 for before,after in (
-    ('〔分支 delegation〕','〔分支 delegation-lead〕'),
-    ('〔分支 execution〕','〔分支 execution-async〕'),
+    ('〔分支 assignment〕','〔分支 delegation-lead〕'),
+    ('〔分支 safety〕','〔分支 execution-async〕'),
     ('宿主读 host 并加','宿主读 host-operations 并加'),
     ('首条仓库命令前完整读','首条仓库命令后完整读'),
     ('首条仓库命令前完整读','首条仓库命令前可选合读'),
@@ -767,7 +775,7 @@ def block(path,name):
 
 for cli in ('codex','claude'):
     expected=b''.join(block(path,name) for path,names in (
-        (REVIEW,b'delegation assignment'),(G.EXECUTION,b'execution safety repo-command test-production'),
+        (REVIEW,b'assignment'),(G.EXECUTION,b'safety repo-command test-production'),
         (G.RUNTIME_HOST,b'host'),('skills/luca-agent/references/runtime-'+cli+'.md',cli.encode()))
         for name in names.split())
     result=reader('repo-'+cli)

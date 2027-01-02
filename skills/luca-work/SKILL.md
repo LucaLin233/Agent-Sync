@@ -1,6 +1,6 @@
 ---
 name: luca-work
-description: 依 luca-core 排除日常文字与独立纯函数直交例外后，用于编程、写作、翻译、i18n、WordPress、运维、GitHub、CI、执行环境和 CCHP。仅借 Shell 固定只读免运维专题。
+description: 按核心入口需要专业知识时用于编程、写作、翻译、i18n、WordPress、运维、GitHub、CI、执行环境和 CCHP。仅借 Shell 固定只读免运维专题。
 ---
 # 任务方法
 
@@ -8,8 +8,8 @@ description: 依 luca-core 排除日常文字与独立纯函数直交例外后�
 
 ## 内容
 
-- 润色、改写、摘要、文章、系列译文或 SEO 读 `references/prose.md`〔分支 prose〕。翻译、润色、改写、摘要、文字、软件 i18n 和文章核对读 同文件〔分支 fidelity〕。WordPress 读写发布读 同文件〔分支 wordpress〕，涉文章并读 prose。WordPress 处理原文时完整读 同文件〔分支 fidelity〕。
-- 编写、修复、重构或审查代码（含脚本）读 `references/coding.md`〔分支 coding〕；软件本地化含 RTL、回退另读 同文件〔分支 i18n〕；只查 CI、跑脚本或核配置引用不触发 coding。
+- 润色、改写、摘要、文章、系列译文或 SEO 读 `references/prose.md`〔分支 prose〕。翻译、润色、改写、摘要、文字、软件 i18n 和文章核对读 同文件〔分支 fidelity〕。仅为普通稿拟短名和摘要时只读编辑，按总控正文保真。兼改正文或涉及专业内容仍读保真。WordPress 读写发布读 同文件〔分支 wordpress〕，涉文章并读 prose。WordPress 处理原文时完整读 同文件〔分支 fidelity〕。
+- 解释项目代码、编写、修复、重构或审查代码（含脚本）读 `references/coding.md`〔分支 coding〕；软件本地化含 RTL、回退另读 同文件〔分支 i18n〕；只查 CI、跑脚本或核配置引用不触发 coding。
 
 ## 运行与资源
 
