@@ -167,21 +167,21 @@ def drop_triggers(src, triggers):
 case('归属不清时也加载派发规则的触发守卫缺失',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-core/SKILL.md',drop_triggers('skills/luca-core/SKILL.md',('归属不清','派发','受派','delegation'))))
 case('受派分支触发守卫缺失',1,'必需加载降级',
-     lambda p:edit(p,'skills/luca-core/SKILL.md',drop_triggers('skills/luca-core/SKILL.md',('受派方','assignment'))))
+     lambda p:edit(p,G.REVIEW,lambda s:s.replace('受派方另读 `references/review.md`〔分支 assignment〕','',1)))
 case('仅判定任务归属不加载负责人分支的守卫缺失',1,'必需加载降级',
-     lambda p:edit(p,'skills/luca-core/SKILL.md',
+     lambda p:edit(p,G.REVIEW,
                    lambda s:s.replace('，仅判定归属不加载负责人分支',
                                       '；即使仅判定归属也须加载负责人分支', 1)))
 
 # 仓库命令前规则按需加载：所有仓库命令包括只读都触发；普通无仓库查询不读；原 luca-agent 入口触发不升级。
 case('仓库命令前规则按需加载守卫缺失',1,'必需加载降级',
-     lambda p:edit(p,'skills/luca-core/SKILL.md',
+     lambda p:edit(p,ENTRY,
                    lambda s:s.replace('执行任何仓库命令（包括只读）前完整读', '执行仓库命令前可选读', 1)))
 case('仓库命令触发被收窄为只读以外',1,'必需加载降级',
-     lambda p:edit(p,'skills/luca-core/SKILL.md',
+     lambda p:edit(p,ENTRY,
                    lambda s:s.replace('执行任何仓库命令（包括只读）前', '执行仓库写命令前', 1)))
 case('普通无仓库查询免读仓库分支守卫缺失',1,'必需加载降级',
-     lambda p:edit(p,'skills/luca-core/SKILL.md',
+     lambda p:edit(p,ENTRY,
                    lambda s:s.replace('普通无仓库查询不读。', '', 1)))
 case('原 luca-agent 入口触发被升级为当前端资源',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-core/SKILL.md',
@@ -328,7 +328,7 @@ for index,r in enumerate(G.REQUIRED_ROUTES,1):
 REVIEW='skills/luca-core/references/review.md'
 for rel,source,target,token in (
     (ENTRY,None,'execution','方案或判断'),(ENTRY,None,'safety','方案或判断'),
-    (ENTRY,None,'writing-safety','清理及间接落盘'),
+    (G.EXECUTION,'execution','writing-safety','清理及间接落盘'),
     (ENTRY,None,'luca-agent','环境准入、文件编辑'),
     (ENTRY,None,'skills/luca-core/references/handoff.md','交接、压缩后'),
     ('skills/luca-agent/SKILL.md',None,'paseo-dispatch','审批和角色验收'),
@@ -374,9 +374,16 @@ case('Surge 必需加载不能降级',1,'必需加载降级',
 case('运行端分支改为可选读取',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-agent/SKILL.md',
                    lambda s:s.replace('宿主读 `references/runtime-host.md`〔分支 host〕','宿主可选读 `references/runtime-host.md`〔分支 host〕',1)))
+# 单机普通新建仍加载备份分支，跨机覆盖另核传播与恢复。
+case('单机普通落盘不扩大传播核验',0,'无问题',
+     lambda p:edit(p,G.WORK_ENTRY,lambda s:s.replace('覆盖删除时另核挂载','覆盖删除时还须核挂载',1)))
+case('单机普通新建也被要求核传播',1,'必需加载降级',
+     lambda p:edit(p,G.WORK_ENTRY,lambda s:s.replace('批量替换、跨机、共享或同步路径覆盖删除时另核','远端落盘、批量替换、跨机、共享或同步路径覆盖删除时另核',1)))
+case('跨机覆盖遗漏传播核验',1,'必需加载降级',
+     lambda p:edit(p,G.WORK_ENTRY,lambda s:s.replace('跨机、共享或同步路径覆盖删除时另核','共享或同步路径覆盖删除时另核',1)))
 # 受管制稿：仅总控或独立审查可制稿，任务执行只按定稿落地，制稿者不得独审同版。
 case('任务执行被误放开为可制稿',1,'必需加载降级',
-     lambda p:edit(p,'skills/luca-core/SKILL.md',
+     lambda p:edit(p,G.REVIEW,
                    lambda s:s.replace('任务执行不得起草或改意','任务执行也可以制稿',1)))
 case('总控自行完成等义表述',0,'无问题',
      lambda p:edit(p,'skills/luca-core/references/review.md',
@@ -471,7 +478,7 @@ case('单次取齐命令守卫缺失',1,'必需加载降级',
 case('分支状态命令守卫缺失',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-core/references/execution.md',lambda s:s.replace('git --no-optional-locks status --porcelain=v2 --branch','git status',1)))
 case('ownership 触发守卫缺失',1,'必需加载降级',
-     lambda p:edit(p,ENTRY,lambda s:s.replace('归属不清、总控派发、受管制稿或正式独立判断前完整读 同文件〔分支 ownership〕','',1)))
+     lambda p:edit(p,G.REVIEW,lambda s:s.replace('归属不清、重新分工、总控派发、受管制稿或正式独立判断前完整读 同文件〔分支 ownership〕','',1)))
 case('supervision 触发守卫缺失',1,'必需加载降级',
      lambda p:edit(p,REVIEW,lambda s:s.replace('长任务、关键依赖、约定检查、定时、跨父轮或异常跟进前完整读 `references/review.md`〔分支 supervision〕','',1)))
 # 授权方向和等义表达。加载条目另有逐触发词移除的自动负控。

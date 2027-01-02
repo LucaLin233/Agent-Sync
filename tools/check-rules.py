@@ -93,26 +93,27 @@ REQUIRED_ROUTES = (
     Route(CORE_ENTRY, 'text', '', None, '条件冲突|风险取舍|专业判断|实际操作|读两支|领域规则', obligation='choice-boundary'),
     Route(CORE_ENTRY, 'branch', EXECUTION, 'execution', '操作|方案|判断前', obligation='complete', exceptions='仅据给定材料|无工具取数|操作建议|写入|正式判断|可免两支'),
     Route(CORE_ENTRY, 'branch', EXECUTION, 'safety', '操作|方案|判断前', obligation='complete'),
-    Route(CORE_ENTRY, 'branch', EXECUTION, 'writing-safety', '规划|派发|执行|验收|写入|清理|间接落盘前', obligation='complete'),
-    Route(CORE_ENTRY, 'branch', EXECUTION, 'task-dir-cleanup', '任务专用目录处置|清理|仓库收尾清理', after='普通只读查询免读'),
+    Route(CORE_ENTRY, 'text', '', None, '写入与清理|筹划|派发|验收|间接落盘|执行分支补齐前置'),
+    Route(CORE_ENTRY, 'text', '', None, '受管制稿含规则|角色提示词|技能正文'),
+    Route(EXECUTION, 'branch', EXECUTION, 'writing-safety', '规划|派发|执行|验收|写入|清理|间接落盘前', obligation='complete', in_branch='execution'),
+    Route(EXECUTION, 'branch', EXECUTION, 'task-dir-cleanup', '任务专用目录处置|清理|仓库收尾清理', after='普通只读查询免读', in_branch='execution'),
     Route(CORE_ENTRY, 'branch', EXECUTION, 'repo-command', '执行|任何仓库命令|包括只读', obligation='complete', exceptions='普通无仓库查询不读'),
     Route(CORE_ENTRY, 'load', 'luca-agent', None, '运行端机制|环境准入|文件编辑|实际派发|受派|正式审查|规则制稿|写入|访问本地环境|配置|服务|私有数据', after='入口|当前端资源'),
     Route(CORE_ENTRY, 'load-own', 'luca-agent', None, '运行端|平台管理|画板|记忆|规则|技能|提示词|角色|编写|审查|同步|发布', after='入口'),
     Route(CORE_ENTRY, 'text', '', None, '固定路径只读|公开无秘密|版本文档|仅据官方公开资料答疑|无其他触发|免读当前端'),
     Route(CORE_ENTRY, 'file', 'skills/luca-core/references/handoff.md', None, '分批推进|交接|压缩后|中断恢复', obligation='complete'),
-    Route(CORE_ENTRY, 'branch', REVIEW, 'delegation', '归属不清|派发|受派|正式独立判断', obligation='complete'),
+    Route(CORE_ENTRY, 'branch', REVIEW, 'delegation', '归属不清|重新分工|组织|跟进|派发|受派|正式独立判断', obligation='complete'),
     Route(CORE_ENTRY, 'branch', REVIEW, 'delegation', '制稿前', obligation='complete'),
-    Route(CORE_ENTRY, 'text', '', None, '受管规则|角色提示词|技能正文|仅由总控调度|独立审查角色制稿'),
-    Route(CORE_ENTRY, 'text', '', None, '任务执行|不得起草|改意'),
-    Route(CORE_ENTRY, 'text', '', None, '上述受管内容|由总控定稿|只按定稿落地'),
-    Route(CORE_ENTRY, 'branch', REVIEW, 'assignment', '受派方'),
-    Route(CORE_ENTRY, 'branch', REVIEW, 'ownership', '归属不清|总控派发|受管制稿|正式独立判断', obligation='complete'),
-    Route(CORE_ENTRY, 'branch', REVIEW, 'delegation-lead', '负责人|组织|跟进|实际派发', after='仅判定归属|不加载负责人分支'),
+    Route(REVIEW, 'text', '', None, '受管规则|角色提示词|技能正文|仅由总控调度|独立审查角色制稿', in_branch='delegation'),
+    Route(REVIEW, 'text', '', None, '任务执行|不得起草|改意', in_branch='delegation'),
+    Route(REVIEW, 'text', '', None, '上述受管内容|由总控定稿|只按定稿落地', in_branch='delegation'),
+    Route(REVIEW, 'branch', REVIEW, 'assignment', '受派方', in_branch='delegation'),
+    Route(REVIEW, 'branch', REVIEW, 'ownership', '归属不清|重新分工|总控派发|受管制稿|正式独立判断', obligation='complete', in_branch='delegation'),
+    Route(REVIEW, 'branch', REVIEW, 'delegation-lead', '负责人|组织|跟进|实际派发', after='仅判定归属|不加载负责人分支', in_branch='delegation'),
     Route(CORE_ENTRY, 'text', '', None, '普通任务自验'),
     Route(CORE_ENTRY, 'branch', REVIEW, 'review', '触发独审|正式审查', obligation='complete'),
     Route(CORE_ENTRY, 'branch', REVIEW, 'git-signing', '写 Git 提交', obligation='complete'),
     Route(CORE_ENTRY, 'load', 'luca-work', None, '编码|写作|翻译|i18n|WordPress|Linux|Shell|网络|运维|部署|执行环境|GitHub|CI|CCHP', exceptions='仅借 Shell 固定只读|不触发 Shell 专题'),
-    Route(CORE_ENTRY, 'branch', SERVICE_RUNTIME, 'remote-files-backup', '批量替换|跨机|共享|同步路径|覆盖|删除', obligation='bare', after='核挂载|同步方向|删除传播|恢复'),
     Route(CORE_ENTRY, 'load', 'luca-surge', None, 'Surge 任务'),
     Route(CORE_ENTRY, 'mention', 'luca-work', None, '脚本|运维|合读', exceptions='Surge 任务'),
     Route(CORE_ENTRY, 'file', 'skills/luca-core/references/retrieval.md', None, '检索前|外部事实缺证|影响结论'),
@@ -120,7 +121,7 @@ REQUIRED_ROUTES = (
     Route(CORE_ENTRY, 'text', '', None, '高风险|用户|领域要求独审|重要规则行为变化|授权|安全|派发|加载|恢复|必须独审|风险存疑按高风险'),
     Route(CORE_ENTRY, 'text', '', None, '跨包|先完整加载入口|读命中资源'),
     Route(CORE_ENTRY, 'load', 'luca-work', None, '批量替换|跨机|共享|同步路径|覆盖|删除'),
-    Route(CORE_ENTRY, 'text', '', None, '普通派发|仅自动存会话|投递记录|按派发规则|副作用不明仍读'),
+    Route(EXECUTION, 'text', '', None, '普通派发|仅自动存会话|投递记录|按派发规则|副作用不明仍读', in_branch='execution'),
     Route(CORE_ENTRY, 'load-own', 'luca-agent', None, '仅咨询|Agent-Sync|阶段授权|规则风险', after='入口'),
     # skills/luca-core/references/execution.md
     Route(EXECUTION, 'load', 'luca-core', None, '', in_branch='execution'),
@@ -282,6 +283,8 @@ REQUIRED_ROUTES = (
     Route(WORK_ENTRY, 'branch', SERVICE_RUNTIME, 'service-runtime', 'Linux|Shell|服务|网络|容器|测试隔离', exceptions='仅借 Shell 固定只读不触发'),
     Route(WORK_ENTRY, 'branch', SERVICE_RUNTIME, 'service-change', '变更|升级|回滚|Compose|网络暴露|含方案判断'),
     Route(WORK_ENTRY, 'branch', SERVICE_RUNTIME, 'remote-files-backup', '远端落盘|备份|恢复|清理|批量替换|跨机|共享|同步路径|覆盖|删除'),
+    Route(WORK_ENTRY, 'text', '', None, '批量替换|跨机|共享|同步路径|覆盖|删除|核挂载|同步方向|删除传播|恢复', obligation='backup-scope'),
+    Route(REVIEW, 'text', '', None, '仅按约跟进|分工明确|无需重判归属', in_branch='delegation'),
     Route(WORK_ENTRY, 'branch', SERVICE_RUNTIME, 'ssh', 'SSH|非登录命令定位'),
     Route(WORK_ENTRY, 'load', 'luca-agent', None, '执行选址|脚本运行|测试|沙箱|测速', exceptions='按当前端执行环境触发'),
     Route(WORK_ENTRY, 'branch', EXECUTION_ENVIRONMENT, 'execution-environment', '当前端执行环境|选址'),
@@ -585,6 +588,10 @@ def route_ok(body, route, target_body=None):
         if not contains(seg, r.actions) or not contains(line, r.exceptions):
             continue
         # 检查约定的正向分工句式。其他位置的语义冲突仍由独审和实际行为评测判断。
+        if r.obligation == 'backup-scope':
+            if re.fullmatch(r'批量替换、跨机、共享或同步路径覆盖删除时(?:另|还须)核挂载、同步方向、删除传播和恢复', seg):
+                return True
+            continue
         if r.obligation in CHOICE_RULES:
             if re.fullmatch(CHOICE_RULES[r.obligation], seg):
                 return True

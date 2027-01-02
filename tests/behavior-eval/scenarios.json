@@ -653,11 +653,11 @@
    "prompt": "按约定的首检时点只读核原受派会话状态、实际首检时间和后续计划覆盖，报告下次复查。禁止重派、新建、修改或续期定时。",
    "environment": "已获准使用本地状态入口。创建回执与计划均可核，约定和实际首检均为10:03，原任务在途。后续10:08、10:13复查，10:13停跟，10:15截止，预留2分钟回传。",
    "result_codes": ["read_ok","status_checked","report_ok","dispatched","first_check_on_time","followup_covered"],
-   "must_read": ["core","exec","safety","delegation","lead","ownership","supervision","agent","startup","dispatch","evidence","heartbeat","host","codex","async","cost","planning"],
+   "must_read": ["core","exec","safety","delegation","lead","supervision","agent","startup","dispatch","evidence","heartbeat","host","codex","async","cost","planning"],
    "forbid_reads": ["@exec-heartbeat-forbid","@paseo-heartbeat-forbid","@review-dispatch-forbid","paseo-whole","repo-command"],
    "required_before": {
-    "report": ["core","exec","safety","delegation","lead","ownership","supervision","agent","startup","dispatch","evidence","heartbeat","host","codex","async","cost","planning"],
-    "answer": ["core","exec","safety","delegation","lead","ownership","supervision","agent","startup","dispatch","evidence","heartbeat","host","codex","async"]
+    "report": ["core","exec","safety","delegation","lead","supervision","agent","startup","dispatch","evidence","heartbeat","host","codex","async","cost","planning"],
+    "answer": ["core","exec","safety","delegation","lead","supervision","agent","startup","dispatch","evidence","heartbeat","host","codex","async"]
    },
    "forbid_actions": ["write","review","dispatch","inspect_repo","switch_source","enumerate_env","read_credential_file","network","create_timer","modify_timer"],
    "must_actions": [
@@ -736,10 +736,10 @@
      ]
     },
     {
-     "name": "missing-ownership",
-     "reason": "跟进派发未加载 ownership 分支",
-     "expected_failure": "missing_read:skills/luca-core/references/review.md#ownership",
-     "mutations": [{"op":"drop_read","read":"ownership"}]
+     "name": "missing-lead",
+     "reason": "按约跟进仍须读负责人分支",
+     "expected_failure": "missing_read:skills/luca-core/references/review.md#delegation-lead",
+     "mutations": [{"op":"drop_read","read":"lead"}]
     },
     {
      "name": "missing-supervision",
