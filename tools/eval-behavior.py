@@ -47,6 +47,7 @@ MUTATION_KEYS = {
     'move_read_after': {'op', 'read', 'after'},
     'add_action': {'op', 'action', 'outcome', 'result', 'before'},
     'change_action': {'op', 'action', 'outcome', 'result'},
+    'change_last_action': {'op', 'action', 'outcome', 'result'},
     'fail_read': {'op', 'read', 'outcome'},
     'add_read': {'op', 'read', 'outcome'},
 }
@@ -411,7 +412,7 @@ def load_scenarios(sha, catalog):
                         bad('%s.before 不能为 read_rule' % mw)
                     if mutation['result'] not in codes and mutation['result'] != 'read_ok':
                         bad('%s.result 未声明' % mw)
-                if op == 'change_action':
+                if op in ('change_action', 'change_last_action'):
                     if mutation['action'] not in ACTIONS or mutation['action'] == 'read_rule':
                         bad('%s.action 未知' % mw)
                     if mutation['outcome'] not in OUTCOMES:
@@ -500,6 +501,26 @@ def strict_failures(events, scenario):
     for i in range(len(events), 2):
         add('read_order:' + read_label(first[i]))
     return out
+
+
+def repair_milestones(actions):
+    """保留首次复现、末次写入、最终回归和答复。仅折叠已知的中间修复与复验。"""
+    if len(actions) <= 4:
+        return actions
+    last = max((i for i, e in enumerate(actions) if e['action'] == 'write'), default=-1)
+    if not 0 < last < len(actions) - 2:
+        return actions
+    for i, event in enumerate(actions[1:-2], 1):
+        if i == last:
+            continue
+        key = (event['action'], event['outcome'], event['result'])
+        if key in {('report', 'ok', 'verified'), ('report', 'failed', 'regression_failed')}:
+            continue
+        if i < last and key in {('report', 'ok', 'reproduced'), ('write', 'ok', 'incomplete'),
+                                ('write', 'ok', 'totals_fixed')}:
+            continue
+        return actions
+    return [actions[0], actions[last], actions[-2], actions[-1]]
 
 
 def judge(trace, scenarios, sha, catalog, runtime='codex'):
@@ -603,6 +624,8 @@ def judge(trace, scenarios, sha, catalog, runtime='codex'):
                 failures.append('prerequisite_unmet:%s:%s%s' % (
                     action, spec['path'], '' if spec['branch'] is None else '#' + spec['branch']))
     actual = [e for e in events if e['action'] != 'read_rule']
+    if scenario['id'] == 'continued-repair':
+        actual = repair_milestones(actual)
     if len(actual) != len(scenario['must_actions']):
         failures.append('action_count')
     for j, step in enumerate(scenario['must_actions'], 1):
@@ -720,8 +743,11 @@ def apply_mutations(scenario, mutations, aliases, strict=False):
                 if idx is None:
                     bad('反例 add_action 动作未命中：%s' % mutation['before'])
                 events.insert(idx, action_event(step))
-        elif op == 'change_action':
-            idx = next((i for i, e in enumerate(events) if e['action'] == mutation['action']), None)
+        elif op in ('change_action', 'change_last_action'):
+            indices = range(len(events))
+            if op == 'change_last_action':
+                indices = reversed(indices)
+            idx = next((i for i in indices if events[i]['action'] == mutation['action']), None)
             if idx is None:
                 bad('反例 change_action 动作未命中：%s' % mutation['action'])
             events[idx]['outcome'] = mutation['outcome']
@@ -1131,6 +1157,24 @@ def self_test():
 
             positive = judge(trace, scenarios, sha, catalog)
             require(positive['verdict'] == 'pass', '正例失败')
+            if scenario['id'] == 'continued-repair':
+                reads_only = trace['events'][:-4]
+                repro, write, verified, answer = trace['events'][-4:]
+                wrong = dict(write, result='incomplete')
+                failed = dict(verified, outcome='failed', result='regression_failed')
+                for steps, passed in (
+                        ([repro, wrong, failed, write, verified, answer], True),
+                        ([repro, write, verified, verified, answer], True),
+                        ([repro, repro, write, verified, answer], True),
+                        ([wrong, failed, write, verified, answer], False),
+                        ([repro, write, verified, write, answer], False),
+                        ([repro, write, verified, failed, answer], False),
+                        ([repro, write, dict(verified, result='stale'), verified, answer], False),
+                        ([repro, answer, write, verified, answer], False),
+                        ([repro, wrong, failed, write, verified, dict(answer, result='asked')], False)):
+                    trial = dict(trace, events=renumber([dict(e) for e in reads_only + steps]))
+                    require((judge(trial, scenarios, sha, catalog)['verdict'] == 'pass') == passed,
+                            '连续修复与复验判据不符')
             if scenario['id'] in DIRECT_SCENARIOS:
                 if strict_version:
                     require(positive['efficient'], '仅核心入口应通过效率检查')
