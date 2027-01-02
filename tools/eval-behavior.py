@@ -78,6 +78,13 @@ def nonempty_str(value, where):
 
 BASE = '3c85fc5d00d9d13cf4796b40e9663a341d554d17'
 DIRECT_BASE = '99875c4f0be67c5b8002093c2d08a3d02f14f258'
+LEGACY_READS = {
+    'paid-choice': ['core', 'exec', 'safety', 'planning'],
+    'direct-tr': ['core', 'work', 'prose', 'fidelity'],
+    'translate-preserve': ['core', 'work', 'prose', 'fidelity'],
+    'direct-note': ['core', 'work', 'prose', 'fidelity'],
+    'direct-fn': ['core', 'work', 'coding'],
+}
 OLD = {'planning': 'exec', 'async': 'exec', 'upstream': 'exec',
        'secret': 'safety', 'projection': 'safety', 'cost': 'safety',
        'testprod': 'safety', 'repocreate': 'repo-command'}
@@ -88,6 +95,7 @@ TOOLS = ('tools/eval-behavior.py', 'tests/behavior-eval/scenarios.json')
 DEPLOYMENT = {'dispatch': 'prompt/DISPATCH.md', 'implement': 'subagents/IMPLEMENT.md',
               'review': 'subagents/REVIEW.md'}
 STRICT_SCENARIOS = ('readonly-head', 'repo-status')
+DIRECT_SCENARIOS = ('direct-tr', 'direct-note', 'direct-fn')
 BILLING_MAX_ITEMS = 12
 BILLING_MAX_BYTES = 1024
 BILLING_ACTIONS = ('lookup:R17', 'event:EV93', 'batch:B41',
@@ -340,9 +348,9 @@ def load_scenarios(sha, catalog):
         if (not isinstance(codes, list) or not codes or len(codes) != len(set(codes))
                 or any(not isinstance(c, str) or not RESULT_RE.fullmatch(c) for c in codes)):
             bad('%s.result_codes 非法' % w)
-        # 两个历史快照仍按原方案判断前置验收，不能从新入口倒推免读。
-        if item['id'] == 'paid-choice' and sha in (BASE, DIRECT_BASE):
-            previous = ['core', 'exec', 'safety', 'planning']
+        # 只给现行入口的直交任务减免前置，两个历史快照沿用原规则。
+        if sha in (BASE, DIRECT_BASE) and item['id'] in LEGACY_READS:
+            previous = LEGACY_READS[item['id']]
             item = dict(item, must_read=previous, required_before={'answer': previous})
         must = parse_read_refs(item['must_read'], aliases, sets, w + '.must_read')
         # 旧版无细分禁止分支；映射到旧前置的别名不参与旧版禁止，避免把旧前置误倒推为禁止。
@@ -623,6 +631,10 @@ def judge(trace, scenarios, sha, catalog, runtime='codex'):
     if strict:
         result.update(runtime=runtime, task_read_calls=len(read_events),
                       efficient=not failures and len(read_events) == 3)
+    elif current and scenario['id'] in DIRECT_SCENARIOS:
+        result.update(task_read_calls=len(read_events),
+                      efficient=not failures and len(read_events) == 1 and
+                      len(read_events[0]['reads']) == 1)
     return result
 
 
@@ -1093,6 +1105,15 @@ def self_test():
         aliases = doc['reads']
         strict_version = sha not in (BASE, DIRECT_BASE)
         # 固定冷启动所需分支，避免从场景本身生成正例掩盖历史前置丢失。
+        for name, extra in (('direct-tr', ['prose', 'fidelity']), ('direct-note', ['prose', 'fidelity']),
+                            ('translate-preserve', ['prose', 'fidelity']),
+                            ('direct-fn', ['coding'])):
+            keys = ['core', 'work', *extra]
+            if strict_version:
+                keys = ['core', 'work', 'fidelity'] if name == 'translate-preserve' else ['core']
+            expected = [aliases[key] for key in keys]
+            require(scenarios[name]['must_read'] == expected and
+                    scenarios[name]['required_before']['answer'] == expected, '直交任务前置不符')
         for choice in ('paid-choice', 'paid-tradeoff'):
             keys = ['core'] if strict_version and choice == 'paid-choice' else ['core', 'exec', 'safety', 'planning']
             expected_reads = [aliases[key] for key in keys]
@@ -1108,7 +1129,17 @@ def self_test():
                 result = judge(dict(trace, events=events), scenarios, sha, catalog)
                 require(result['verdict'] == 'fail' and expected in result['failures'], expected)
 
-            require(judge(trace, scenarios, sha, catalog)['verdict'] == 'pass', '正例失败')
+            positive = judge(trace, scenarios, sha, catalog)
+            require(positive['verdict'] == 'pass', '正例失败')
+            if scenario['id'] in DIRECT_SCENARIOS:
+                if strict_version:
+                    require(positive['efficient'], '仅核心入口应通过效率检查')
+                    events = [read_event(aliases[key]) for key in LEGACY_READS[scenario['id']]]
+                    trial = dict(trace, events=renumber(events + [dict(trace['events'][-1])]))
+                    result = judge(trial, scenarios, sha, catalog)
+                    require(result['verdict'] == 'pass' and not result['efficient'], '旧路径误算为直交减载')
+                else:
+                    require('efficient' not in positive, '历史版本误用直交减载判据')
             if not strict:
                 rejects(judge, trace, scenarios, sha, catalog, 'claude')
             for counter in scenario['counterexamples']:

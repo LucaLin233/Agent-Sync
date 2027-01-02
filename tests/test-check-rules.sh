@@ -374,6 +374,13 @@ case('Surge 必需加载不能降级',1,'必需加载降级',
 case('运行端分支改为可选读取',1,'必需加载降级',
      lambda p:edit(p,'skills/luca-agent/SKILL.md',
                    lambda s:s.replace('宿主读 `references/runtime-host.md`〔分支 host〕','宿主可选读 `references/runtime-host.md`〔分支 host〕',1)))
+case('直交条件等义表达',0,'无问题',
+     lambda p:edit(p,ENTRY,lambda s:s.replace('仅据题面直交','只据题面直交',1)))
+for original, changed in [('仅据题面直交','无需题面直交'), ('独立纯函数示例','任意代码'),
+                          ('项目、系列、','系列、'), ('风险、恢复条件、',''),
+                          ('不适用此例外','也适用此例外'), ('时免读工作包','时不可免读工作包')]:
+    case('直交范围变化 '+original,1,'必需加载降级',
+         lambda p:edit(p,ENTRY,lambda s:s.replace(original,changed,1)))
 # 单机普通新建仍加载备份分支，跨机覆盖另核传播与恢复。
 case('单机普通落盘不扩大传播核验',0,'无问题',
      lambda p:edit(p,G.WORK_ENTRY,lambda s:s.replace('覆盖删除时另核挂载','覆盖删除时还须核挂载',1)))

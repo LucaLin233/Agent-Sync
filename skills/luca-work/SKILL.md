@@ -1,6 +1,6 @@
 ---
 name: luca-work
-description: 编程、写作、翻译、i18n、WordPress、运维、GitHub、CI、执行环境和 CCHP。仅借 Shell 固定只读免运维专题。
+description: 依 luca-core 排除日常文字与独立纯函数直交例外后，用于编程、写作、翻译、i18n、WordPress、运维、GitHub、CI、执行环境和 CCHP。仅借 Shell 固定只读免运维专题。
 ---
 # 任务方法
 

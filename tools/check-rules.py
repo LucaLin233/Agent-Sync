@@ -87,7 +87,7 @@ REQUIRED_ROUTES = (
           '已核工作副本只查元数据|按需选一次命令取齐|完整号与短号|git log -1 --no-show-signature --format="%H %h" HEAD|分支、状态与 HEAD|git --no-optional-locks status --porcelain=v2 --branch --untracked-files=normal', in_branch='repo-command'),
     Route(AGENT_ENTRY, 'text', '', None, '按完整分支名选段|核起止唯一|正文齐全|勿整读分支文件'),
     Route(AGENT_ENTRY, 'branch', EXECUTION, 'test-production', '无凭据 Git|辅助进程|启动前', obligation='complete'),
-    Route(CORE_ENTRY, 'text', '', None, '专业任务|日常选项匹配|操作前|完整读本入口'),
+    Route(CORE_ENTRY, 'text', '', None, '专业任务|文字与代码交付|日常选项匹配|操作前|完整读本入口'),
     Route(CORE_ENTRY, 'text', '', None, '给定条件|匹配日常选项|直交文本|理由|费用', obligation='choice'),
     Route(CORE_ENTRY, 'text', '', None, '未授权购买|开通前|用户同意|代购', obligation='purchase'),
     Route(CORE_ENTRY, 'text', '', None, '条件冲突|风险取舍|专业判断|实际操作|读两支|领域规则', obligation='choice-boundary'),
@@ -113,7 +113,9 @@ REQUIRED_ROUTES = (
     Route(CORE_ENTRY, 'text', '', None, '普通任务自验'),
     Route(CORE_ENTRY, 'branch', REVIEW, 'review', '触发独审|正式审查', obligation='complete'),
     Route(CORE_ENTRY, 'branch', REVIEW, 'git-signing', '写 Git 提交', obligation='complete'),
-    Route(CORE_ENTRY, 'load', 'luca-work', None, '编码|写作|翻译|i18n|WordPress|Linux|Shell|网络|运维|部署|执行环境|GitHub|CI|CCHP', exceptions='仅借 Shell 固定只读|不触发 Shell 专题'),
+    Route(CORE_ENTRY, 'text', '', None, '题面|单条日常文字|独立纯函数示例|免读工作包', obligation='direct-output'),
+    Route(CORE_ENTRY, 'text', '', None, '涉及项目|风险|实际操作|不适用此例外', obligation='direct-limit'),
+    Route(CORE_ENTRY, 'load', 'luca-work', None, '除上述例外|编码|写作|翻译|i18n|WordPress|Linux|Shell|网络|运维|部署|执行环境|GitHub|CI|CCHP', exceptions='仅借 Shell 固定只读|不触发 Shell 专题'),
     Route(CORE_ENTRY, 'load', 'luca-surge', None, 'Surge 任务'),
     Route(CORE_ENTRY, 'mention', 'luca-work', None, '脚本|运维|合读', exceptions='Surge 任务'),
     Route(CORE_ENTRY, 'file', 'skills/luca-core/references/retrieval.md', None, '检索前|外部事实缺证|影响结论'),
@@ -350,7 +352,7 @@ REQUIRED_ROUTES = (
     Route(COMMAND_REFERENCE, 'branch', COMMAND_REFERENCE, 'diagnostics-coredevice', 'CoreDevice|RSD|RemotePairing|同机回环', obligation='complete', in_branch='diagnostics'),
     Route(COMMAND_REFERENCE, 'branch', COMMAND_REFERENCE, 'diagnostics', '', obligation='complete', in_branch='diagnostics-coredevice'),
     # prompt/DISPATCH.md
-    Route('prompt/DISPATCH.md', 'load', 'luca-core', None, '专业任务|日常选项匹配|操作|经验评估前'),
+    Route('prompt/DISPATCH.md', 'load', 'luca-core', None, '专业任务|文字与代码交付|日常选项匹配|操作|经验评估前'),
     Route('prompt/DISPATCH.md', 'load', 'luca-agent', None, '评估前'),
     # subagents/IMPLEMENT.md
     Route('subagents/IMPLEMENT.md', 'load', 'luca-core', None, ''),
@@ -566,8 +568,10 @@ def merge_scope(segment):
         clause.strip()) for clause in segment.split('，'))
 
 
-# 日常匹配只放宽明确的文本场景，反转限定词或夹入否定词都不能放行。
-CHOICE_RULES = {
+# 直交与日常匹配只放宽明确的文本场景，反转限定词或夹入否定词都不能放行。
+TEXT_RULES = {
+    'direct-output': r'(?:- )?(?:仅|只)据题面直交单条日常文字（含改写和翻译）或独立纯函数示例时免读工作包',
+    'direct-limit': r'涉及项目、系列、专属知识、金额、风险、恢复条件、正式评审、操作建议或实际操作时(?:均)?不适用此例外',
     'choice': r'(?:仅|只)按给定条件匹配日常选项属(?:于)?直交文本，(?:说明|交代)理由与费用',
     'purchase': r'未授权购买时(?:须|必须)明说开通前需用户同意，(?:不得|禁止)代购',
     'choice-boundary': r'条件冲突、风险取舍、专业判断或实际操作(?:必须|须)读两支并补齐领域规则',
@@ -592,8 +596,8 @@ def route_ok(body, route, target_body=None):
             if re.fullmatch(r'批量替换、跨机、共享或同步路径覆盖删除时(?:另|还须)核挂载、同步方向、删除传播和恢复', seg):
                 return True
             continue
-        if r.obligation in CHOICE_RULES:
-            if re.fullmatch(CHOICE_RULES[r.obligation], seg):
+        if r.obligation in TEXT_RULES:
+            if re.fullmatch(TEXT_RULES[r.obligation], seg):
                 return True
             continue
         if r.obligation == 'owner-default':
